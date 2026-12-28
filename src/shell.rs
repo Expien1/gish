@@ -79,17 +79,20 @@ impl ShellKind {
             }
             ShellKind::PowerShell51 { .. } => {
                 // Windows PowerShell 5.1 encodes redirected output with the OEM code page
-                // by default; force UTF-8 so tool results are readable on every locale.
-                const UTF8_SETUP: &str =
-                    "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; ";
+                // by default, and a syntax error aborts the script before any in-script
+                // encoding setup runs. Pass the command through an environment variable
+                // and evaluate it with Invoke-Expression only after UTF-8 is configured,
+                // so even parse-error messages are readable UTF-8 on every locale.
+                const PS51_WRAPPER: &str = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; $gish_cmd=$env:GISH_SHELL_COMMAND; Remove-Item Env:GISH_SHELL_COMMAND -ErrorAction SilentlyContinue; $Error.Clear(); $global:LASTEXITCODE=0; Invoke-Expression $gish_cmd; if ($Error.Count -gt 0 -or $LASTEXITCODE -ne 0) { exit 1 }";
                 let mut cmd = Command::new("powershell.exe");
                 cmd.args([
                     "-NoLogo",
                     "-NoProfile",
                     "-NonInteractive",
                     "-Command",
-                    &format!("{UTF8_SETUP}{command}"),
+                    PS51_WRAPPER,
                 ]);
+                cmd.env("GISH_SHELL_COMMAND", command);
                 cmd
             }
         }
@@ -532,6 +535,19 @@ mod tests {
         assert_eq!(out.exit_code, Some(0));
         assert!(
             out.output.contains("中文测试"),
+            "output was {:?}",
+            out.output
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_parse_errors_are_utf8() {
+        let out = run("this_is_not || a_valid_command", None).unwrap();
+        assert_ne!(out.exit_code, Some(0));
+        assert!(!out.output.trim().is_empty(), "expected parse error output");
+        assert!(
+            !out.output.contains('\u{fffd}'),
             "output was {:?}",
             out.output
         );

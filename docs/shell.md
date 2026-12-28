@@ -42,5 +42,6 @@ stdout:
 ## Shell 检测
 
 - Unix：读取 `$SHELL` 取文件名，空则 `bash`；版本取 `<shell> --version` 首行；执行 `<shell> -c <command>`。
-- Windows：`PATH` 中有 `pwsh` 则用 PowerShell 7（`pwsh -NoLogo -NoProfile -NonInteractive -Command`）；否则 `powershell.exe`（PowerShell 5.1，同样参数，并在命令前注入 `[Console]::OutputEncoding = $OutputEncoding = UTF8`，避免非英文系统下重定向输出按 OEM 代码页变成乱码）。
+- Windows：`PATH` 中有 `pwsh` 则用 PowerShell 7（`pwsh -NoLogo -NoProfile -NonInteractive -Command`）；否则 `powershell.exe`（PowerShell 5.1）。
+- PowerShell 5.1 兼容层：PowerShell 5.1 重定向输出默认按 OEM 代码页编码，且语法错误会在任何编码设置执行前中止脚本。gish 把用户命令放入环境变量 `GISH_SHELL_COMMAND`，先用固定安全脚本设置 UTF-8 输出编码，再 `Invoke-Expression` 求值用户命令，并在结束后按 `$Error.Count` / `$LASTEXITCODE` 还原非零退出码。这样语法错误信息也是可读 UTF-8，`exit N` 仍原样传播。
 - 检测结果进程内缓存一次。
