@@ -70,7 +70,8 @@ stdout：
 stderr（`-v --show-tool-calls --show-tool-results`，统一 `word=value` 风格）：
 
 ```text
-gish: verbose=on model=deepseek-flash shell=C:\windows\System32\WindowsPowerShell\v1.0\powershell.exe shell_type="Windows PowerShell 5.1" context=ctx.jsonl
+
+gish: context=ctx.jsonl model=deepseek-flash shell="Windows PowerShell 5.1"
 gish: turn=1 request=0.79s tokens=446/92 cache=256/446(57.4%) reasoning=154ch tools=1
 gish> Get-ChildItem -Path . -Filter *.rs -File | Select-Object -ExpandProperty Name
 
@@ -80,7 +81,9 @@ demo.rs
 
 exitcode=0 duration=0.18s chars=9
 gish: turn=2 request=0.64s tokens=574/75 cache=384/574(66.9%) reasoning=170ch tools=0
+
 gish: summary turns=2 wall=1.63s tokens=1020/167 cache=640/1020(62.7%) tools=1 tool_time=0.18s
+
 ```
 
 JSONL diff 摘要（运行前 1 行，运行后共 7 行）：

@@ -70,6 +70,7 @@ impl Stats {
     }
 
     fn print_summary(&self) {
+        eprintln!();
         eprintln!(
             "gish: summary turns={} wall={:.2}s tokens={}/{} cache={}/{}({:.1}%) tools={} tool_time={:.2}s",
             self.turns,
@@ -82,6 +83,7 @@ impl Stats {
             self.tool_calls,
             self.tool_time_s
         );
+        eprintln!();
     }
 }
 
@@ -98,12 +100,12 @@ pub fn run(
 ) -> anyhow::Result<Outcome> {
     let mut stats = Stats::new();
     if display.verbose {
+        eprintln!();
         eprintln!(
-            "gish: verbose=on model={} shell={} shell_type={} context={}",
+            "gish: context={} model={} shell={}",
+            fmt_value(&context_path.to_string_lossy()),
             fmt_value(&config.provider.model),
-            fmt_value(&shell.path.to_string_lossy()),
-            fmt_value(&shell.display_name()),
-            fmt_value(&context_path.to_string_lossy())
+            fmt_value(&shell.display_name())
         );
     }
     let result = run_inner(provider, context_path, config, shell, display, &mut stats);

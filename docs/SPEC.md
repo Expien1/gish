@@ -170,7 +170,7 @@ gish --version
 | 3 | `MAX_TURNS` 达到上限未获得纯文本回答 |
 | 4 | Provider API 返回 HTTP 非 2xx |
 
-**stdout 只输出模型最终文本**。所有诊断、警告、进度写入 stderr，并统一采用 `word=value` 风格（时间带 `s` 单位，`tokens=输入/输出`，`cache=命中/总数(比例%)`，其中输出即 `completion_tokens` 模型生成 token）；`verbose` 输出运行头、逐轮用量与结尾 `summary`，工具调用与工具返回分别由 `--show-tool-calls` / `--show-tool-results` 控制（工具调用以 `gish>` 开头，`timeout=`/`exitcode=` 状态行顶格并在上下各加空行分隔，结果不加前缀，默认关闭，预览 2000 字符）。
+**stdout 只输出模型最终文本**。所有诊断、警告、进度写入 stderr，并统一采用 `word=value` 风格（时间带 `s` 单位，`tokens=输入/输出`，`cache=命中/总数(比例%)`，其中输出即 `completion_tokens` 模型生成 token）；`verbose` 以空行开头并输出运行头（`context` 在首位、其后 `model`/`shell` 类型，不输出 shell 路径与 `verbose=on`）、逐轮用量与上下带空行的结尾 `summary`，工具调用与工具返回分别由 `--show-tool-calls` / `--show-tool-results` 控制（工具调用以 `gish>` 开头，`timeout=`/`exitcode=` 状态行顶格并在上下各加空行分隔，结果不加前缀，默认关闭，预览 2000 字符）。
 
 ## 6. 配置
 

@@ -166,10 +166,13 @@ gish -c work.jsonl "继续上一步"
 `-v/--verbose` 示例（时间带 `s` 单位，`tokens` 与 `cache` 合并显示）：
 
 ```text
-gish: verbose=on model=deepseek-flash shell=C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe shell_type="Windows PowerShell 5.1" context=gish.jsonl
+
+gish: context=gish.jsonl model=deepseek-flash shell="Windows PowerShell 5.1"
 gish: turn=1 request=0.92s tokens=438/101 cache=256/438(58.4%) reasoning=145ch tools=1
 gish: turn=2 request=1.05s tokens=562/35 cache=384/562(68.3%) reasoning=0ch tools=0
+
 gish: summary turns=2 wall=2.13s tokens=1000/136 cache=640/1000(64.0%) tools=1 tool_time=0.31s
+
 ```
 
 - `tokens=输入/输出`：输入即 API 的 `prompt_tokens`；输出即 `completion_tokens`，是模型生成的输出 token 数（包含模型生成的 `reasoning_content` 及最终回答所占 token，具体计费口径以厂商为准）。

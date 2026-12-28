@@ -711,10 +711,9 @@ fn options_after_message_and_tool_display_flags() {
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "display-final");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("gish: verbose=on model=deepseek-flash"),
-        "{stderr}"
-    );
+    assert!(stderr.starts_with('\n'), "{stderr}");
+    assert!(stderr.contains("gish: context="), "{stderr}");
+    assert!(!stderr.contains("verbose=on"), "{stderr}");
     assert!(stderr.contains("gish: turn=1 request="), "{stderr}");
     assert!(
         stderr.contains("tokens=80/5 cache=40/80(50.0%)"),
@@ -725,7 +724,8 @@ fn options_after_message_and_tool_display_flags() {
     assert!(!stderr.contains("gish<"), "{stderr}");
     assert!(stderr.contains("\n\nhi\n\n"), "{stderr}");
     assert!(stderr.contains("\n\nexitcode=0 duration="), "{stderr}");
-    assert!(stderr.contains("gish: summary turns=2 "), "{stderr}");
+    assert!(stderr.contains("\n\ngish: summary turns=2 "), "{stderr}");
+    assert!(stderr.ends_with("\n\n"), "{stderr}");
     assert!(stderr.contains("tokens=180/15"), "{stderr}");
     assert!(stderr.contains("tools=1"), "{stderr}");
 
