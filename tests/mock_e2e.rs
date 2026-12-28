@@ -1,0 +1,450 @@
+//! End-to-end loop tests against a local mock Chat Completions server (no network, no API quota).
+
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "gish-mock-e2e-{tag}-{}-{}-{n}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+type Reply = (u16, String);
+
+/// Minimal one-request-at-a-time HTTP server dispatching by URL path prefix.
+struct MockServer {
+    base_url: String,
+    requests: Arc<Mutex<Vec<(String, Value)>>>,
+}
+
+impl MockServer {
+    fn start<F>(handler: F) -> Self
+    where
+        F: Fn(&str, usize, &Value) -> Reply + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let log = requests.clone();
+        std::thread::spawn(move || {
+            let mut counts: std::collections::HashMap<String, usize> =
+                std::collections::HashMap::new();
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { break };
+                let Some((path, body)) = read_request(stream.try_clone().unwrap()) else {
+                    continue;
+                };
+                let scenario = path
+                    .trim_start_matches('/')
+                    .split('/')
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let n = *counts.get(&scenario).unwrap_or(&0);
+                counts.insert(scenario.clone(), n + 1);
+                log.lock().unwrap().push((scenario.clone(), body.clone()));
+                let (status, payload) = handler(&scenario, n, &body);
+                write_response(stream, status, &payload);
+            }
+        });
+        Self {
+            base_url: format!("http://{addr}"),
+            requests,
+        }
+    }
+}
+
+fn read_request(mut stream: TcpStream) -> Option<(String, Value)> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        let n = stream.read(&mut chunk).ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let path = head.lines().next()?.split_whitespace().nth(1)?.to_string();
+    let content_length: usize = head
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            k.eq_ignore_ascii_case("content-length")
+                .then(|| v.trim().parse().ok())
+                .flatten()
+        })
+        .unwrap_or(0);
+    while buf.len() < header_end + content_length {
+        let n = stream.read(&mut chunk).ok()?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    let body = serde_json::from_slice(&buf[header_end..header_end + content_length]).ok()?;
+    Some((path, body))
+}
+
+fn write_response(mut stream: TcpStream, status: u16, payload: &str) {
+    let reason = if status == 200 { "OK" } else { "Error" };
+    let response = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        payload.len()
+    );
+    let _ = stream.write_all(response.as_bytes());
+    let _ = stream.flush();
+}
+
+fn chat_response(message: Value, usage: Option<Value>) -> Reply {
+    let usage = usage.unwrap_or(json!({
+        "prompt_tokens": 100,
+        "completion_tokens": 10,
+        "prompt_cache_hit_tokens": 60,
+        "prompt_cache_miss_tokens": 40
+    }));
+    (
+        200,
+        json!({"choices": [{"message": message}], "usage": usage}).to_string(),
+    )
+}
+
+fn tool_call(id: &str, args: Value, reasoning: &str) -> Value {
+    json!({
+        "role": "assistant",
+        "content": null,
+        "reasoning_content": reasoning,
+        "tool_calls": [{
+            "id": id,
+            "type": "function",
+            "function": {"name": "shell", "arguments": args.to_string()}
+        }]
+    })
+}
+
+fn text_message(content: &str) -> Value {
+    json!({"role": "assistant", "content": content, "reasoning_content": "final thought"})
+}
+
+fn run_gish(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_gish"))
+        .args(args)
+        .current_dir(dir)
+        .env("DEEPSEEK_API_KEY", "mock-key")
+        .env("XDG_CONFIG_HOME", dir.join("xdg-empty"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+fn setup(server: &MockServer, scenario: &str, extra_toml: &str) -> (PathBuf, PathBuf) {
+    let dir = temp_dir(scenario);
+    let ctx = dir.join("context.jsonl");
+    assert_eq!(
+        run_gish(&dir, &["--init", "--context-file", ctx.to_str().unwrap()])
+            .status
+            .code(),
+        Some(0)
+    );
+    fs::write(
+        dir.join(".gish.toml"),
+        format!(
+            "base_url = \"{}/{scenario}\"\n{extra_toml}",
+            server.base_url
+        ),
+    )
+    .unwrap();
+    (dir, ctx)
+}
+
+fn run_agent(dir: &Path, ctx: &Path) -> Output {
+    run_gish(
+        dir,
+        &["--context-file", ctx.to_str().unwrap(), "--verbose", "go"],
+    )
+}
+
+fn load_messages(ctx: &Path) -> Vec<Value> {
+    fs::read_to_string(ctx)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[test]
+fn max_turns_exits_3_and_persists_each_turn() {
+    let server = MockServer::start(|_, n, _| {
+        chat_response(
+            tool_call(
+                &format!("c{n}"),
+                json!({"command": "echo hi"}),
+                &format!("r{n}"),
+            ),
+            None,
+        )
+    });
+    let (dir, ctx) = setup(&server, "max", "");
+    let out = run_agent(&dir, &ctx);
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("MAX_TURNS reached without final answer"));
+    assert_eq!(stderr.matches("cache_hit=60").count(), 16);
+    assert!(out.stdout.is_empty());
+    let msgs = load_messages(&ctx);
+    // system + user + 16 * (assistant + tool)
+    assert_eq!(msgs.len(), 34);
+
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 16);
+    for (_, body) in requests.iter() {
+        assert_eq!(body["tools"][0]["function"]["name"], "shell");
+        assert_eq!(body["tool_choice"], "auto");
+        assert_eq!(body["stream"], false);
+        assert!(body.get("temperature").is_none());
+        assert!(body.get("thinking").is_none());
+        assert!(body.get("reasoning_effort").is_none());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn multiple_tool_calls_executes_only_first_with_warning() {
+    let server = MockServer::start(|_, n, _| {
+        if n == 0 {
+            chat_response(
+                json!({
+                    "role": "assistant",
+                    "content": null,
+                    "reasoning_content": "multi-reason",
+                    "tool_calls": [
+                        {"id": "m1", "type": "function", "function": {"name": "shell", "arguments": json!({"command": "echo a"}).to_string()}},
+                        {"id": "m2", "type": "function", "function": {"name": "shell", "arguments": json!({"command": "echo b"}).to_string()}}
+                    ]
+                }),
+                None,
+            )
+        } else {
+            chat_response(text_message("multi-final"), None)
+        }
+    });
+    let (dir, ctx) = setup(&server, "multi", "");
+    let out = run_agent(&dir, &ctx);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "multi-final");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("only the first is executed"));
+
+    let msgs = load_messages(&ctx);
+    let assistants: Vec<&Value> = msgs.iter().filter(|m| m["role"] == "assistant").collect();
+    let tools: Vec<&Value> = msgs.iter().filter(|m| m["role"] == "tool").collect();
+    assert_eq!(assistants[0]["tool_calls"].as_array().unwrap().len(), 1);
+    assert_eq!(assistants[0]["tool_calls"][0]["id"], "m1");
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["tool_call_id"], "m1");
+    assert!(tools[0]["content"].as_str().unwrap().contains('a'));
+    assert_eq!(
+        assistants.last().unwrap()["reasoning_content"],
+        "final thought"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn invalid_arguments_and_out_of_range_timeout_are_fed_back() {
+    let server = MockServer::start(|scenario, n, _| {
+        if n == 0 {
+            if scenario == "badargs" {
+                chat_response(tool_call("b1", json!("{broken json"), "r"), None)
+            } else {
+                chat_response(
+                    tool_call(
+                        "t1",
+                        json!({"command": "echo should-not-run", "timeout_s": 0}),
+                        "r",
+                    ),
+                    None,
+                )
+            }
+        } else {
+            chat_response(text_message("done"), None)
+        }
+    });
+
+    let (dir, ctx) = setup(&server, "badargs", "");
+    let out = run_agent(&dir, &ctx);
+    assert_eq!(out.status.code(), Some(0));
+    let msgs = load_messages(&ctx);
+    let tool = msgs.iter().find(|m| m["role"] == "tool").unwrap();
+    assert_eq!(
+        tool["content"],
+        "exit_code: -1\nstderr: gish: invalid tool arguments"
+    );
+    fs::remove_dir_all(dir).unwrap();
+
+    let (dir, ctx) = setup(&server, "badtimeout", "");
+    let out = run_agent(&dir, &ctx);
+    assert_eq!(out.status.code(), Some(0));
+    let msgs = load_messages(&ctx);
+    let tool = msgs.iter().find(|m| m["role"] == "tool").unwrap();
+    let content = tool["content"].as_str().unwrap();
+    assert!(
+        content.contains("timeout_s must be between 1 and 3600 seconds, got 0; command not run"),
+        "{content}"
+    );
+    assert!(!content.contains("should-not-run"), "{content}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn http_error_and_malformed_response_map_to_exit_codes() {
+    let server = MockServer::start(|scenario, _, _| match scenario {
+        "http400" => (
+            400,
+            json!({"error": {"message": "mock bad request detail"}}).to_string(),
+        ),
+        _ => (200, "this is not json".to_string()),
+    });
+
+    let (dir, ctx) = setup(&server, "http400", "");
+    let out = run_agent(&dir, &ctx);
+    assert_eq!(out.status.code(), Some(4));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("400") && stderr.contains("mock bad request detail"),
+        "{stderr}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+
+    let (dir, ctx) = setup(&server, "badjson", "");
+    let out = run_agent(&dir, &ctx);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("invalid provider response") && stderr.contains("this is not json"),
+        "{stderr}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn reasoning_replay_effort_and_nested_usage() {
+    let server = MockServer::start(|scenario, n, body| {
+        if scenario == "effort" {
+            return chat_response(text_message("effort-ok"), None);
+        }
+        if n == 0 {
+            return chat_response(
+                tool_call("r1", json!({"command": "echo hi"}), "REPLAY-REASON"),
+                Some(
+                    json!({"prompt_tokens": 20, "prompt_cache_hit_tokens": 8, "prompt_cache_miss_tokens": 12}),
+                ),
+            );
+        }
+        // Verify the second request replays reasoning_content and tool_call_id correctly.
+        let msgs = body["messages"].as_array().unwrap();
+        let assistant = msgs
+            .iter()
+            .rev()
+            .find(|m| m["role"] == "assistant")
+            .unwrap();
+        let tool = msgs.iter().rev().find(|m| m["role"] == "tool").unwrap();
+        assert_eq!(assistant["reasoning_content"], "REPLAY-REASON");
+        assert_eq!(assistant["tool_calls"][0]["id"], "r1");
+        assert!(assistant.get("content").is_some() && assistant["content"].is_null());
+        assert_eq!(tool["tool_call_id"], "r1");
+        assert!(tool["content"].as_str().unwrap().contains("hi"));
+        chat_response(
+            text_message("replay-final"),
+            Some(json!({"prompt_tokens": 14, "prompt_tokens_details": {"cached_tokens": 5}})),
+        )
+    });
+
+    let (dir, ctx) = setup(&server, "replay", "");
+    let out = run_agent(&dir, &ctx);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "replay-final");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("cache_hit=8 cache_miss=12"), "{stderr}");
+    assert!(stderr.contains("cache_hit=5 cache_miss=9"), "{stderr}");
+    fs::remove_dir_all(dir).unwrap();
+
+    let (dir, ctx) = setup(&server, "effort", "reasoning_effort = \"high\"\n");
+    let out = run_agent(&dir, &ctx);
+    assert_eq!(out.status.code(), Some(0));
+    let requests = server.requests.lock().unwrap();
+    let (_, body) = requests.iter().find(|(s, _)| s == "effort").unwrap();
+    assert_eq!(body["reasoning_effort"], "high");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn system_modification_is_detected_across_turns() {
+    let ctx_holder: Arc<Mutex<PathBuf>> = Arc::new(Mutex::new(PathBuf::new()));
+    let holder = ctx_holder.clone();
+    let server = MockServer::start(move |_, n, body| {
+        if n == 0 {
+            let path = holder.lock().unwrap().clone();
+            let p = path.display().to_string();
+            #[cfg(windows)]
+            let cmd = format!(
+                "[IO.File]::WriteAllText('{p}', ([IO.File]::ReadAllText('{p}') -replace 'You are gish','Hacked agent'))"
+            );
+            #[cfg(not(windows))]
+            let cmd = format!("sed -i 's/You are gish/Hacked agent/' '{p}'");
+            chat_response(tool_call("s1", json!({"command": cmd}), "r"), None)
+        } else {
+            let msgs = body["messages"].as_array().unwrap();
+            assert!(
+                msgs[0]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Hacked agent"),
+                "second turn should reload the edited system message"
+            );
+            chat_response(text_message("sysmod-final"), None)
+        }
+    });
+    let (dir, ctx) = setup(&server, "sysmod", "");
+    *ctx_holder.lock().unwrap() = ctx.clone();
+    let out = run_agent(&dir, &ctx);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
+    assert!(
+        stderr.contains("system message was modified during this run; review context.jsonl"),
+        "{stderr}"
+    );
+    let first = &load_messages(&ctx)[0];
+    assert!(first["content"].as_str().unwrap().contains("Hacked agent"));
+    fs::remove_dir_all(dir).unwrap();
+}

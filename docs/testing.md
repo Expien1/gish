@@ -13,6 +13,7 @@ cargo test
 - `provider/openai_compat.rs`：文本响应、工具调用响应、并行 tool_calls 全部解析但只取首个、非法 arguments 降级、DeepSeek 顶层缓存字段与 OpenAI 嵌套缓存字段、请求体形状（不带 `temperature`/`thinking` 等）。
 - `config.rs`：逐级覆盖顺序、缺失文件静默、非法 key/值报错、项目配置向上查找在 git root 停止。
 - `tests/cli.rs`：`--version`、`--init` 与非覆盖、缺失 context、无输入退出 0、多输入来源拒绝、缺 API key 退出 2 且不改文件、非法配置退出 2、待处理 user 但缺 key 退出 2。
+- `tests/mock_e2e.rs`：本地 mock HTTP 服务器（无网络、0 token）验证 `MAX_TURNS=16` 退出 3、多 tool_calls 仅执行首个、非法 arguments 与 `timeout_s=0` 回注、HTTP 400 退出 4、非法响应退出 1、`reasoning_content`/`tool_call_id` 回传、`reasoning_effort` 透传、缓存 usage 字段、运行中修改 system 的警告与下一轮重载。
 
 ## 集成测试（门控，消耗 API 配额）
 
