@@ -14,7 +14,7 @@
 | 删除全部 assistant 历史中的 `reasoning_content` 字段后继续 | 退出 0，请求被接受（返回的 `reasoning_content` 为空串） | 本次测试中 DeepSeek 未强制要求回传历史 `reasoning_content`；gish 仍按 SPEC 始终保留并回传，以防厂商策略变化 |
 | 运行期间由 shell 修改 system（mock 验证） | stderr 警告 `system message was modified during this run; review context.jsonl`；下一轮请求加载修改后的 system | 哈希检查只提供可见性，不还原、不阻止 |
 
-gish **不**在本地校验 `tool_calls`/`tool` 配对，此类悬空结构由 provider 返回 400（退出码 4）。
+> 备注：以上悬空结构实验在自动修复功能加入之前执行，当时由 provider 返回 400。现在 `context::load` 会在加载时自动删除缺失配对的另一半并原子写回文件（警告示例见 [context.md](context.md#工具调用配对的自动修复)）。实测复验：副本 `ctx-dangling-tool.jsonl` 自动删除孤儿 tool 后继续运行，退出 0；`ctx-missing-tool.jsonl` 自动删除孤立 assistant tool-call 后文件被修复。修复后目录中删除失败整对继续任务的行为保持不变。
 
 ## 2. 多 agent
 

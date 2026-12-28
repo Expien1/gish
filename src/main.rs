@@ -177,6 +177,9 @@ fn run_with_pending_input(context_path: &Path, cfg: &Config, verbose: bool) -> E
             return ExitCode::from(1);
         }
     };
+    for warning in &loaded.warnings {
+        eprintln!("gish: {warning}");
+    }
     let pending = loaded
         .messages
         .last()

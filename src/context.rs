@@ -18,19 +18,53 @@ pub struct Loaded {
     pub warnings: Vec<String>,
 }
 
-/// Load and parse `context.jsonl`.
+/// Load and parse `context.jsonl`, repairing broken tool-call/tool pairings on disk.
 ///
 /// Line 1 must be a valid `role: "system"` message. Later `system` lines are
 /// ignored with a warning; malformed later lines are skipped with a warning.
+/// If an assistant `tool_calls` message or one of its `tool` responses is
+/// missing its counterpart, the orphaned half is removed and the repaired file
+/// is written back atomically (with warnings describing every change).
 pub fn load(path: &Path) -> Result<Loaded, String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    parse(&text)
+    let parsed = parse_internal(&text)?;
+    if parsed.repaired {
+        write_repaired(path, &parsed.kept_lines)?;
+    }
+    Ok(Loaded {
+        messages: parsed.messages,
+        warnings: parsed.warnings,
+    })
 }
 
-/// Parse JSONL text (see [`load`]).
+/// Parse JSONL text in memory, applying the same repair rules as [`load`].
+#[cfg(test)]
 pub fn parse(text: &str) -> Result<Loaded, String> {
-    let mut messages = Vec::new();
+    let parsed = parse_internal(text)?;
+    Ok(Loaded {
+        messages: parsed.messages,
+        warnings: parsed.warnings,
+    })
+}
+
+#[derive(Clone)]
+struct Entry {
+    line_no: usize,
+    raw: String,
+    msg: Message,
+    changed: bool,
+}
+
+struct Parsed {
+    messages: Vec<Message>,
+    warnings: Vec<String>,
+    kept_lines: Vec<String>,
+    repaired: bool,
+}
+
+fn parse_internal(text: &str) -> Result<Parsed, String> {
+    let mut entries: Vec<Entry> = Vec::new();
     let mut warnings = Vec::new();
     let mut first_seen = false;
 
@@ -57,7 +91,12 @@ pub fn parse(text: &str) -> Result<Loaded, String> {
                 ));
             }
             first_seen = true;
-            messages.push(msg);
+            entries.push(Entry {
+                line_no,
+                raw: raw.to_string(),
+                msg,
+                changed: false,
+            });
             continue;
         }
         if msg.role == "system" {
@@ -66,13 +105,152 @@ pub fn parse(text: &str) -> Result<Loaded, String> {
             ));
             continue;
         }
-        messages.push(msg);
+        entries.push(Entry {
+            line_no,
+            raw: raw.to_string(),
+            msg,
+            changed: false,
+        });
     }
 
     if !first_seen {
         return Err("context file is empty; first line must be a system message".into());
     }
-    Ok(Loaded { messages, warnings })
+
+    let (kept, repaired) = repair_tool_pairing(entries, &mut warnings);
+    let messages = kept.iter().map(|e| e.msg.clone()).collect();
+    let kept_lines = kept
+        .iter()
+        .map(|e| {
+            if e.changed {
+                serde_json::to_string(&e.msg).unwrap_or_else(|_| e.raw.clone())
+            } else {
+                e.raw.clone()
+            }
+        })
+        .collect();
+    Ok(Parsed {
+        messages,
+        warnings,
+        kept_lines,
+        repaired,
+    })
+}
+
+/// Drop orphaned `tool` responses and unmatched assistant `tool_calls`.
+///
+/// A `tool` message is valid only if it directly follows the assistant message
+/// whose `tool_calls` contains its `tool_call_id`; an assistant `tool_call` is
+/// valid only if a matching `tool` response directly follows.
+fn repair_tool_pairing(entries: Vec<Entry>, warnings: &mut Vec<String>) -> (Vec<Entry>, bool) {
+    let mut kept: Vec<Entry> = Vec::new();
+    let mut repaired = false;
+    let mut i = 0;
+    while i < entries.len() {
+        let entry = &entries[i];
+        if entry.msg.role == "assistant" {
+            if let Some(calls) = entry.msg.tool_calls.clone().filter(|c| !c.is_empty()) {
+                // Collect the contiguous block of tool messages following the assistant.
+                let mut j = i + 1;
+                while j < entries.len() && entries[j].msg.role == "tool" {
+                    j += 1;
+                }
+                let following = &entries[i + 1..j];
+                let mut used = vec![false; following.len()];
+                let mut kept_calls = Vec::new();
+                for call in &calls {
+                    let matched = following.iter().enumerate().position(|(k, t)| {
+                        !used[k] && t.msg.tool_call_id.as_deref() == Some(call.id.as_str())
+                    });
+                    match matched {
+                        Some(k) => {
+                            used[k] = true;
+                            kept_calls.push(call.clone());
+                        }
+                        None => {
+                            repaired = true;
+                            warnings.push(format!(
+                                "line {}: dropped tool_call `{}` (no matching tool message)",
+                                entry.line_no, call.id
+                            ));
+                        }
+                    }
+                }
+                let mut surviving_tools = Vec::new();
+                for (k, tool) in following.iter().enumerate() {
+                    if used[k] {
+                        surviving_tools.push(tool.clone());
+                    } else {
+                        repaired = true;
+                        warnings.push(format!(
+                            "line {}: dropped orphan tool message (tool_call_id `{}`)",
+                            tool.line_no,
+                            tool.msg.tool_call_id.as_deref().unwrap_or("")
+                        ));
+                    }
+                }
+                if kept_calls.len() == calls.len() {
+                    kept.push(entry.clone());
+                } else if !kept_calls.is_empty() {
+                    let mut fixed = entry.clone();
+                    fixed.msg.tool_calls = Some(kept_calls);
+                    fixed.changed = true;
+                    kept.push(fixed);
+                } else {
+                    let has_text = entry
+                        .msg
+                        .content
+                        .as_deref()
+                        .map(|t| !t.trim().is_empty())
+                        .unwrap_or(false);
+                    if has_text {
+                        let mut fixed = entry.clone();
+                        fixed.msg.tool_calls = None;
+                        fixed.changed = true;
+                        kept.push(fixed);
+                    } else {
+                        repaired = true;
+                        warnings.push(format!(
+                            "line {}: dropped assistant tool-call message (no matching tool responses)",
+                            entry.line_no
+                        ));
+                    }
+                }
+                kept.extend(surviving_tools);
+                i = j;
+                continue;
+            }
+        }
+        if entry.msg.role == "tool" {
+            repaired = true;
+            warnings.push(format!(
+                "line {}: dropped orphan tool message (tool_call_id `{}`)",
+                entry.line_no,
+                entry.msg.tool_call_id.as_deref().unwrap_or("")
+            ));
+            i += 1;
+            continue;
+        }
+        kept.push(entry.clone());
+        i += 1;
+    }
+    (kept, repaired)
+}
+
+fn write_repaired(path: &Path, lines: &[String]) -> Result<(), String> {
+    let content = format!("{}\n", lines.join("\n"));
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("context.jsonl");
+    let tmp = path.with_file_name(format!(".{file_name}.repair-{}.tmp", std::process::id()));
+    let written = fs::write(&tmp, &content).and_then(|_| fs::rename(&tmp, path));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        fs::write(path, &content)
+            .map_err(|e2| format!("cannot repair {}: {e}; {}", path.display(), e2))?;
+    }
+    Ok(())
 }
 
 /// Append one message as a compact JSON line and flush it to disk.
@@ -298,6 +476,178 @@ mod tests {
         fs::write(&path, edited).unwrap();
         let after_edit = context_system_hash(&load(&path).unwrap());
         assert_ne!(before, after_edit);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    fn write_lines(path: &std::path::Path, lines: &[String]) {
+        fs::write(path, format!("{}\n", lines.join("\n"))).unwrap();
+    }
+
+    fn assistant_call_line(id: &str, content: Option<&str>) -> String {
+        let msg = Message::assistant(
+            content.map(str::to_string),
+            Some("r".into()),
+            Some(vec![ToolCall {
+                id: id.into(),
+                kind: "function".into(),
+                function: FunctionCall {
+                    name: "shell".into(),
+                    arguments: "{\"command\":\"ls\"}".into(),
+                },
+            }]),
+        );
+        serde_json::to_string(&msg).unwrap()
+    }
+
+    #[test]
+    fn orphan_tool_message_is_removed_and_file_rewritten() {
+        let path = temp_file("orphan-tool");
+        let lines = vec![
+            system_line(),
+            serde_json::to_string(&Message::tool("call_missing", "out")).unwrap(),
+            serde_json::to_string(&Message::user("hi")).unwrap(),
+        ];
+        write_lines(&path, &lines);
+
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.messages.len(), 2);
+        assert_eq!(loaded.messages[1].role, "user");
+        assert!(loaded
+            .warnings
+            .iter()
+            .any(|w| w.contains("dropped orphan tool message") && w.contains("call_missing")));
+        let repaired = fs::read_to_string(&path).unwrap();
+        assert_eq!(repaired.lines().count(), 2);
+        assert!(!repaired.contains("call_missing"));
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn missing_tool_response_drops_unmatched_tool_calls() {
+        let path = temp_file("missing-tool");
+        let lines = vec![
+            system_line(),
+            assistant_call_line("call_x", None),
+            serde_json::to_string(&Message::user("next")).unwrap(),
+        ];
+        write_lines(&path, &lines);
+
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.messages.len(), 2);
+        assert_eq!(loaded.messages[1].role, "user");
+        assert!(loaded
+            .warnings
+            .iter()
+            .any(|w| w.contains("dropped tool_call `call_x`")));
+        assert!(loaded
+            .warnings
+            .iter()
+            .any(|w| w.contains("dropped assistant tool-call message")));
+        let repaired = fs::read_to_string(&path).unwrap();
+        assert_eq!(repaired.lines().count(), 2);
+        assert!(!repaired.contains("call_x"));
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn assistant_with_text_survives_dropped_tool_calls() {
+        let path = temp_file("text-assistant");
+        let lines = vec![
+            system_line(),
+            assistant_call_line("call_x", Some("partial answer")),
+            serde_json::to_string(&Message::user("next")).unwrap(),
+        ];
+        write_lines(&path, &lines);
+
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.messages.len(), 3);
+        let kept = &loaded.messages[1];
+        assert_eq!(kept.role, "assistant");
+        assert_eq!(kept.content.as_deref(), Some("partial answer"));
+        assert_eq!(kept.tool_calls, None);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn partial_multi_tool_calls_keeps_only_matched_pair() {
+        let path = temp_file("partial-multi");
+        let assistant = Message::assistant(
+            None,
+            Some("r".into()),
+            Some(vec![
+                ToolCall {
+                    id: "call_a".into(),
+                    kind: "function".into(),
+                    function: FunctionCall {
+                        name: "shell".into(),
+                        arguments: "{\"command\":\"a\"}".into(),
+                    },
+                },
+                ToolCall {
+                    id: "call_b".into(),
+                    kind: "function".into(),
+                    function: FunctionCall {
+                        name: "shell".into(),
+                        arguments: "{\"command\":\"b\"}".into(),
+                    },
+                },
+            ]),
+        );
+        let lines = vec![
+            system_line(),
+            serde_json::to_string(&assistant).unwrap(),
+            serde_json::to_string(&Message::tool("call_a", "a-out")).unwrap(),
+            serde_json::to_string(&Message::tool("call_zzz", "z-out")).unwrap(),
+            serde_json::to_string(&Message::user("next")).unwrap(),
+        ];
+        write_lines(&path, &lines);
+
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.messages.len(), 4); // system, assistant(call_a), tool(call_a), user
+        let kept_assistant = &loaded.messages[1];
+        let calls = kept_assistant.tool_calls.as_ref().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "call_a");
+        assert_eq!(loaded.messages[2].tool_call_id.as_deref(), Some("call_a"));
+        assert!(loaded
+            .warnings
+            .iter()
+            .any(|w| w.contains("dropped tool_call `call_b`")));
+        assert!(loaded
+            .warnings
+            .iter()
+            .any(|w| w.contains("dropped orphan tool message") && w.contains("call_zzz")));
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn valid_tool_pairing_is_not_rewritten() {
+        let path = temp_file("valid-pair");
+        init(&path).unwrap();
+        append(&path, &Message::user("hi")).unwrap();
+        append(
+            &path,
+            &Message::assistant(
+                None,
+                Some("r".into()),
+                Some(vec![ToolCall {
+                    id: "call_1".into(),
+                    kind: "function".into(),
+                    function: FunctionCall {
+                        name: "shell".into(),
+                        arguments: "{\"command\":\"ls\"}".into(),
+                    },
+                }]),
+            ),
+        )
+        .unwrap();
+        append(&path, &Message::tool("call_1", "out")).unwrap();
+        let before = fs::read_to_string(&path).unwrap();
+
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.messages.len(), 4);
+        assert!(loaded.warnings.is_empty());
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

@@ -4,6 +4,8 @@
 
 需求文档：[SPEC.md](docs/SPEC.md)。模块与数据流：[docs/architecture.md](docs/architecture.md)。
 
+详细上手与日常用法见 [docs/guide.md](docs/guide.md)。
+
 ## 快速开始
 
 ```bash
@@ -25,6 +27,7 @@ stdout 只输出模型最终文本，可直接管道消费；所有诊断、警�
 
 | 文档 | 内容 |
 |---|---|
+| [docs/guide.md](docs/guide.md) | 详细使用指南：安装、输入、编辑上下文、配置、排错、多 agent 与递归用法 |
 | [docs/cli.md](docs/cli.md) | 命令行参数、输入来源优先级、退出码 |
 | [docs/config.md](docs/config.md) | 配置文件层级、字段、API key |
 | [docs/context.md](docs/context.md) | JSONL 格式、追加语义、system 哈希检查 |
@@ -40,7 +43,7 @@ stdout 只输出模型最终文本，可直接管道消费；所有诊断、警�
 - `cargo tree -e normal --prefix none | sed 's/ v[0-9].*//' | sort -u` 实测：**35** 个唯一 crate（含 `gish` 自身与 6 个 proc-macro/derive：`argh_derive`、`serde_derive`、`syn`、`proc-macro2`、`quote`、`unicode-ident`）；剥离 proc-macro 后为 **28** 个运行时 crate。
 - `cargo tree` 实测说明：ureq 3.6.1 的 `rustls` feature 实际拉入 `aws-lc-rs`/`aws-lc-sys` 而非 `ring`，且 `rustls` + `webpki-roots` 本身带约 20 个传递 crate，因此 SPEC 中“传递依赖个位数 / 去重后 ≤ 10”的目标在当前允许依赖集合内无法达成；未引入任何禁止依赖，按允许列表实现并在此记录偏差。
 - release 二进制（Windows x86_64 MSVC，`lto=true, strip=true, codegen-units=1`）：`ls -lh target/release/gish.exe` = **3.2M**（连同 `gish.pdb` 2.4M；Unix 平台请以当地 `ls -lh target/release/gish` 为准）。
-- 测试：`cargo test` 全部通过（31 个单元测试 + 9 个 CLI 测试 + 6 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
+- 测试：`cargo test` 全部通过（36 个单元测试 + 10 个 CLI 测试 + 7 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
 
 ## 真实运行示例
 
@@ -94,7 +97,7 @@ JSONL diff 摘要（运行前 1 行，运行后共 7 行）：
 - v1 不支持并行工具调用：模型一次返回多个 `tool_calls` 时只执行第一个，其余忽略并在 stderr 警告。
 - v1 不做流式输出：长响应用户看不到中间进度。
 - 达到 `MAX_TURNS` 时最后一条 tool result 已完整保存在 JSONL 中，不再重复追加摘要；摘要同时打印到 stderr。
-- 手工编辑 JSONL 时必须保持 `assistant.tool_calls` 与对应 `tool` 消息成对：删除整对失败交互后继续运行正常（实测通过）；只删其中一条会由 DeepSeek 返回 HTTP 400（gish 映射为退出码 4，stderr 显示原始错误）。gish 不在本地校验配对。
+- 手工编辑 JSONL 会破坏 `assistant.tool_calls` 与 `tool` 配对时，gish 在加载时自动删除缺失的另一半并原子写回文件（stderr 逐条警告），详见 [docs/context.md](docs/context.md#工具调用配对的自动修复)；未改动仍成对的行保持原文本。
 - 多个 agent 可并行使用，但必须各自使用独立的 context 文件与工作目录；同一 context 文件并发运行没有文件锁，只是碰巧可用，结果不保证（实测见 [docs/experiments.md](docs/experiments.md)）。
 - agent 可以通过 shell 递归调用 gish 派发子 agent（实测两级递归成功）；子进程自动继承 `DEEPSEEK_API_KEY`，但 gish 没有递归深度限制或预算控制，递归会按层数放大 token 消耗。
 - Windows PowerShell 5.1 与 7+ 均按同一契约实现（`taskkill /T /F /PID` 杀进程树），本仓库在 Windows（Git Bash + PowerShell）上完成测试；Linux/macOS 路径（`$SHELL`、`process_group` + `kill -KILL -pgid`）已实现但未在本机实跑，需在对应平台执行 `cargo test` 验证。

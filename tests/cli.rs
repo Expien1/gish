@@ -198,3 +198,45 @@ fn pending_user_without_key_exits_2() {
     assert!(stderr(&out).contains("DEEPSEEK_API_KEY not set"));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn broken_tool_pairing_is_repaired_on_load() {
+    let dir = temp_dir("repair");
+    let ctx = dir.join("context.jsonl");
+    let ctx_str = ctx.to_string_lossy().into_owned();
+    assert_eq!(
+        gish(&["--init", "--context-file", &ctx_str], &dir)
+            .status
+            .code(),
+        Some(0)
+    );
+    let mut text = fs::read_to_string(&ctx).unwrap();
+    text.push_str(
+        "{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":\"r\",\"tool_calls\":[{\"id\":\"call_x\",\"type\":\"function\",\"function\":{\"name\":\"shell\",\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\"}}]}\n",
+    );
+    text.push_str("{\"role\":\"user\",\"content\":\"hi\"}\n");
+    fs::write(&ctx, text).unwrap();
+
+    // No API key: repair still happens during context load, before the key check.
+    let out = gish(&["--context-file", &ctx_str], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr_text = stderr(&out);
+    assert!(
+        stderr_text.contains("dropped tool_call `call_x`"),
+        "{stderr_text}"
+    );
+    assert!(
+        stderr_text.contains("DEEPSEEK_API_KEY not set"),
+        "{stderr_text}"
+    );
+
+    let lines: Vec<serde_json::Value> = fs::read_to_string(&ctx)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["role"], "system");
+    assert_eq!(lines[1]["role"], "user");
+    fs::remove_dir_all(dir).unwrap();
+}

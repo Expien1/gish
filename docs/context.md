@@ -28,6 +28,19 @@
 - 追加时若原文件末尾缺少换行会先补换行，然后写入一行紧凑 JSON 并 `sync_all`。
 - 工具 schema 硬编码在 [openai_compat.rs](../src/provider/openai_compat.rs)，不进入 JSONL，用户无法通过编辑上下文扩大模型能力。
 
+## 工具调用配对的自动修复
+
+加载 context（每次运行开始及循环内每轮重载）时，gish 会校验 `assistant.tool_calls` 与 `tool` 消息的配对；只要任意一半缺失，就自动删除另一半并把修复后的文件原子写回磁盘，同时在 stderr 逐条警告：
+
+| 情况 | 修复行为 | 警告示例 |
+|---|---|---|
+| `tool` 消息前没有包含其 `tool_call_id` 的 assistant `tool_calls` | 删除该 `tool` 行 | `line 3: dropped orphan tool message (tool_call_id \`call_x\`)` |
+| assistant 某个 `tool_call` 之后没有对应的 `tool` 响应 | 删除该 `tool_call`；若 assistant 因此没有任何 `tool_calls`：有非空 `content` 则保留为纯文本 assistant，否则删除该 assistant 行 | `line 3: dropped tool_call \`call_x\` (no matching tool message)` / `line 3: dropped assistant tool-call message (no matching tool responses)` |
+| assistant 有多个 `tool_calls`，只匹配到一部分 | 保留匹配成功的 `tool_call` 及其 `tool` 消息，其余 `tool_call` 与孤儿 `tool` 一并删除 | 同上 |
+| 配对完整 | 不改动文件（保留原始行文本与格式） | 无 |
+
+修复是幂等的：修复后文件再加载不会产生新的警告。被跳过但仍留在文件中的非法 JSON 行不会被此机制改写。
+
 ## System 哈希检查
 
 运行开始记录第 1 行消息规范化 JSON 的 FNV-1a 64 位哈希；运行结束重新加载并比较。若期间被修改（例如模型通过 shell 改了 JSONL），stderr 输出：

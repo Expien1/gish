@@ -32,7 +32,7 @@ config  无内部依赖
 
 ```text
 context.jsonl
-  │ context::load（第 1 行必须是 system；其余 system 行忽略并警告；坏行跳过并警告）
+  │ context::load（第 1 行必须是 system；其余 system 行忽略；坏行跳过并警告；tool 配对缺失自动删除另一半并写回）
   ▼
 main: 收集输入来源（--input-file / 管道 stdin / 位置参数）
   │ 有输入 -> 追加一条 user 行；无输入 -> 末尾 role 为 user 则视为待处理，否则退出 0
@@ -51,7 +51,7 @@ main: stdout 只打印最终文本；stderr 输出全部诊断；按结果映射
 
 ## 关键设计决定
 
-- 每轮从磁盘重载 JSONL：`reasoning_content`/`tool_calls` 的序列化路径每轮都被真实测试，且与用户手工编辑保持一致。
+- 每轮从磁盘重载 JSONL：`reasoning_content`/`tool_calls` 的序列化路径每轮都被真实测试，且与用户手工编辑保持一致。加载时自动修复缺失配对的 `tool_calls`/`tool` 行（规则见 [context.md](context.md#工具调用配对的自动修复)）。
 - `shell.rs` 只依赖 `types.rs`，用 `cargo test` 即可验证超时、截断、进程树清理。
 - 配置解析不引入 TOML crate：只支持 3 个字符串字段，手写解析器更小、更可预测。
 - 追加使用 `OpenOptions::append + sync_all`：避免 Windows 上 rename 的文件锁问题。

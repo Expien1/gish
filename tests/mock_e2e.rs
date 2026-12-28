@@ -448,3 +448,39 @@ fn system_modification_is_detected_across_turns() {
     assert!(first["content"].as_str().unwrap().contains("Hacked agent"));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn repaired_context_is_sent_cleanly_to_provider() {
+    let server = MockServer::start(|_, _, body| {
+        let msgs = body["messages"].as_array().unwrap();
+        assert_eq!(
+            msgs.len(),
+            2,
+            "orphan tool messaging should have been repaired: {msgs:?}"
+        );
+        assert_eq!(msgs[0]["role"], "system");
+        assert_eq!(msgs[1]["role"], "user");
+        chat_response(text_message("repaired-ok"), None)
+    });
+    let (dir, ctx) = setup(&server, "repair", "");
+    let mut text = fs::read_to_string(&ctx).unwrap();
+    text.push_str(
+        "{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"gone\",\"type\":\"function\",\"function\":{\"name\":\"shell\",\"arguments\":\"{}\"}}]}\n",
+    );
+    text.push_str("{\"role\":\"tool\",\"tool_call_id\":\"t1\",\"content\":\"out\"}\n");
+    text.push_str("{\"role\":\"tool\",\"tool_call_id\":\"orphan\",\"content\":\"out2\"}\n");
+    fs::write(&ctx, text).unwrap();
+
+    let out = run_agent(&dir, &ctx);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "repaired-ok");
+    let prepared_again = load_messages(&ctx);
+    // system + user(from run) + repaired-ok assistant: the dangling assistant was dropped, tool kept
+    assert!(prepared_again.iter().all(|m| m["role"] != "tool"));
+    fs::remove_dir_all(dir).unwrap();
+}
