@@ -36,13 +36,19 @@ cargo build --release
 API key 写在 TOML 配置文件里，不再使用环境变量。最简 `gish.toml`（放在当前目录或任一上级目录，向上查找到 git 根为止）：
 
 ```toml
+[provider]
 api_key = "sk-你的key"
 base_url = "https://api.deepseek.com"
 model = "deepseek-flash"
 reasoning_effort = "high"   # 可选
 max_tokens = 4096           # 可选：限制单次回复 token 上限
+
+[gish]
+shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # 可选；不填自动探测并写回绝对路径
 verbose = false             # 可选：true 时默认打印 usage/缓存统计（等效 -v）
 ```
+
+字段分成两个表：`[provider]` 放模型/端点/密钥，`[gish]` 放 gish 自身运行设置。`shell` 可填可执行文件路径或 PATH 中的名称，首次解析后会以绝对路径写回配置文件，之后不再探测；它同时决定 `shell` 工具 description 中向模型展示的 `Current shell: <路径> (<类型>).`，让模型第一轮就知道该用什么语法。
 
 - 默认查找顺序：用户级 `~/.config/gish/config.toml`（或 `$XDG_CONFIG_HOME/gish/config.toml`）→ 最近的 `gish.toml`（优先级更高）；字段逐级覆盖。
 - 用 `-f/--config <path>` 指定配置文件时，只使用内置默认值 + 该文件，不再读默认 `gish.toml`/用户配置。想用不同模型就准备多个文件：`gish -f pro.toml "任务"`。
@@ -50,7 +56,7 @@ verbose = false             # 可选：true 时默认打印 usage/缓存统计�
 - 配置里没有 `api_key`（或为空串）时，在写文件、发请求之前以退出码 2 退出并提示 `gish: api_key not set in config`。
 - 哪些模型字段值得配置、为什么暂不加入 `temperature`/`thinking` 等，见 [config.md](config.md#模型相关配置为什么加这些为什么不加那些)。
 - 配置文件包含密钥：请把它加入 `.gitignore`，不要提交；gish 不会把 key 写进 stdout、JSONL 或日志。
-- `gish --init` 生成的 `gish.toml` 模板中 `api_key = ""` 为占位空值，填写后即可运行；已存在的 `gish.toml` 不会被 `--init` 覆盖。详见 [config.md](config.md)。
+- `gish --init` 生成的 `gish.toml` 模板中 `api_key = ""` 为占位空值，填写后即可运行；模板已写入自动探测到的绝对 shell 路径，已有 `gish.toml` 不会被 `--init` 覆盖。详见 [config.md](config.md)。
 
 ## 4. 第一次运行
 
@@ -114,6 +120,10 @@ gish -c work.jsonl "继续上一步"
 | `--verbose` | `-v` |
 | `--input` | 无（可选参数，默认不填） |
 | `--help` | `-h` |
+
+### 5.4 模型字段的通用性
+
+`api_key`、`base_url`、`model`、`max_tokens` 在 OpenAI 兼容厂商中较常见，但细节有差异（Azure 认证头/路径、OpenAI 新推理模型改用 `max_completion_tokens`、Anthropic 原生协议不同等）；`reasoning_effort` 通用性最低（Anthropic 用 `thinking` + budget，Gemini 用 `thinkingConfig`，很多兼容网关忽略或拒绝未知字段）。gish 目前仅实测 DeepSeek；切换到其它厂商前请先确认认证方式、路径、`tools` 支持与上述字段兼容性。
 
 ## 6. 编辑上下文 JSONL
 

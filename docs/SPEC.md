@@ -47,7 +47,7 @@ src/
   main.rs            # CLI 解析、调度
   config.rs          # 配置文件加载、逐级覆盖
   context.rs         # JSONL 解析/追加、system 哈希检查
-  shell.rs           # ShellKind 检测、命令执行、超时、截断（不依赖 HTTP/JSON/CLI）
+  shell.rs           # shell 解析（配置/探测）、命令执行、超时、截断（不依赖 HTTP/JSON/CLI）
   provider/
     mod.rs           # Provider trait（一个方法）
     openai_compat.rs # DeepSeek / OpenAI 兼容请求构造与响应解析
@@ -125,11 +125,11 @@ codegen-units = 1
 
 ### 4.4 工具定义不进入 JSONL
 
-shell 工具的 schema **硬编码在 `provider/openai_compat.rs` 或 `types.rs` 中**。用户不可通过编辑 JSONL 修改工具定义。模型通过 shell 无法改变自身的能力边界。
+shell 工具的 schema 由代码生成（`provider/openai_compat.rs`），用户不可通过编辑 JSONL 修改工具定义。模型通过 shell 无法改变自身的能力边界。工具 description 使用英文，并动态附加一行稳定的执行环境信息：`Current shell: <绝对路径> (<shell 类型>).`（不含语法提示列表、cwd 或易变版本号），使模型直接知道该用哪种 shell 语法，且同一配置下保持请求前缀稳定。
 
 ### 4.5 初始化模板
 
-`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。第一行是一个**极简 system prompt**，例如：
+`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[gish]` 两个表，并写入自动探测到的绝对 shell 路径（探测失败则留空）。第一行是一个**极简 system prompt**，例如：
 
 ```json
 {"role":"system","content":"You are gish, a terminal agent. You have exactly one tool: shell. Use it to observe or change the environment. Prefer small, verifiable commands. Do not fabricate command output."}
@@ -184,14 +184,22 @@ gish --version
 
 ### 6.2 配置文件内容（只允许以下字段）
 
+配置按归属分为两个表（顶层键必须位于表内）：
+
 ```toml
+[provider]                  # 模型/端点/密钥
 api_key = "sk-..."
 base_url = "https://api.deepseek.com"
 model = "deepseek-flash"
 reasoning_effort = "high"   # 可选；不填则不传，用厂商默认
 max_tokens = 4096           # 可选；正整数，不填不传
+
+[gish]                      # gish 自身运行设置
+shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
 verbose = false             # 可选；true 时每轮在 stderr 打印 usage（等效 -v）
 ```
+
+`[gish] shell` 可填绝对/相对路径或 PATH 中的名称；支持 bash/zsh/sh/dash/ksh/fish/ash/pwsh/powershell/cmd，未知或不存在则退出 2。首次解析后把绝对路径写回当前生效配置文件（`--config` 文件 > 项目 `gish.toml` > 已存在用户配置），保留其余内容与注释；之后不再探测。
 
 **`reasoning_effort` 的映射**（DeepSeek 事实）：请求传入的 effort 与实际推理 effort 的映射为 `minimal→low`、`low→low`、`medium→high`、`high→high`、`xhigh→high`、`max→max`、`ultra→max`。DeepSeek 思考模式默认开启，默认 effort 为 `high`。gish 不填该字段时不传 `reasoning_effort`，让厂商默认生效。
 
@@ -245,14 +253,14 @@ gish: no pending user input. Append a user message to the context file, or provi
   "type": "function",
   "function": {
     "name": "shell",
-    "description": "在本地 shell 中执行一条命令。返回 exit_code、stdout、stderr（合并）。工作目录继承 gish 进程的 cwd。stdin 不开放。",
+    "description": "Execute one shell command locally. Returns exit_code, stdout, stderr (merged). Working directory inherits gish's cwd. stdin is closed.\nCurrent shell: <absolute path> (<shell type>).",
     "parameters": {
       "type": "object",
       "properties": {
-        "command": {"type": "string", "description": "要执行的 shell 命令"},
+        "command": {"type": "string", "description": "Shell command to execute"},
         "timeout_s": {
           "type": "number",
-          "description": "可选。超时秒数，单位是秒（不是毫秒）。不填使用默认 600 秒。最大 3600 秒。"
+          "description": "Optional timeout in seconds (not milliseconds). Defaults to 600; max 3600."
         }
       },
       "required": ["command"]
@@ -279,11 +287,17 @@ gish: no pending user input. Append a user message to the context file, or provi
 - **输出超过 `OUTPUT_MAX_CHARS = 100_000` 时，在中间截断**：保留前 50KB + `\n[gish: output truncated, middle omitted]\n` + 后 50KB。完整输出保存到临时文件，路径附在 tool result 末尾。中间截断比只保留开头更不容易丢失末尾的错误信息。
 - **非零退出码不是工具执行失败**。模型能看到 `exit_code: N` 并自行判断。只有 spawn 失败（可执行文件不存在、权限拒绝）才返回 `Err`。
 
-### 8.4 ShellKind 检测
+### 8.4 Shell 解析
 
-**Unix（Linux/macOS）**：读取 `$SHELL`，取 `file_name`；为空则默认 `bash`。调用 `<shell> --version` 取第一行版本。执行命令用 `<shell> -c <command>`。
-
-**Windows**：按顺序：`pwsh` 在 `PATH` 中 → `ShellKind::PowerShell7`（`pwsh -Command`）；否则 `PSModulePath` 存在或回退 → `ShellKind::PowerShell51`（`powershell.exe -Command`）。**v1 不检测 Git Bash**。
+- `[gish] shell` 指定路径或名称时按其解析为绝对可执行路径，按可执行文件名判断类型：
+  - bash/zsh/sh/dash/ksh/fish/ash：`<shell> -c <command>`
+  - pwsh：`<shell> -NoLogo -NoProfile -NonInteractive -Command <command>`
+  - powershell（5.1）：同参数 + UTF-8 输出与退出码兼容层
+  - cmd：`<shell> /D /C <command>`
+  - 未知 shell 或文件不存在：配置错误，退出码 2
+- 未配置时自动探测：Unix `$SHELL` 优先、PATH 中 `bash` 兜底；Windows PATH 中 `pwsh` → `powershell` → 系统目录 PowerShell。
+- 解析结果（绝对路径 + 类型）写回当前生效配置文件（见 §6.2），后续运行直接读取；工具 description 同步包含该路径与类型，模型无需试错。
+- PowerShell 5.1 兼容层：命令经环境变量 `GISH_SHELL_COMMAND` 传入，外层先设 UTF-8 输出编码再 `Invoke-Expression`，并从 `$Error`/`$LASTEXITCODE` 还原非零退出码。
 
 ### 8.5 stdin 与工作目录
 

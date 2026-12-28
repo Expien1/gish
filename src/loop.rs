@@ -6,7 +6,7 @@ use crate::config::Config;
 use crate::context;
 use crate::provider::openai_compat::parse_shell_args;
 use crate::provider::{ChatRequest, Provider};
-use crate::shell;
+use crate::shell::{self, ShellKind};
 use crate::types::Message;
 
 /// Maximum provider turns per run before giving up.
@@ -29,6 +29,7 @@ pub fn run(
     provider: &dyn Provider,
     context_path: &Path,
     config: &Config,
+    shell: &ShellKind,
     verbose: bool,
 ) -> anyhow::Result<Outcome> {
     let initial = context::load(context_path).map_err(anyhow::Error::msg)?;
@@ -37,15 +38,17 @@ pub fn run(
 
     let mut last_tool_output = String::new();
     let mut outcome = None;
+    let shell_info = shell.model_description();
 
     for _turn in 0..MAX_TURNS {
         let loaded = context::load(context_path).map_err(anyhow::Error::msg)?;
         let request = ChatRequest {
-            model: &config.model,
+            model: &config.provider.model,
             messages: &loaded.messages,
-            reasoning_effort: config.reasoning_effort.as_deref(),
+            reasoning_effort: config.provider.reasoning_effort.as_deref(),
             include_tools: true,
-            max_tokens: config.max_tokens,
+            max_tokens: config.provider.max_tokens,
+            shell_info: &shell_info,
         };
         let response = provider.chat(&request).map_err(anyhow::Error::new)?;
 
@@ -86,7 +89,7 @@ pub fn run(
         context::append(context_path, &assistant).map_err(anyhow::Error::msg)?;
 
         let result_content = match parse_shell_args(&tool_call.function.arguments) {
-            Ok(args) => match shell::run(&args.command, args.timeout_s) {
+            Ok(args) => match shell::run(shell, &args.command, args.timeout_s) {
                 Ok(output) => output.tool_content(),
                 Err(e) => format!("exit_code: -1\nstderr: gish: {e}"),
             },

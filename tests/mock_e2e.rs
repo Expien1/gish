@@ -157,7 +157,12 @@ fn run_gish(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-fn setup(server: &MockServer, scenario: &str, extra_toml: &str) -> (PathBuf, PathBuf) {
+fn setup(
+    server: &MockServer,
+    scenario: &str,
+    provider_extra: &str,
+    gish_extra: &str,
+) -> (PathBuf, PathBuf) {
     let dir = temp_dir(scenario);
     let ctx = dir.join("context.jsonl");
     assert_eq!(
@@ -169,7 +174,7 @@ fn setup(server: &MockServer, scenario: &str, extra_toml: &str) -> (PathBuf, Pat
     fs::write(
         dir.join("gish.toml"),
         format!(
-            "base_url = \"{}/{scenario}\"\napi_key = \"mock-key\"\n{extra_toml}",
+            "[provider]\nbase_url = \"{}/{scenario}\"\napi_key = \"mock-key\"\n{provider_extra}\n[gish]\n{gish_extra}",
             server.base_url
         ),
     )
@@ -202,7 +207,7 @@ fn max_turns_exits_3_and_persists_each_turn() {
             None,
         )
     });
-    let (dir, ctx) = setup(&server, "max", "");
+    let (dir, ctx) = setup(&server, "max", "", "");
     let out = run_agent(&dir, &ctx);
     assert_eq!(
         out.status.code(),
@@ -251,7 +256,7 @@ fn multiple_tool_calls_executes_only_first_with_warning() {
             chat_response(text_message("multi-final"), None)
         }
     });
-    let (dir, ctx) = setup(&server, "multi", "");
+    let (dir, ctx) = setup(&server, "multi", "", "");
     let out = run_agent(&dir, &ctx);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "multi-final");
@@ -293,7 +298,7 @@ fn invalid_arguments_and_out_of_range_timeout_are_fed_back() {
         }
     });
 
-    let (dir, ctx) = setup(&server, "badargs", "");
+    let (dir, ctx) = setup(&server, "badargs", "", "");
     let out = run_agent(&dir, &ctx);
     assert_eq!(out.status.code(), Some(0));
     let msgs = load_messages(&ctx);
@@ -304,7 +309,7 @@ fn invalid_arguments_and_out_of_range_timeout_are_fed_back() {
     );
     fs::remove_dir_all(dir).unwrap();
 
-    let (dir, ctx) = setup(&server, "badtimeout", "");
+    let (dir, ctx) = setup(&server, "badtimeout", "", "");
     let out = run_agent(&dir, &ctx);
     assert_eq!(out.status.code(), Some(0));
     let msgs = load_messages(&ctx);
@@ -328,7 +333,7 @@ fn http_error_and_malformed_response_map_to_exit_codes() {
         _ => (200, "this is not json".to_string()),
     });
 
-    let (dir, ctx) = setup(&server, "http400", "");
+    let (dir, ctx) = setup(&server, "http400", "", "");
     let out = run_agent(&dir, &ctx);
     assert_eq!(out.status.code(), Some(4));
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -338,7 +343,7 @@ fn http_error_and_malformed_response_map_to_exit_codes() {
     );
     fs::remove_dir_all(dir).unwrap();
 
-    let (dir, ctx) = setup(&server, "badjson", "");
+    let (dir, ctx) = setup(&server, "badjson", "", "");
     let out = run_agent(&dir, &ctx);
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -382,7 +387,7 @@ fn reasoning_replay_effort_and_nested_usage() {
         )
     });
 
-    let (dir, ctx) = setup(&server, "replay", "");
+    let (dir, ctx) = setup(&server, "replay", "", "");
     let out = run_agent(&dir, &ctx);
     assert_eq!(
         out.status.code(),
@@ -396,7 +401,7 @@ fn reasoning_replay_effort_and_nested_usage() {
     assert!(stderr.contains("cache_hit=5 cache_miss=9"), "{stderr}");
     fs::remove_dir_all(dir).unwrap();
 
-    let (dir, ctx) = setup(&server, "effort", "reasoning_effort = \"high\"\n");
+    let (dir, ctx) = setup(&server, "effort", "reasoning_effort = \"high\"\n", "");
     let out = run_agent(&dir, &ctx);
     assert_eq!(out.status.code(), Some(0));
     let requests = server.requests.lock().unwrap();
@@ -432,7 +437,7 @@ fn system_modification_is_detected_across_turns() {
             chat_response(text_message("sysmod-final"), None)
         }
     });
-    let (dir, ctx) = setup(&server, "sysmod", "");
+    let (dir, ctx) = setup(&server, "sysmod", "", "");
     *ctx_holder.lock().unwrap() = ctx.clone();
     let out = run_agent(&dir, &ctx);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -459,7 +464,7 @@ fn repaired_context_is_sent_cleanly_to_provider() {
         assert_eq!(msgs[1]["role"], "user");
         chat_response(text_message("repaired-ok"), None)
     });
-    let (dir, ctx) = setup(&server, "repair", "");
+    let (dir, ctx) = setup(&server, "repair", "", "");
     let mut text = fs::read_to_string(&ctx).unwrap();
     text.push_str(
         "{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"gone\",\"type\":\"function\",\"function\":{\"name\":\"shell\",\"arguments\":\"{}\"}}]}\n",
@@ -510,7 +515,7 @@ fn input_forms_default_context_and_config_selection() {
     fs::write(
         dir.join("gish.toml"),
         format!(
-            "base_url = \"{}/inputs\"\nmodel = \"project-model\"\napi_key = \"mock-key\"\n",
+            "[provider]\nbase_url = \"{}/inputs\"\nmodel = \"project-model\"\napi_key = \"mock-key\"\n[gish]\n",
             server.base_url
         ),
     )
@@ -569,7 +574,7 @@ fn input_forms_default_context_and_config_selection() {
     fs::write(
         dir.join("alt.toml"),
         format!(
-            "base_url = \"{}/alt\"\nmodel = \"alt-model\"\napi_key = \"alt-key\"\n",
+            "[provider]\nbase_url = \"{}/alt\"\nmodel = \"alt-model\"\napi_key = \"alt-key\"\n[gish]\n",
             server.base_url
         ),
     )
@@ -594,7 +599,7 @@ fn config_verbose_and_max_tokens_are_applied() {
         assert_eq!(body["max_tokens"], 123);
         chat_response(text_message("cfg-ok"), None)
     });
-    let (dir, ctx) = setup(&server, "cfgopts", "verbose = true\nmax_tokens = 123\n");
+    let (dir, ctx) = setup(&server, "cfgopts", "max_tokens = 123\n", "verbose = true\n");
     // No --verbose flag: verbose comes from gish.toml.
     let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "go"]);
     assert_eq!(
@@ -608,5 +613,64 @@ fn config_verbose_and_max_tokens_are_applied() {
         stderr.contains("cache_hit=60"),
         "usage should be printed via config verbose: {stderr}"
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn shell_path_is_persisted_and_identical_in_tool_description() {
+    let server = MockServer::start(|_, _, _| chat_response(text_message("ok"), None));
+    let (dir, ctx) = setup(&server, "shellinfo", "", "");
+    let out1 = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "first"]);
+    assert_eq!(
+        out1.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out1.stderr)
+    );
+    let cfg1 = fs::read_to_string(dir.join("gish.toml")).unwrap();
+    let shell_line = cfg1
+        .lines()
+        .find(|l| l.trim_start().starts_with("shell = \""))
+        .expect("shell setting should be written back to gish.toml");
+    let raw = shell_line
+        .trim()
+        .strip_prefix("shell = \"")
+        .unwrap()
+        .strip_suffix('"')
+        .unwrap();
+    let shell_path = raw.replace("\\\\", "\\").replace("\\\"", "\"");
+    assert!(
+        Path::new(&shell_path).is_absolute(),
+        "shell path should be absolute: {shell_path}"
+    );
+
+    let out2 = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "second"]);
+    assert_eq!(
+        out2.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+    let cfg2 = fs::read_to_string(dir.join("gish.toml")).unwrap();
+    assert_eq!(cfg1, cfg2, "config should be stable across runs");
+
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let descs: Vec<String> = requests
+        .iter()
+        .map(|(_, body)| {
+            body["tools"][0]["function"]["description"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(descs[0], descs[1], "tool description must stay identical");
+    assert!(
+        descs[0].contains(&format!("Current shell: {shell_path} (")),
+        "desc: {}",
+        descs[0]
+    );
+    assert!(descs[0].contains("Execute one shell command locally"));
     fs::remove_dir_all(dir).unwrap();
 }

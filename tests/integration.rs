@@ -39,7 +39,7 @@ fn full_shell_tool_loop() {
     fs::write(
         dir.join("gish.toml"),
         format!(
-            "base_url = \"https://api.deepseek.com\"\nmodel = \"deepseek-flash\"\napi_key = \"{api_key}\"\n"
+            "[provider]\nbase_url = \"https://api.deepseek.com\"\nmodel = \"deepseek-flash\"\napi_key = \"{api_key}\"\n[gish]\n"
         ),
     )
     .unwrap();

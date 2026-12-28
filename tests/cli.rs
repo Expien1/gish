@@ -74,9 +74,14 @@ fn init_defaults_to_gish_jsonl_and_refuses_overwrite() {
     assert!(first["content"].as_str().unwrap().contains("gish"));
     let cfg_path = dir.join("gish.toml");
     let cfg_text = fs::read_to_string(&cfg_path).unwrap();
+    assert!(cfg_text.contains("[provider]"));
+    assert!(cfg_text.contains("[gish]"));
     assert!(cfg_text.contains("api_key = \"\""));
     assert!(cfg_text.contains("base_url = \"https://api.deepseek.com\""));
     assert!(cfg_text.contains("model = \"deepseek-flash\""));
+    // The template embeds the auto-detected absolute shell path.
+    assert!(cfg_text.contains("shell = \""), "{cfg_text}");
+    assert!(!cfg_text.contains("shell = \"\""), "{cfg_text}");
 
     let out = gish(&["-i"], &dir);
     assert_eq!(out.status.code(), Some(2));
@@ -89,13 +94,13 @@ fn init_defaults_to_gish_jsonl_and_refuses_overwrite() {
 #[test]
 fn init_keeps_existing_config_and_supports_custom_config_path() {
     let dir = temp_dir("init-cfg");
-    fs::write(dir.join("gish.toml"), "model = \"custom\"\n").unwrap();
+    fs::write(dir.join("gish.toml"), "[provider]\nmodel = \"custom\"\n").unwrap();
     let out = gish(&["--init"], &dir);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
     assert!(stderr(&out).contains("gish.toml already exists; left unchanged"));
     assert_eq!(
         fs::read_to_string(dir.join("gish.toml")).unwrap(),
-        "model = \"custom\"\n"
+        "[provider]\nmodel = \"custom\"\n"
     );
     assert!(dir.join("gish.jsonl").is_file());
 
@@ -163,7 +168,11 @@ fn multiple_input_sources_rejected() {
 fn missing_api_key_in_config_exits_2_before_network_and_leaves_context_unchanged() {
     let dir = temp_dir("nokey");
     assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
-    fs::write(dir.join("gish.toml"), "model = \"deepseek-flash\"\n").unwrap();
+    fs::write(
+        dir.join("gish.toml"),
+        "[provider]\nmodel = \"deepseek-flash\"\n",
+    )
+    .unwrap();
     let before = fs::read_to_string(dir.join("gish.jsonl")).unwrap();
 
     let out = gish(&["hello"], &dir);
@@ -195,7 +204,7 @@ fn environment_api_key_is_ignored() {
 fn invalid_config_exits_2() {
     let dir = temp_dir("badcfg");
     assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
-    fs::write(dir.join("gish.toml"), "unknown_key = \"x\"\n").unwrap();
+    fs::write(dir.join("gish.toml"), "[provider]\nunknown_key = \"x\"\n").unwrap();
 
     let out = gish(&["hello"], &dir);
     assert_eq!(out.status.code(), Some(2));
@@ -208,8 +217,12 @@ fn explicit_config_replaces_default_config_lookup() {
     let dir = temp_dir("explicitcfg");
     assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
     // Broken project gish.toml must be ignored when --config is given.
-    fs::write(dir.join("gish.toml"), "broken = \"x\"\n").unwrap();
-    fs::write(dir.join("other.toml"), "model = \"deepseek-flash\"\n").unwrap();
+    fs::write(dir.join("gish.toml"), "[provider]\nbroken = \"x\"\n").unwrap();
+    fs::write(
+        dir.join("other.toml"),
+        "[provider]\nmodel = \"deepseek-flash\"\n",
+    )
+    .unwrap();
 
     let out = gish(&["-f", "other.toml", "hello"], &dir);
     assert_eq!(out.status.code(), Some(2));

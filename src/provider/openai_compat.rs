@@ -11,21 +11,29 @@ use crate::types::{Message, ToolCall, Usage};
 /// Global HTTP timeout for one chat request (covers long reasoning turns).
 const HTTP_TIMEOUT_S: u64 = 600;
 
-/// Hard-coded `shell` tool schema. Never read from JSONL, so the model cannot
-/// widen its own capabilities by editing context.
-pub fn shell_tool_schema() -> Value {
+/// Build the `shell` tool schema. The tool definition is generated in code
+/// (never read from JSONL) so the model cannot widen its own capabilities;
+/// `shell_info` adds the resolved shell path/family to the description.
+pub fn shell_tool_schema(shell_info: &str) -> Value {
+    let mut description = String::from(
+        "Execute one shell command locally. Returns exit_code, stdout, stderr (merged). Working directory inherits gish's cwd. stdin is closed.",
+    );
+    if !shell_info.trim().is_empty() {
+        description.push('\n');
+        description.push_str(shell_info);
+    }
     json!({
         "type": "function",
         "function": {
             "name": "shell",
-            "description": "在本地 shell 中执行一条命令。返回 exit_code、stdout、stderr（合并）。工作目录继承 gish 进程的 cwd。stdin 不开放。",
+            "description": description,
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "command": {"type": "string", "description": "要执行的 shell 命令"},
+                    "command": {"type": "string", "description": "Shell command to execute"},
                     "timeout_s": {
                         "type": "number",
-                        "description": "可选。超时秒数，单位是秒（不是毫秒）。不填使用默认 600 秒。最大 3600 秒。"
+                        "description": "Optional timeout in seconds (not milliseconds). Defaults to 600; max 3600."
                     }
                 },
                 "required": ["command"]
@@ -91,7 +99,9 @@ pub fn build_request_body(request: &ChatRequest<'_>) -> Value {
     let body = RequestBody {
         model: request.model,
         messages: request.messages,
-        tools: request.include_tools.then(|| vec![shell_tool_schema()]),
+        tools: request
+            .include_tools
+            .then(|| vec![shell_tool_schema(request.shell_info)]),
         tool_choice: request.include_tools.then_some("auto"),
         stream: false,
         reasoning_effort: request.reasoning_effort,
@@ -214,6 +224,7 @@ mod tests {
             reasoning_effort: None,
             include_tools: true,
             max_tokens: None,
+            shell_info: "",
         }
     }
 
@@ -314,6 +325,19 @@ mod tests {
             body["tools"][0]["function"]["parameters"]["required"][0],
             "command"
         );
+        let desc = body["tools"][0]["function"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(desc.contains("Execute one shell command locally"));
+        assert!(!desc.contains("Current shell:"));
+
+        let mut req_with_shell = request(&msgs);
+        req_with_shell.shell_info = "Current shell: /bin/bash (bash).";
+        let body_with_shell = build_request_body(&req_with_shell);
+        let desc2 = body_with_shell["tools"][0]["function"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(desc2.contains("Current shell: /bin/bash (bash)."));
         assert!(body.get("reasoning_effort").is_none());
         assert!(body.get("temperature").is_none());
         assert!(body.get("presence_penalty").is_none());

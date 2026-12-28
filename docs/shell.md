@@ -39,9 +39,16 @@ stdout:
 
 - 超过 `OUTPUT_MAX_CHARS = 100_000` 字符时中间截断：保留前 50_000 字符 + `\n[gish: output truncated, middle omitted]\n` + 后 50_000 字符；完整输出写入系统临时目录的 `gish-output-<pid>-<nanos>.txt`，路径附在末尾。
 
-## Shell 检测
+## Shell 解析与配置
 
-- Unix：读取 `$SHELL` 取文件名，空则 `bash`；版本取 `<shell> --version` 首行；执行 `<shell> -c <command>`。
-- Windows：`PATH` 中有 `pwsh` 则用 PowerShell 7（`pwsh -NoLogo -NoProfile -NonInteractive -Command`）；否则 `powershell.exe`（PowerShell 5.1）。
+- `[gish] shell`（见 [config.md](config.md)）可指定 shell 路径或 PATH 中的名称；不填时自动探测：Unix 读取 `$SHELL`（失败则 PATH 中 `bash`），Windows 查找 `pwsh` → `powershell.exe` → 系统目录 PowerShell。
+- 解析结果统一为**绝对路径 + 类型**，按类型构造命令：
+  - `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash`：`<path> -c <command>`
+  - `pwsh`：`<path> -NoLogo -NoProfile -NonInteractive -Command <command>`
+  - `powershell.exe`（5.1）：同样参数，并加 UTF-8/退出码兼容层（命令经 `GISH_SHELL_COMMAND` 环境变量 + `Invoke-Expression`，先设置 UTF-8 输出编码，再从 `$Error`/`$LASTEXITCODE` 还原退出码）
+  - `cmd.exe`：`<path> /D /C <command>`
+  - 其它未知 shell 在启动前以退出码 2 报配置错误
+- 自动探测到的绝对路径会写回配置文件（保留其余内容与注释），之后运行不再探测；已配置的名称/相对路径也会规范化为绝对路径写回。
+- `shell` 工具 description（英文）包含执行环境信息：`Current shell: <绝对路径> (<类型>).`，并尽量精简（不堆叠语法提示），让模型根据实际 shell 自行选择语法；同一配置下 description 保持稳定，不影响前缀缓存。
 - PowerShell 5.1 兼容层：PowerShell 5.1 重定向输出默认按 OEM 代码页编码，且语法错误会在任何编码设置执行前中止脚本。gish 把用户命令放入环境变量 `GISH_SHELL_COMMAND`，先用固定安全脚本设置 UTF-8 输出编码，再 `Invoke-Expression` 求值用户命令，并在结束后按 `$Error.Count` / `$LASTEXITCODE` 还原非零退出码。这样语法错误信息也是可读 UTF-8，`exit N` 仍原样传播。
 - 检测结果进程内缓存一次。

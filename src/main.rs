@@ -18,6 +18,7 @@ use argh::FromArgs;
 use crate::config::Config;
 use crate::provider::openai_compat::OpenAiCompat;
 use crate::provider::ProviderError;
+use crate::shell::ShellKind;
 use crate::types::Message;
 
 /// Default context file name when `--context-jsonl` is not given.
@@ -99,7 +100,10 @@ fn main() -> ExitCode {
             .config
             .clone()
             .unwrap_or_else(|| PathBuf::from(config::DEFAULT_CONFIG_FILE));
-        return match config::write_init_template(&config_path) {
+        let detected = shell::resolve(None)
+            .ok()
+            .map(|s| s.path.to_string_lossy().into_owned());
+        return match config::write_init_template(&config_path, detected.as_deref()) {
             Ok(true) => ExitCode::SUCCESS,
             Ok(false) => {
                 eprintln!(
@@ -115,13 +119,14 @@ fn main() -> ExitCode {
         };
     }
 
-    let cfg = match Config::resolve(args.config.as_deref()) {
+    let loaded_cfg = match config::resolve(args.config.as_deref()) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("gish: invalid configuration: {e}");
             return ExitCode::from(2);
         }
     };
+    let cfg = &loaded_cfg.config;
 
     if !context_path.is_file() {
         eprintln!(
@@ -131,10 +136,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
-    let verbose = args.verbose || cfg.verbose;
+    let verbose = args.verbose || cfg.gish.verbose;
     match gather_input(&args) {
-        Ok(Some(text)) => run_with_new_input(&context_path, &cfg, &text, verbose),
-        Ok(None) => run_with_pending_input(&context_path, &cfg, verbose),
+        Ok(Some(text)) => run_with_new_input(&context_path, &loaded_cfg, &text, verbose),
+        Ok(None) => run_with_pending_input(&context_path, &loaded_cfg, verbose),
         Err(code) => code,
     }
 }
@@ -193,29 +198,73 @@ fn gather_input(args: &Args) -> Result<Option<String>, ExitCode> {
     }
 }
 
-fn run_with_new_input(context_path: &Path, cfg: &Config, text: &str, verbose: bool) -> ExitCode {
+fn resolve_shell_and_persist(loaded: &config::LoadedConfig) -> Result<ShellKind, ExitCode> {
+    let configured = loaded
+        .config
+        .gish
+        .shell
+        .as_deref()
+        .map(|p| p.to_string_lossy().into_owned());
+    let shell = shell::resolve(configured.as_deref()).map_err(|e| {
+        eprintln!("gish: invalid configuration: {e}");
+        ExitCode::from(2)
+    })?;
+    let resolved_str = shell.path.to_string_lossy().into_owned();
+    let needs_write = match &loaded.config.gish.shell {
+        Some(existing) => existing.as_path() != shell.path.as_path(),
+        None => true,
+    };
+    if needs_write {
+        if let Some(path) = &loaded.source_file {
+            if let Err(e) = config::write_shell_setting(path, &resolved_str) {
+                eprintln!(
+                    "gish: could not persist shell path to {}: {e}",
+                    path.display()
+                );
+            }
+        }
+    }
+    Ok(shell)
+}
+
+fn run_with_new_input(
+    context_path: &Path,
+    loaded: &config::LoadedConfig,
+    text: &str,
+    verbose: bool,
+) -> ExitCode {
+    let cfg = &loaded.config;
     let Some(api_key) = require_api_key(cfg) else {
         return ExitCode::from(2);
+    };
+    let shell = match resolve_shell_and_persist(loaded) {
+        Ok(s) => s,
+        Err(code) => return code,
     };
     if let Err(e) = context::append(context_path, &Message::user(text)) {
         eprintln!("gish: {e}");
         return ExitCode::from(1);
     }
-    run_agent(context_path, cfg, api_key, verbose)
+    run_agent(context_path, cfg, &shell, api_key, verbose)
 }
 
-fn run_with_pending_input(context_path: &Path, cfg: &Config, verbose: bool) -> ExitCode {
-    let loaded = match context::load(context_path) {
+fn run_with_pending_input(
+    context_path: &Path,
+    loaded: &config::LoadedConfig,
+    verbose: bool,
+) -> ExitCode {
+    let cfg = &loaded.config;
+    let loaded_ctx = match context::load(context_path) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("gish: {e}");
             return ExitCode::from(1);
         }
     };
-    for warning in &loaded.warnings {
+    for warning in &loaded_ctx.warnings {
         eprintln!("gish: {warning}");
     }
-    let pending = loaded
+    let pending = loaded_ctx
         .messages
         .last()
         .map(|m| m.role == "user")
@@ -229,11 +278,16 @@ fn run_with_pending_input(context_path: &Path, cfg: &Config, verbose: bool) -> E
     let Some(api_key) = require_api_key(cfg) else {
         return ExitCode::from(2);
     };
-    run_agent(context_path, cfg, api_key, verbose)
+    let shell = match resolve_shell_and_persist(loaded) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    run_agent(context_path, cfg, &shell, api_key, verbose)
 }
 
 fn require_api_key(cfg: &Config) -> Option<String> {
     match cfg
+        .provider
         .api_key
         .as_deref()
         .map(str::trim)
@@ -247,9 +301,15 @@ fn require_api_key(cfg: &Config) -> Option<String> {
     }
 }
 
-fn run_agent(context_path: &Path, cfg: &Config, api_key: String, verbose: bool) -> ExitCode {
-    let provider = OpenAiCompat::new(cfg.base_url.clone(), api_key);
-    match agent_loop::run(&provider, context_path, cfg, verbose) {
+fn run_agent(
+    context_path: &Path,
+    cfg: &Config,
+    shell: &ShellKind,
+    api_key: String,
+    verbose: bool,
+) -> ExitCode {
+    let provider = OpenAiCompat::new(cfg.provider.base_url.clone(), api_key);
+    match agent_loop::run(&provider, context_path, cfg, shell, verbose) {
         Ok(agent_loop::Outcome::Final(text)) => {
             print!("{text}");
             if !text.ends_with('\n') {

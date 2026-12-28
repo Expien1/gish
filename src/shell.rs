@@ -1,13 +1,15 @@
-//! Shell detection and command execution.
+//! Shell resolution and command execution.
 //!
-//! Independent of HTTP/JSON/CLI so it can be tested in isolation. Every command
-//! runs in a fresh process with stdin from the null device, stdout and stderr
-//! merged, killed as a process tree on timeout, and middle-truncated when huge.
+//! Independent of HTTP/JSON/CLI so it can be tested in isolation. A shell is
+//! resolved once to an absolute executable path plus a family that determines
+//! how commands are invoked. Every command runs in a fresh process with stdin
+//! from the null device, stdout and stderr merged, killed as a process tree on
+//! timeout, and middle-truncated when huge.
 
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crate::types::ShellOutput;
@@ -21,7 +23,8 @@ pub const OUTPUT_MAX_CHARS: usize = 100_000;
 /// Characters kept from each end when truncating.
 const KEEP_CHARS: usize = OUTPUT_MAX_CHARS / 2;
 
-/// Error raised before/while spawning a command. Rendered to the model as a tool result.
+/// Error raised before/while resolving or spawning a shell. Rendered to the
+/// model as a tool result (or reported as a config error for bad `shell` values).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellError(pub String);
 
@@ -33,41 +36,64 @@ impl std::fmt::Display for ShellError {
 
 impl std::error::Error for ShellError {}
 
-/// Shell family used to run commands.
-///
-/// Some variants are only constructed on their target platform.
-#[allow(dead_code)]
+/// Shell family determining how a command is passed to the executable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellFamily {
+    /// POSIX-style shell (bash/zsh/sh/dash/ksh/fish/ash) invoked with `-c`.
+    Posix,
+    /// Windows PowerShell 5.1 (`powershell.exe`) with UTF-8 wrapper.
+    PowerShell51,
+    /// PowerShell 7 (`pwsh`) invoked with `-Command`.
+    PowerShell7,
+    /// Windows `cmd.exe` invoked with `/D /C`.
+    Cmd,
+}
+
+/// Resolved shell executable and family.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ShellKind {
-    /// Unix shell (`$SHELL`, default `bash`) invoked as `<shell> -c <command>`.
-    Unix {
-        /// Executable name or path.
-        program: String,
-        /// First line of `<shell> --version`.
-        version: String,
-    },
-    /// PowerShell 7 (`pwsh`) on Windows.
-    PowerShell7 {
-        /// Version string reported by `pwsh --version`.
-        version: String,
-    },
-    /// Windows PowerShell 5.1 (`powershell.exe`).
-    PowerShell51 {
-        /// Version string from `$PSVersionTable.PSVersion`.
-        version: String,
-    },
+pub struct ShellKind {
+    /// Absolute path to the shell executable.
+    pub path: PathBuf,
+    /// Family used to choose invocation arguments.
+    pub family: ShellFamily,
 }
 
 impl ShellKind {
+    /// Short, stable label for the model and diagnostics, e.g. `bash` or
+    /// `Windows PowerShell 5.1`.
+    pub fn display_name(&self) -> String {
+        match self.family {
+            ShellFamily::Posix => self
+                .path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| "shell".into()),
+            ShellFamily::PowerShell51 => "Windows PowerShell 5.1".into(),
+            ShellFamily::PowerShell7 => "PowerShell 7".into(),
+            ShellFamily::Cmd => "cmd.exe".into(),
+        }
+    }
+
+    /// Minimal, stable text embedded in the shell tool description so the model
+    /// knows which executable and shell family will run its commands.
+    pub fn model_description(&self) -> String {
+        format!(
+            "Current shell: {} ({}).",
+            self.path.display(),
+            self.display_name()
+        )
+    }
+
     fn build_command(&self, command: &str) -> Command {
-        match self {
-            ShellKind::Unix { program, .. } => {
-                let mut cmd = Command::new(program);
+        match self.family {
+            ShellFamily::Posix => {
+                let mut cmd = Command::new(&self.path);
                 cmd.arg("-c").arg(command);
                 cmd
             }
-            ShellKind::PowerShell7 { .. } => {
-                let mut cmd = Command::new("pwsh");
+            ShellFamily::PowerShell7 => {
+                let mut cmd = Command::new(&self.path);
                 cmd.args([
                     "-NoLogo",
                     "-NoProfile",
@@ -77,14 +103,14 @@ impl ShellKind {
                 ]);
                 cmd
             }
-            ShellKind::PowerShell51 { .. } => {
+            ShellFamily::PowerShell51 => {
                 // Windows PowerShell 5.1 encodes redirected output with the OEM code page
                 // by default, and a syntax error aborts the script before any in-script
                 // encoding setup runs. Pass the command through an environment variable
                 // and evaluate it with Invoke-Expression only after UTF-8 is configured,
                 // so even parse-error messages are readable UTF-8 on every locale.
                 const PS51_WRAPPER: &str = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; $gish_cmd=$env:GISH_SHELL_COMMAND; Remove-Item Env:GISH_SHELL_COMMAND -ErrorAction SilentlyContinue; $Error.Clear(); $global:LASTEXITCODE=0; Invoke-Expression $gish_cmd; if ($Error.Count -gt 0 -or $LASTEXITCODE -ne 0) { exit 1 }";
-                let mut cmd = Command::new("powershell.exe");
+                let mut cmd = Command::new(&self.path);
                 cmd.args([
                     "-NoLogo",
                     "-NoProfile",
@@ -95,75 +121,138 @@ impl ShellKind {
                 cmd.env("GISH_SHELL_COMMAND", command);
                 cmd
             }
-        }
-    }
-}
-
-static DETECTED: OnceLock<ShellKind> = OnceLock::new();
-
-/// Return the process-wide detected shell (detected once on first call).
-pub fn current() -> &'static ShellKind {
-    DETECTED.get_or_init(detect)
-}
-
-/// Detect the shell for this platform.
-///
-/// Unix: `$SHELL` basename, falling back to `bash`.
-/// Windows: `pwsh` on PATH, otherwise `powershell.exe`.
-pub fn detect() -> ShellKind {
-    #[cfg(windows)]
-    {
-        if find_in_path("pwsh").is_some() {
-            return ShellKind::PowerShell7 {
-                version: first_line(Command::new("pwsh").arg("--version")),
-            };
-        }
-        let version = first_line(Command::new("powershell.exe").args([
-            "-NoLogo",
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "$PSVersionTable.PSVersion.ToString()",
-        ]));
-        ShellKind::PowerShell51 { version }
-    }
-    #[cfg(not(windows))]
-    {
-        let program = std::env::var("SHELL")
-            .ok()
-            .and_then(|s| {
-                std::path::Path::new(&s)
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .map(str::to_owned)
-            })
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "bash".into());
-        let version = first_line(Command::new(&program).arg("--version"));
-        ShellKind::Unix { program, version }
-    }
-}
-
-fn first_line(cmd: &mut Command) -> String {
-    cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    let Ok(output) = cmd.output() else {
-        return String::new();
-    };
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.lines().next().unwrap_or("").trim().to_string()
-}
-
-#[cfg(windows)]
-fn find_in_path(name: &str) -> Option<std::path::PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        for candidate in [dir.join(format!("{name}.exe")), dir.join(name)] {
-            if candidate.is_file() {
-                return Some(candidate);
+            ShellFamily::Cmd => {
+                let mut cmd = Command::new(&self.path);
+                cmd.args(["/D", "/C", command]);
+                cmd
             }
         }
     }
-    None
+}
+
+/// Resolve the shell to use.
+///
+/// `configured`: path or executable name from `[gish] shell`; when `None`/empty
+/// auto-detects (`$SHELL` then `bash` on Unix; `pwsh` then `powershell` on
+/// Windows). The returned path is absolute.
+pub fn resolve(configured: Option<&str>) -> Result<ShellKind, ShellError> {
+    if let Some(spec) = configured.map(str::trim).filter(|s| !s.is_empty()) {
+        let path = resolve_executable(spec)?;
+        let family = classify(&path)?;
+        return Ok(ShellKind { path, family });
+    }
+    auto_detect()
+}
+
+fn auto_detect() -> Result<ShellKind, ShellError> {
+    #[cfg(windows)]
+    {
+        for name in ["pwsh", "powershell"] {
+            if let Ok(path) = resolve_executable(name) {
+                let family = classify(&path)?;
+                return Ok(ShellKind { path, family });
+            }
+        }
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            let fallback =
+                PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+            if fallback.is_file() {
+                return Ok(ShellKind {
+                    path: fallback,
+                    family: ShellFamily::PowerShell51,
+                });
+            }
+        }
+        Err(ShellError(
+            "no supported shell found (looked for pwsh, powershell in PATH)".into(),
+        ))
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(shell) = std::env::var("SHELL") {
+            if !shell.trim().is_empty() {
+                if let Ok(path) = resolve_executable(shell.trim()) {
+                    if let Ok(family) = classify(&path) {
+                        return Ok(ShellKind { path, family });
+                    }
+                }
+            }
+        }
+        let path = resolve_executable("bash").map_err(|_| {
+            ShellError(
+                "no supported shell found ($SHELL unset/invalid and bash not in PATH)".into(),
+            )
+        })?;
+        let family = classify(&path)?;
+        Ok(ShellKind { path, family })
+    }
+}
+
+fn classify(path: &Path) -> Result<ShellFamily, ShellError> {
+    let base = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let name = base.strip_suffix(".exe").unwrap_or(&base);
+    match name {
+        "bash" | "zsh" | "sh" | "dash" | "ksh" | "fish" | "ash" => Ok(ShellFamily::Posix),
+        "powershell" => Ok(ShellFamily::PowerShell51),
+        "pwsh" => Ok(ShellFamily::PowerShell7),
+        "cmd" => Ok(ShellFamily::Cmd),
+        other => Err(ShellError(format!(
+            "unsupported shell `{other}` (supported: bash, zsh, sh, dash, ksh, fish, ash, pwsh, powershell, cmd)"
+        ))),
+    }
+}
+
+fn resolve_executable(spec: &str) -> Result<PathBuf, ShellError> {
+    let has_separator = spec.contains('/') || (cfg!(windows) && spec.contains('\\'));
+    if has_separator || Path::new(spec).is_absolute() {
+        let candidate = absolute(Path::new(spec))?;
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+        #[cfg(windows)]
+        if candidate.extension().is_none() {
+            let with_exe = candidate.with_extension("exe");
+            if with_exe.is_file() {
+                return Ok(with_exe);
+            }
+        }
+        return Err(ShellError(format!("shell not found: {spec}")));
+    }
+
+    let path_var = std::env::var_os("PATH")
+        .ok_or_else(|| ShellError(format!("cannot resolve shell `{spec}`: PATH is not set")))?;
+    for dir in std::env::split_paths(&path_var) {
+        #[cfg(windows)]
+        let candidates = {
+            let mut v = vec![dir.join(spec)];
+            if Path::new(spec).extension().is_none() {
+                v.push(dir.join(format!("{spec}.exe")));
+            }
+            v
+        };
+        #[cfg(not(windows))]
+        let candidates = vec![dir.join(spec)];
+        for candidate in candidates {
+            if candidate.is_file() {
+                return absolute(&candidate);
+            }
+        }
+    }
+    Err(ShellError(format!("shell not found in PATH: {spec}")))
+}
+
+fn absolute(path: &Path) -> Result<PathBuf, ShellError> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        let cwd =
+            std::env::current_dir().map_err(|e| ShellError(format!("cannot read cwd: {e}")))?;
+        Ok(cwd.join(path))
+    }
 }
 
 /// Run one shell command and return its merged, possibly truncated output.
@@ -172,9 +261,12 @@ fn find_in_path(name: &str) -> Option<std::path::PathBuf> {
 /// [`DEFAULT_TIMEOUT_S`]. Out-of-range values are rejected before spawning.
 /// A non-zero exit code is a normal outcome, not an error; only validation and
 /// spawn failures return `Err`.
-pub fn run(command: &str, timeout_s: Option<f64>) -> Result<ShellOutput, ShellError> {
+pub fn run(
+    shell: &ShellKind,
+    command: &str,
+    timeout_s: Option<f64>,
+) -> Result<ShellOutput, ShellError> {
     let timeout = resolve_timeout(timeout_s)?;
-    let shell = current();
     let mut cmd = shell.build_command(command);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -313,7 +405,7 @@ fn kill_tree(child: &mut Child) {
 
 /// Middle-truncate output over [`OUTPUT_MAX_CHARS`] characters, saving the full
 /// text to a temp file. Returns the (possibly truncated) output and the temp path.
-fn truncate_output(full: &str) -> (String, Option<std::path::PathBuf>) {
+fn truncate_output(full: &str) -> (String, Option<PathBuf>) {
     if full.chars().count() <= OUTPUT_MAX_CHARS {
         return (full.to_string(), None);
     }
@@ -338,6 +430,10 @@ fn truncate_output(full: &str) -> (String, Option<std::path::PathBuf>) {
 mod tests {
     use super::*;
 
+    fn test_shell() -> ShellKind {
+        resolve(None).unwrap()
+    }
+
     fn path_suffix() -> String {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -346,7 +442,7 @@ mod tests {
         format!("{}-{nanos}", std::process::id())
     }
 
-    fn temp_path(name: &str) -> std::path::PathBuf {
+    fn temp_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("gish-shell-test-{}-{name}", path_suffix()))
     }
 
@@ -359,11 +455,6 @@ mod tests {
         "true"
     }
 
-    #[cfg(windows)]
-    fn cmd_exit_1() -> &'static str {
-        "exit 1"
-    }
-    #[cfg(not(windows))]
     fn cmd_exit_1() -> &'static str {
         "exit 1"
     }
@@ -395,30 +486,25 @@ mod tests {
         "yes err | head -c 200000 >&2; true"
     }
 
-    #[cfg(windows)]
-    fn cmd_missing() -> &'static str {
-        "definitely_not_a_command_gish_test"
-    }
-    #[cfg(not(windows))]
     fn cmd_missing() -> &'static str {
         "definitely_not_a_command_gish_test"
     }
 
     #[cfg(windows)]
-    fn cmd_touch(path: &std::path::Path) -> String {
+    fn cmd_touch(path: &Path) -> String {
         format!(
             "New-Item -ItemType File -Force '{}' | Out-Null",
             path.display()
         )
     }
     #[cfg(not(windows))]
-    fn cmd_touch(path: &std::path::Path) -> String {
+    fn cmd_touch(path: &Path) -> String {
         format!("touch '{}'", path.display())
     }
 
     #[test]
     fn long_output_is_middle_truncated_and_saved() {
-        let out = run(cmd_big_stdout(), None).unwrap();
+        let out = run(&test_shell(), cmd_big_stdout(), None).unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert!(out
             .output
@@ -435,7 +521,7 @@ mod tests {
     #[test]
     fn timeout_kills_command() {
         let started = Instant::now();
-        let out = run(cmd_sleep_60(), Some(1.0)).unwrap();
+        let out = run(&test_shell(), cmd_sleep_60(), Some(1.0)).unwrap();
         assert!(out.timed_out);
         assert_eq!(out.exit_code, None);
         assert!(started.elapsed() < Duration::from_secs(15));
@@ -454,13 +540,12 @@ mod tests {
         )
         .unwrap();
         let command = format!("sh '{}'", script_file.display());
-        let out = run(&command, Some(1.0)).unwrap();
+        let out = run(&test_shell(), &command, Some(1.0)).unwrap();
         assert!(out.timed_out);
         let child_pid = std::fs::read_to_string(&pid_file)
             .unwrap()
             .trim()
             .to_string();
-        // Give the kernel a moment to reap the killed process group.
         std::thread::sleep(Duration::from_millis(200));
         let alive = Command::new("kill")
             .args(["-0", &child_pid])
@@ -476,7 +561,7 @@ mod tests {
 
     #[test]
     fn nonzero_exit_is_normal_output() {
-        let out = run(cmd_exit_1(), None).unwrap();
+        let out = run(&test_shell(), cmd_exit_1(), None).unwrap();
         assert_eq!(out.exit_code, Some(1));
         assert!(!out.timed_out);
         assert!(out.tool_content().contains("[exit 1,"));
@@ -484,14 +569,14 @@ mod tests {
 
     #[test]
     fn no_output_command() {
-        let out = run(cmd_noop(), None).unwrap();
+        let out = run(&test_shell(), cmd_noop(), None).unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert!(out.output.trim().is_empty());
     }
 
     #[test]
     fn large_stderr_is_merged_and_truncated() {
-        let out = run(cmd_big_stderr(), None).unwrap();
+        let out = run(&test_shell(), cmd_big_stderr(), None).unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert!(out
             .output
@@ -504,7 +589,7 @@ mod tests {
 
     #[test]
     fn missing_command_reports_shell_error() {
-        let out = run(cmd_missing(), None).unwrap();
+        let out = run(&test_shell(), cmd_missing(), None).unwrap();
         assert_ne!(out.exit_code, Some(0));
         assert!(!out.output.trim().is_empty());
         #[cfg(not(windows))]
@@ -513,9 +598,10 @@ mod tests {
 
     #[test]
     fn out_of_range_timeout_is_rejected_without_running() {
+        let shell = test_shell();
         for value in [0.0, 9999.0] {
             let marker = temp_path("never-created");
-            let err = run(&cmd_touch(&marker), Some(value)).unwrap_err();
+            let err = run(&shell, &cmd_touch(&marker), Some(value)).unwrap_err();
             let expected = format!(
                 "timeout_s must be between 1 and 3600 seconds, got {}; command not run",
                 format_number(value)
@@ -531,7 +617,7 @@ mod tests {
         let command = "Write-Output '中文测试'";
         #[cfg(not(windows))]
         let command = "printf '中文测试'";
-        let out = run(command, None).unwrap();
+        let out = run(&test_shell(), command, None).unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert!(
             out.output.contains("中文测试"),
@@ -542,8 +628,12 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn powershell_parse_errors_are_utf8() {
-        let out = run("this_is_not || a_valid_command", None).unwrap();
+    fn powershell51_parse_errors_are_utf8() {
+        let shell = test_shell();
+        if shell.family != ShellFamily::PowerShell51 {
+            return;
+        }
+        let out = run(&shell, "this_is_not || a_valid_command", None).unwrap();
         assert_ne!(out.exit_code, Some(0));
         assert!(!out.output.trim().is_empty(), "expected parse error output");
         assert!(
@@ -554,11 +644,40 @@ mod tests {
     }
 
     #[test]
-    fn detection_reports_a_shell() {
-        match detect() {
-            ShellKind::Unix { program, .. } => assert!(!program.is_empty()),
-            ShellKind::PowerShell7 { .. } => {}
-            ShellKind::PowerShell51 { .. } => {}
-        }
+    fn resolve_returns_absolute_supported_shell() {
+        let shell = resolve(None).unwrap();
+        assert!(shell.path.is_absolute());
+        assert!(shell.path.is_file());
+        let desc = shell.model_description();
+        assert!(desc.contains(&shell.path.display().to_string()));
+        assert!(desc.starts_with("Current shell: "));
+    }
+
+    #[test]
+    fn resolve_accepts_name_path_and_rejects_unknown_or_missing() {
+        #[cfg(windows)]
+        let name = "powershell";
+        #[cfg(not(windows))]
+        let name = "sh";
+        let by_name = resolve(Some(name)).unwrap();
+        assert!(by_name.path.is_absolute());
+        let by_path = resolve(Some(&by_name.path.to_string_lossy())).unwrap();
+        assert_eq!(by_path.path, by_name.path);
+
+        let err = resolve(Some("definitely_missing_shell_xyz")).unwrap_err();
+        assert!(err.0.contains("shell not found"), "{}", err.0);
+
+        let unknown = {
+            let base = temp_path("nushell");
+            if cfg!(windows) {
+                base.with_extension("exe")
+            } else {
+                base
+            }
+        };
+        std::fs::write(&unknown, "").unwrap();
+        let err = resolve(Some(&unknown.to_string_lossy())).unwrap_err();
+        assert!(err.0.contains("unsupported shell"), "{}", err.0);
+        let _ = std::fs::remove_file(&unknown);
     }
 }

@@ -7,9 +7,9 @@
 ```text
 src/
   main.rs                  CLI 解析、输入来源合并、退出码映射、配置错误处理
-  config.rs                配置文件加载与逐级覆盖（最小 TOML 子集）
+  config.rs                配置文件加载与逐级覆盖（[provider]/[gish] 表）、shell 路径写回、模板生成
   context.rs               上下文 JSONL 解析/追加/初始化、工具配对自动修复、system 哈希
-  shell.rs                 ShellKind 检测、命令执行、超时杀进程树、输出截断
+  shell.rs                 shell 解析（配置/探测 -> 绝对路径 + 类型）、命令执行、超时杀进程树、输出截断、模型可见 shell 描述
   provider/
     mod.rs                 Provider trait 与 ChatRequest/ChatResponse/ProviderError
     openai_compat.rs       OpenAI 兼容请求构造、响应解析、shell 工具 schema
@@ -22,6 +22,7 @@ src/
 ```text
 main -> {config, context, provider, loop, types}
 loop -> {config, context, provider, shell, types}
+main -> shell（启动时解析一次，传给 loop 与 provider 的工具描述）
 provider -> types
 shell -> types           （不依赖 HTTP / JSON / CLI，可独立测试）
 context -> types
@@ -34,7 +35,7 @@ config  无内部依赖
 gish.jsonl（或 -c 指定文件）
   │ context::load（第 1 行必须是 system；其余 system 行忽略；坏行跳过并警告；tool 配对缺失自动删除另一半并写回）
   ▼
-main: 收集输入来源（--input / 位置参数 / 管道 stdin；已有文件路径读取全文）
+main: 收集输入来源（--input / 位置参数 / 管道 stdin；已有文件路径读取全文）；解析 shell 并将绝对路径写回配置
   │ 有输入 -> 追加一条 user 行；无输入 -> 末尾 role 为 user 则视为待处理，否则退出 0
   ▼
 要求配置中的 api_key（缺失则退出 2，不写文件、不发请求；不读环境变量）
