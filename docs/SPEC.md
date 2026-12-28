@@ -129,7 +129,7 @@ shell 工具的 schema **硬编码在 `provider/openai_compat.rs` 或 `types.rs`
 
 ### 4.5 初始化模板
 
-`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖）。第一行是一个**极简 system prompt**，例如：
+`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。第一行是一个**极简 system prompt**，例如：
 
 ```json
 {"role":"system","content":"You are gish, a terminal agent. You have exactly one tool: shell. Use it to observe or change the environment. Prefer small, verifiable commands. Do not fabricate command output."}
@@ -150,9 +150,9 @@ gish --version
 | `--context-jsonl <path>` | `-c` | 否 | JSONL 上下文文件路径；默认 `gish.jsonl` |
 | `--config <path>` | `-f` | 否 | 指定 TOML 配置文件；给出后不再自动查找 `gish.toml` / 用户配置，仅使用内置默认值 + 该文件；文件缺失或非法退出 2 |
 | `--input <value>` | 无 | 否 | 一条 user 输入：值为已存在文件路径时读取文件全文，否则按字面文本 |
-| `--init` | `-i` | 否 | 生成初始模板后退出 0；未指定 `-c` 时生成 `gish.jsonl` |
+| `--init` | `-i` | 否 | 生成上下文模板（未指定 `-c` 时 `gish.jsonl`；已存在退出 2）与 `gish.toml` 配置模板（`--config` 路径或默认 `gish.toml`；已存在保留原文件并提示）后退出 0 |
 | `--version` | `-V` | 否 | 打印版本号，退出 0 |
-| `--verbose` | `-v` | 否 | 将每轮 `usage` 输出到 stderr |
+| `--verbose` | `-v` | 否 | 将每轮 `usage` 输出到 stderr；配置中 `verbose = true` 等效 |
 | `--help` | `-h` | 否 | 打印用法说明后退出 0 |
 | `MESSAGE...` | — | 否 | 位置输入，语义与 `--input` 完全相同（多个参数先以空格连接，若结果是已存在文件路径则读取文件） |
 
@@ -189,11 +189,13 @@ api_key = "sk-..."
 base_url = "https://api.deepseek.com"
 model = "deepseek-flash"
 reasoning_effort = "high"   # 可选；不填则不传，用厂商默认
+max_tokens = 4096           # 可选；正整数，不填不传
+verbose = false             # 可选；true 时每轮在 stderr 打印 usage（等效 -v）
 ```
 
 **`reasoning_effort` 的映射**（DeepSeek 事实）：请求传入的 effort 与实际推理 effort 的映射为 `minimal→low`、`low→low`、`medium→high`、`high→high`、`xhigh→high`、`max→max`、`ultra→max`。DeepSeek 思考模式默认开启，默认 effort 为 `high`。gish 不填该字段时不传 `reasoning_effort`，让厂商默认生效。
 
-**不进入配置文件的字段**：`MAX_TURNS`、`DEFAULT_TIMEOUT_S`、`MAX_TIMEOUT_S`、`OUTPUT_MAX_CHARS`、工具 schema（均为代码常量）。
+**不进入配置文件的字段**：`MAX_TURNS`、`DEFAULT_TIMEOUT_S`、`MAX_TIMEOUT_S`、`OUTPUT_MAX_CHARS`、工具 schema（均为代码常量）。`temperature`/`top_p`/`presence_penalty`/`frequency_penalty` 在 DeepSeek 思考模式下不生效、`thinking` 不属于当前 API 格式，均不加入配置。
 
 ### 6.3 模型名称
 

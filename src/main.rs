@@ -91,8 +91,23 @@ fn main() -> ExitCode {
             );
             return ExitCode::from(2);
         }
-        return match context::init(&context_path) {
-            Ok(()) => ExitCode::SUCCESS,
+        if let Err(e) = context::init(&context_path) {
+            eprintln!("gish: {e}");
+            return ExitCode::from(1);
+        }
+        let config_path = args
+            .config
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(config::DEFAULT_CONFIG_FILE));
+        return match config::write_init_template(&config_path) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => {
+                eprintln!(
+                    "gish: {} already exists; left unchanged",
+                    config_path.display()
+                );
+                ExitCode::SUCCESS
+            }
             Err(e) => {
                 eprintln!("gish: {e}");
                 ExitCode::from(1)
@@ -116,9 +131,10 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
+    let verbose = args.verbose || cfg.verbose;
     match gather_input(&args) {
-        Ok(Some(text)) => run_with_new_input(&context_path, &cfg, &text, args.verbose),
-        Ok(None) => run_with_pending_input(&context_path, &cfg, args.verbose),
+        Ok(Some(text)) => run_with_new_input(&context_path, &cfg, &text, verbose),
+        Ok(None) => run_with_pending_input(&context_path, &cfg, verbose),
         Err(code) => code,
     }
 }

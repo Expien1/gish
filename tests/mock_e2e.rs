@@ -587,3 +587,26 @@ fn input_forms_default_context_and_config_selection() {
     assert_eq!(body["model"], "alt-model");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn config_verbose_and_max_tokens_are_applied() {
+    let server = MockServer::start(|_, _, body| {
+        assert_eq!(body["max_tokens"], 123);
+        chat_response(text_message("cfg-ok"), None)
+    });
+    let (dir, ctx) = setup(&server, "cfgopts", "verbose = true\nmax_tokens = 123\n");
+    // No --verbose flag: verbose comes from gish.toml.
+    let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("cache_hit=60"),
+        "usage should be printed via config verbose: {stderr}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}

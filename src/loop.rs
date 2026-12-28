@@ -45,6 +45,7 @@ pub fn run(
             messages: &loaded.messages,
             reasoning_effort: config.reasoning_effort.as_deref(),
             include_tools: true,
+            max_tokens: config.max_tokens,
         };
         let response = provider.chat(&request).map_err(anyhow::Error::new)?;
 

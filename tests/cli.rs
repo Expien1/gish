@@ -72,12 +72,40 @@ fn init_defaults_to_gish_jsonl_and_refuses_overwrite() {
     let first: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
     assert_eq!(first["role"], "system");
     assert!(first["content"].as_str().unwrap().contains("gish"));
+    let cfg_path = dir.join("gish.toml");
+    let cfg_text = fs::read_to_string(&cfg_path).unwrap();
+    assert!(cfg_text.contains("api_key = \"\""));
+    assert!(cfg_text.contains("base_url = \"https://api.deepseek.com\""));
+    assert!(cfg_text.contains("model = \"deepseek-flash\""));
 
     let out = gish(&["-i"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("already exists"));
     assert_eq!(fs::read_to_string(&ctx).unwrap(), text);
+    assert_eq!(fs::read_to_string(&cfg_path).unwrap(), cfg_text);
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn init_keeps_existing_config_and_supports_custom_config_path() {
+    let dir = temp_dir("init-cfg");
+    fs::write(dir.join("gish.toml"), "model = \"custom\"\n").unwrap();
+    let out = gish(&["--init"], &dir);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert!(stderr(&out).contains("gish.toml already exists; left unchanged"));
+    assert_eq!(
+        fs::read_to_string(dir.join("gish.toml")).unwrap(),
+        "model = \"custom\"\n"
+    );
+    assert!(dir.join("gish.jsonl").is_file());
+
+    let dir2 = temp_dir("init-cfg-custom");
+    let out = gish(&["--init", "-f", "my.toml"], &dir2);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert!(dir2.join("my.toml").is_file());
+    assert!(!dir2.join("gish.toml").exists());
+    fs::remove_dir_all(dir).unwrap();
+    fs::remove_dir_all(dir2).unwrap();
 }
 
 #[test]
@@ -86,6 +114,7 @@ fn init_with_custom_context_path() {
     let out = gish(&["-i", "-c", "custom.jsonl"], &dir);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
     assert!(dir.join("custom.jsonl").is_file());
+    assert!(dir.join("gish.toml").is_file());
     assert!(!dir.join("gish.jsonl").exists());
     fs::remove_dir_all(dir).unwrap();
 }

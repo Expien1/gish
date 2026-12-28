@@ -9,16 +9,11 @@
 ```bash
 cargo build --release
 
-# 1. 创建配置（API key 只从配置文件读取，不使用环境变量；建议加入 .gitignore）
-cat > gish.toml <<'EOF'
-api_key = "sk-..."
-model = "deepseek-flash"
-EOF
-
-# 2. 初始化上下文模板（不指定路径时生成 gish.jsonl，可自由编辑）
+# 1. 初始化：生成 gish.jsonl 上下文模板 + gish.toml 配置模板（均不覆盖已有文件）
 gish --init
+# 编辑 gish.toml，填入 api_key（API key 只从配置文件读取，不使用环境变量；gish.toml 已在 .gitignore 中）
 
-# 3. 发起一次任务（--input / 位置参数 / 管道 stdin 三选一，默认读 gish.jsonl）
+# 2. 发起一次任务（--input / 位置参数 / 管道 stdin 三选一，默认读 gish.jsonl）
 gish "列出当前目录的 .rs 文件"
 # 或 gish --input "列出当前目录的 .rs 文件"
 # 或 gish prompt.txt / gish --input prompt.txt（已存在文件路径读取全文）
@@ -49,7 +44,7 @@ stdout 只输出模型最终文本，可直接管道消费；所有诊断、警�
 - `cargo tree -e normal --prefix none | sed 's/ v[0-9].*//' | sort -u` 实测：**35** 个唯一 crate（含 `gish` 自身与 6 个 proc-macro/derive：`argh_derive`、`serde_derive`、`syn`、`proc-macro2`、`quote`、`unicode-ident`）；剥离 proc-macro 后为 **28** 个运行时 crate。
 - `cargo tree` 实测说明：ureq 3.6.1 的 `rustls` feature 实际拉入 `aws-lc-rs`/`aws-lc-sys` 而非 `ring`，且 `rustls` + `webpki-roots` 本身带约 20 个传递 crate，因此 SPEC 中“传递依赖个位数 / 去重后 ≤ 10”的目标在当前允许依赖集合内无法达成；未引入任何禁止依赖，按允许列表实现并在此记录偏差。
 - release 二进制（Windows x86_64 MSVC，`lto=true, strip=true, codegen-units=1`）：`ls -lh target/release/gish.exe` = **3.2M**（连同 `gish.pdb` 2.4M；Unix 平台请以当地 `ls -lh target/release/gish` 为准）。
-- 测试：`cargo test` 全部通过（38 个单元测试 + 14 个 CLI 测试 + 8 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
+- 测试：`cargo test` 全部通过（41 个单元测试 + 15 个 CLI 测试 + 9 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
 
 ## 真实运行示例
 

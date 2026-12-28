@@ -40,21 +40,25 @@ api_key = "sk-你的key"
 base_url = "https://api.deepseek.com"
 model = "deepseek-flash"
 reasoning_effort = "high"   # 可选
+max_tokens = 4096           # 可选：限制单次回复 token 上限
+verbose = false             # 可选：true 时默认打印 usage/缓存统计（等效 -v）
 ```
 
 - 默认查找顺序：用户级 `~/.config/gish/config.toml`（或 `$XDG_CONFIG_HOME/gish/config.toml`）→ 最近的 `gish.toml`（优先级更高）；字段逐级覆盖。
 - 用 `-f/--config <path>` 指定配置文件时，只使用内置默认值 + 该文件，不再读默认 `gish.toml`/用户配置。想用不同模型就准备多个文件：`gish -f pro.toml "任务"`。
 - `--model` 参数已移除，模型只由配置文件决定。
-- 配置里没有 `api_key` 时，在写文件、发请求之前以退出码 2 退出并提示 `gish: api_key not set in config`。
-- 配置文件包含密钥：请把它加入 `.gitignore`，不要提交；gish 不会把 key 写进 stdout、JSONL 或日志。详见 [config.md](config.md)。
+- 配置里没有 `api_key`（或为空串）时，在写文件、发请求之前以退出码 2 退出并提示 `gish: api_key not set in config`。
+- 哪些模型字段值得配置、为什么暂不加入 `temperature`/`thinking` 等，见 [config.md](config.md#模型相关配置为什么加这些为什么不加那些)。
+- 配置文件包含密钥：请把它加入 `.gitignore`，不要提交；gish 不会把 key 写进 stdout、JSONL 或日志。
+- `gish --init` 生成的 `gish.toml` 模板中 `api_key = ""` 为占位空值，填写后即可运行；已存在的 `gish.toml` 不会被 `--init` 覆盖。详见 [config.md](config.md)。
 
 ## 4. 第一次运行
 
 ```bash
-# 1. 初始化上下文：未指定路径时创建 gish.jsonl（已存在会报错退出，不覆盖）
+# 1. 初始化：未指定路径时创建 gish.jsonl，同时生成 gish.toml 配置模板（均不覆盖已有文件）
 gish --init
-# 或指定自定义路径
-gish --init -c work.jsonl
+# 或指定自定义上下文/配置路径
+gish --init -c work.jsonl -f my.toml
 
 # 2. 发起任务（四种输入方式任选其一）
 gish "列出当前目录的 .rs 文件并总结"

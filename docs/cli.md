@@ -17,9 +17,9 @@ gish --version
 | `--context-jsonl <path>` | `-c` | JSONL 上下文文件；默认 `gish.jsonl` |
 | `--config <path>` | `-f` | 指定 TOML 配置文件；给出后**不再**自动查找 `gish.toml` / 用户配置，仅使用内置默认值 + 该文件。文件不存在或非法则退出 2 |
 | `--input <value>` | 无 | 一条 user 输入：值为**已存在文件路径**时读取文件全文，否则按字面文本处理 |
-| `--init` | `-i` | 生成初始模板后退出 0；文件已存在则退出 2，不覆盖；未给 `-c` 时生成 `gish.jsonl` |
+| `--init` | `-i` | 生成上下文模板（默认 `gish.jsonl`；已存在则退出 2 不覆盖）以及 `gish.toml` 配置模板（目标路径为 `-f` 指定的文件或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）后退出 0 |
 | `--version` | `-V` | 打印 `gish <version>` 后退出 0 |
-| `--verbose` | `-v` | 将每轮 `usage`（prompt/completion/缓存命中/未命中 token）写到 stderr |
+| `--verbose` | `-v` | 将每轮 `usage`（prompt/completion/缓存命中/未命中 token）写到 stderr；配置中 `verbose = true` 等效 |
 | `--help` | `-h` | 打印用法说明后退出 0 |
 | `MESSAGE...` | — | 位置输入，与 `--input` 语义完全相同：多个参数以空格连接后，若结果是已存在文件路径则读取文件，否则作为字面文本 |
 

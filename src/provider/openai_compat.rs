@@ -79,6 +79,8 @@ struct RequestBody<'a> {
     stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<u32>,
 }
 
 /// Build the JSON request body for `/chat/completions`.
@@ -93,6 +95,7 @@ pub fn build_request_body(request: &ChatRequest<'_>) -> Value {
         tool_choice: request.include_tools.then_some("auto"),
         stream: false,
         reasoning_effort: request.reasoning_effort,
+        max_tokens: request.max_tokens,
     };
     serde_json::to_value(body).expect("request body is serializable")
 }
@@ -210,6 +213,7 @@ mod tests {
             messages,
             reasoning_effort: None,
             include_tools: true,
+            max_tokens: None,
         }
     }
 
@@ -323,6 +327,12 @@ mod tests {
         assert!(body2.get("tools").is_none());
         assert!(body2.get("tool_choice").is_none());
         assert_eq!(body2["reasoning_effort"], "high");
+        assert!(body2.get("max_tokens").is_none());
+
+        let mut req3 = request(&msgs);
+        req3.max_tokens = Some(1024);
+        let body3 = build_request_body(&req3);
+        assert_eq!(body3["max_tokens"], 1024);
     }
 
     #[test]

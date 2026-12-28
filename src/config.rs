@@ -19,12 +19,30 @@ pub struct Config {
     pub reasoning_effort: Option<String>,
     /// API key from the config file; `None` when not configured.
     pub api_key: Option<String>,
+    /// Maximum completion tokens per request; omitted from requests when `None`.
+    pub max_tokens: Option<u32>,
+    /// Print token usage to stderr (`-v/--verbose` also enables it).
+    pub verbose: bool,
 }
 
 /// Built-in default base URL.
 pub const DEFAULT_BASE_URL: &str = "https://api.deepseek.com";
 /// Built-in default model name.
 pub const DEFAULT_MODEL: &str = "deepseek-flash";
+
+/// Default project config file name.
+pub const DEFAULT_CONFIG_FILE: &str = "gish.toml";
+
+/// Config template written by `gish --init` when the config file does not exist yet.
+pub const INIT_CONFIG_TEMPLATE: &str = r#"# gish configuration (created by `gish --init`)
+# Put your API key here; never commit this file if it contains a real key.
+api_key = ""
+base_url = "https://api.deepseek.com"
+model = "deepseek-flash"
+# reasoning_effort = "high"   # minimal|low|medium|high|xhigh|max|ultra
+# max_tokens = 4096           # optional completion token cap
+# verbose = false             # print per-turn token usage to stderr
+"#;
 
 /// Values accepted for `reasoning_effort` (all map to a real effort level on DeepSeek).
 const REASONING_EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
@@ -38,8 +56,12 @@ pub struct FileConfig {
     pub model: Option<String>,
     /// `reasoning_effort` from the file, if present.
     pub reasoning_effort: Option<String>,
-    /// `api_key` from the file, if present.
+    /// `api_key` from the file, if present and non-empty.
     pub api_key: Option<String>,
+    /// `max_tokens` from the file, if present.
+    pub max_tokens: Option<u32>,
+    /// `verbose` from the file, if present.
+    pub verbose: Option<bool>,
 }
 
 impl Config {
@@ -87,6 +109,8 @@ impl Config {
             model: DEFAULT_MODEL.into(),
             reasoning_effort: None,
             api_key: None,
+            max_tokens: None,
+            verbose: false,
         }
     }
 }
@@ -103,6 +127,12 @@ fn apply(cfg: &mut Config, layer: FileConfig) {
     }
     if let Some(v) = layer.api_key {
         cfg.api_key = Some(v);
+    }
+    if let Some(v) = layer.max_tokens {
+        cfg.max_tokens = Some(v);
+    }
+    if let Some(v) = layer.verbose {
+        cfg.verbose = v;
     }
 }
 
@@ -123,7 +153,8 @@ pub fn load_file_required(path: &Path) -> Result<FileConfig, String> {
     load_file(path)?.ok_or_else(|| format!("config file not found: {}", path.display()))
 }
 
-/// Parse the minimal TOML subset gish supports: `key = "string"` lines and `#` comments.
+/// Parse the minimal TOML subset gish supports: `key = "string"` / `bool` / `integer`
+/// lines and `#` comments.
 pub fn parse(text: &str) -> Result<FileConfig, String> {
     let mut cfg = FileConfig::default();
     for (idx, raw) in text.lines().enumerate() {
@@ -132,44 +163,92 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
         if line.is_empty() {
             continue;
         }
-        let (key, value) = line
+        let (key, raw_value) = line
             .split_once('=')
-            .ok_or_else(|| format!("line {line_no}: expected `key = \"value\"`"))?;
+            .ok_or_else(|| format!("line {line_no}: expected `key = value`"))?;
         let key = key.trim();
-        let value = parse_string(value.trim())
-            .ok_or_else(|| format!("line {line_no}: value must be a quoted string"))?;
+        let raw_value = raw_value.trim();
         match key {
-            "base_url" => {
-                if value.is_empty() {
-                    return Err(format!("line {line_no}: base_url must not be empty"));
+            "base_url" | "model" | "reasoning_effort" | "api_key" => {
+                let value = parse_string(raw_value)
+                    .ok_or_else(|| format!("line {line_no}: value must be a quoted string"))?;
+                match key {
+                    "base_url" => {
+                        if value.is_empty() {
+                            return Err(format!("line {line_no}: base_url must not be empty"));
+                        }
+                        cfg.base_url = Some(value);
+                    }
+                    "model" => {
+                        if value.is_empty() {
+                            return Err(format!("line {line_no}: model must not be empty"));
+                        }
+                        cfg.model = Some(value);
+                    }
+                    "reasoning_effort" => {
+                        if !REASONING_EFFORTS.contains(&value.as_str()) {
+                            return Err(format!(
+                                "line {line_no}: invalid reasoning_effort `{value}` (expected one of: {})",
+                                REASONING_EFFORTS.join(", ")
+                            ));
+                        }
+                        cfg.reasoning_effort = Some(value);
+                    }
+                    "api_key" => {
+                        // Empty string means "not configured" so the generated template
+                        // loads cleanly and reports `api_key not set in config`.
+                        cfg.api_key = if value.trim().is_empty() {
+                            None
+                        } else {
+                            Some(value)
+                        };
+                    }
+                    _ => unreachable!(),
                 }
-                cfg.base_url = Some(value);
             }
-            "model" => {
-                if value.is_empty() {
-                    return Err(format!("line {line_no}: model must not be empty"));
-                }
-                cfg.model = Some(value);
+            "verbose" => {
+                cfg.verbose = Some(match raw_value {
+                    "true" => true,
+                    "false" => false,
+                    other => {
+                        return Err(format!(
+                            "line {line_no}: verbose must be `true` or `false`, got `{other}`"
+                        ))
+                    }
+                });
             }
-            "reasoning_effort" => {
-                if !REASONING_EFFORTS.contains(&value.as_str()) {
-                    return Err(format!(
-                        "line {line_no}: invalid reasoning_effort `{value}` (expected one of: {})",
-                        REASONING_EFFORTS.join(", ")
-                    ));
+            "max_tokens" => {
+                let value: u32 = raw_value.parse().map_err(|_| {
+                    format!("line {line_no}: max_tokens must be a positive integer")
+                })?;
+                if value == 0 {
+                    return Err(format!("line {line_no}: max_tokens must be >= 1"));
                 }
-                cfg.reasoning_effort = Some(value);
-            }
-            "api_key" => {
-                if value.trim().is_empty() {
-                    return Err(format!("line {line_no}: api_key must not be empty"));
-                }
-                cfg.api_key = Some(value);
+                cfg.max_tokens = Some(value);
             }
             other => return Err(format!("line {line_no}: unknown key `{other}`")),
         }
     }
     Ok(cfg)
+}
+
+/// Write the initial config template to `path`. Returns `Ok(false)` (leaving the
+/// file untouched) when it already exists.
+pub fn write_init_template(path: &Path) -> Result<bool, String> {
+    use std::io::Write;
+    let mut file = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(format!("cannot create {}: {e}", path.display())),
+    };
+    file.write_all(INIT_CONFIG_TEMPLATE.as_bytes())
+        .and_then(|_| file.sync_all())
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(true)
 }
 
 fn strip_comment(line: &str) -> &str {
@@ -265,6 +344,8 @@ mod tests {
         assert_eq!(cfg.model, DEFAULT_MODEL);
         assert_eq!(cfg.reasoning_effort, None);
         assert_eq!(cfg.api_key, None);
+        assert_eq!(cfg.max_tokens, None);
+        assert!(!cfg.verbose);
     }
 
     #[test]
@@ -274,7 +355,7 @@ mod tests {
         let project = dir.join("project.toml");
         fs::write(
             &user,
-            "base_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\napi_key = \"user-key\"\n",
+            "base_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\napi_key = \"user-key\"\nmax_tokens = 512\nverbose = true\n",
         )
         .unwrap();
         fs::write(
@@ -288,6 +369,8 @@ mod tests {
         assert_eq!(cfg.model, "project-model");
         assert_eq!(cfg.reasoning_effort.as_deref(), Some("medium"));
         assert_eq!(cfg.api_key.as_deref(), Some("project-key"));
+        assert_eq!(cfg.max_tokens, Some(512));
+        assert!(cfg.verbose);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -322,14 +405,49 @@ mod tests {
         assert!(parse("reasoning_effort = \"extreme\"\n").is_err());
         assert!(parse("model = unquoted\n").is_err());
         assert!(parse("base_url = \"\"\n").is_err());
-        assert!(parse("api_key = \"\"\n").is_err());
+        assert!(parse("verbose = maybe\n").is_err());
+        assert!(parse("max_tokens = 0\n").is_err());
+        assert!(parse("max_tokens = \"10\"\n").is_err());
         assert!(parse("just garbage\n").is_err());
     }
 
     #[test]
-    fn api_key_parses() {
+    fn api_key_parses_and_empty_means_unset() {
         let cfg = parse("api_key = \"sk-test\"\n").unwrap();
         assert_eq!(cfg.api_key.as_deref(), Some("sk-test"));
+        let cfg = parse("api_key = \"\"\n").unwrap();
+        assert_eq!(cfg.api_key, None);
+    }
+
+    #[test]
+    fn verbose_and_max_tokens_parse() {
+        let cfg = parse("verbose = true\nmax_tokens = 2048\n").unwrap();
+        assert_eq!(cfg.verbose, Some(true));
+        assert_eq!(cfg.max_tokens, Some(2048));
+        let cfg = parse("verbose = false\n").unwrap();
+        assert_eq!(cfg.verbose, Some(false));
+    }
+
+    #[test]
+    fn init_template_is_validation_safe() {
+        let cfg = parse(INIT_CONFIG_TEMPLATE).unwrap();
+        assert_eq!(cfg.api_key, None);
+        assert_eq!(cfg.base_url.as_deref(), Some(DEFAULT_BASE_URL));
+        assert_eq!(cfg.model.as_deref(), Some(DEFAULT_MODEL));
+        assert_eq!(cfg.verbose, None);
+        assert_eq!(cfg.max_tokens, None);
+    }
+
+    #[test]
+    fn write_init_template_creates_and_never_overwrites() {
+        let dir = temp_dir("template");
+        let path = dir.join("gish.toml");
+        assert!(write_init_template(&path).unwrap());
+        let content = fs::read_to_string(&path).unwrap();
+        assert!(content.contains("api_key = \"\""));
+        assert!(!write_init_template(&path).unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), content);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
