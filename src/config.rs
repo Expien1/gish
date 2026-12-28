@@ -1,9 +1,10 @@
-//! Configuration loading with layered overrides.
+//! Configuration loading.
 //!
-//! Precedence (high to low): CLI `--model`, project `.gish.toml` (found by
-//! walking up from cwd to the git root or filesystem root), user
-//! `$XDG_CONFIG_HOME/gish/config.toml` (or `~/.config/gish/config.toml`),
-//! built-in defaults.
+//! Without `--config`: built-in defaults, overlaid by the user config
+//! (`$XDG_CONFIG_HOME/gish/config.toml` or `~/.config/gish/config.toml`), then
+//! the nearest project `gish.toml` found by walking up from cwd to the git root
+//! or filesystem root. With `--config <path>`, only defaults + that file are used
+//! (the default gish.toml / user config are not read).
 
 use std::path::{Path, PathBuf};
 
@@ -16,6 +17,8 @@ pub struct Config {
     pub model: String,
     /// Optional `reasoning_effort` passed through to the provider.
     pub reasoning_effort: Option<String>,
+    /// API key from the config file; `None` when not configured.
+    pub api_key: Option<String>,
 }
 
 /// Built-in default base URL.
@@ -35,15 +38,31 @@ pub struct FileConfig {
     pub model: Option<String>,
     /// `reasoning_effort` from the file, if present.
     pub reasoning_effort: Option<String>,
+    /// `api_key` from the file, if present.
+    pub api_key: Option<String>,
 }
 
 impl Config {
     /// Resolve the effective config using the real process environment.
-    pub fn resolve(cli_model: Option<&str>) -> Result<Config, String> {
+    ///
+    /// When `config_file` is provided it replaces the default project/user
+    /// lookup; a missing or malformed explicit file is an error.
+    pub fn resolve(config_file: Option<&Path>) -> Result<Config, String> {
+        if let Some(path) = config_file {
+            return Self::resolve_explicit(path);
+        }
         let cwd = std::env::current_dir().map_err(|e| format!("cannot read cwd: {e}"))?;
         let project = find_project_config(&cwd);
         let user = default_user_config_path();
-        Self::resolve_layered(project.as_deref(), user.as_deref(), cli_model)
+        Self::resolve_layered(project.as_deref(), user.as_deref())
+    }
+
+    /// Resolve from defaults plus one explicit config file.
+    pub fn resolve_explicit(path: &Path) -> Result<Config, String> {
+        let mut cfg = Config::defaults();
+        let layer = load_file_required(path)?;
+        apply(&mut cfg, layer);
+        Ok(cfg)
     }
 
     /// Resolve config from explicit layer paths (used by tests and `resolve`).
@@ -52,22 +71,23 @@ impl Config {
     pub fn resolve_layered(
         project_config: Option<&Path>,
         user_config: Option<&Path>,
-        cli_model: Option<&str>,
     ) -> Result<Config, String> {
-        let mut cfg = Config {
-            base_url: DEFAULT_BASE_URL.into(),
-            model: DEFAULT_MODEL.into(),
-            reasoning_effort: None,
-        };
+        let mut cfg = Config::defaults();
         for path in [user_config, project_config].into_iter().flatten() {
             if let Some(layer) = load_file(path)? {
                 apply(&mut cfg, layer);
             }
         }
-        if let Some(model) = cli_model {
-            cfg.model = model.to_string();
-        }
         Ok(cfg)
+    }
+
+    fn defaults() -> Config {
+        Config {
+            base_url: DEFAULT_BASE_URL.into(),
+            model: DEFAULT_MODEL.into(),
+            reasoning_effort: None,
+            api_key: None,
+        }
     }
 }
 
@@ -81,6 +101,9 @@ fn apply(cfg: &mut Config, layer: FileConfig) {
     if let Some(v) = layer.reasoning_effort {
         cfg.reasoning_effort = Some(v);
     }
+    if let Some(v) = layer.api_key {
+        cfg.api_key = Some(v);
+    }
 }
 
 /// Load one config file. Returns `Ok(None)` when the file does not exist.
@@ -93,6 +116,11 @@ pub fn load_file(path: &Path) -> Result<Option<FileConfig>, String> {
     parse(&text)
         .map(Some)
         .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Load one config file, failing if it does not exist.
+pub fn load_file_required(path: &Path) -> Result<FileConfig, String> {
+    load_file(path)?.ok_or_else(|| format!("config file not found: {}", path.display()))
 }
 
 /// Parse the minimal TOML subset gish supports: `key = "string"` lines and `#` comments.
@@ -132,6 +160,12 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                 }
                 cfg.reasoning_effort = Some(value);
             }
+            "api_key" => {
+                if value.trim().is_empty() {
+                    return Err(format!("line {line_no}: api_key must not be empty"));
+                }
+                cfg.api_key = Some(value);
+            }
             other => return Err(format!("line {line_no}: unknown key `{other}`")),
         }
     }
@@ -139,8 +173,7 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
 }
 
 fn strip_comment(line: &str) -> &str {
-    // The supported subset has no embedded `#` inside strings we care about, but
-    // scan carefully so a `#` inside a quoted string is preserved.
+    // Scan carefully so a `#` inside a quoted string is preserved.
     let mut in_string = false;
     for (i, ch) in line.char_indices() {
         match ch {
@@ -173,12 +206,12 @@ fn parse_string(value: &str) -> Option<String> {
     Some(out)
 }
 
-/// Walk up from `cwd` looking for `.gish.toml`, stopping at the git root (inclusive)
+/// Walk up from `cwd` looking for `gish.toml`, stopping at the git root (inclusive)
 /// or the filesystem root.
 pub fn find_project_config(cwd: &Path) -> Option<PathBuf> {
     let mut dir = Some(cwd);
     while let Some(current) = dir {
-        let candidate = current.join(".gish.toml");
+        let candidate = current.join("gish.toml");
         if candidate.is_file() {
             return Some(candidate);
         }
@@ -227,10 +260,11 @@ mod tests {
 
     #[test]
     fn defaults_when_no_files() {
-        let cfg = Config::resolve_layered(None, None, None).unwrap();
+        let cfg = Config::resolve_layered(None, None).unwrap();
         assert_eq!(cfg.base_url, DEFAULT_BASE_URL);
         assert_eq!(cfg.model, DEFAULT_MODEL);
         assert_eq!(cfg.reasoning_effort, None);
+        assert_eq!(cfg.api_key, None);
     }
 
     #[test]
@@ -238,16 +272,38 @@ mod tests {
         let dir = temp_dir("layers");
         let user = dir.join("user.toml");
         let project = dir.join("project.toml");
-        fs::write(&user, "base_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\n").unwrap();
-        fs::write(&project, "model = \"project-model\"\n").unwrap();
+        fs::write(
+            &user,
+            "base_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\napi_key = \"user-key\"\n",
+        )
+        .unwrap();
+        fs::write(
+            &project,
+            "model = \"project-model\"\napi_key = \"project-key\"\n",
+        )
+        .unwrap();
 
-        let cfg = Config::resolve_layered(Some(&project), Some(&user), None).unwrap();
+        let cfg = Config::resolve_layered(Some(&project), Some(&user)).unwrap();
         assert_eq!(cfg.base_url, "https://user.example");
         assert_eq!(cfg.model, "project-model");
         assert_eq!(cfg.reasoning_effort.as_deref(), Some("medium"));
+        assert_eq!(cfg.api_key.as_deref(), Some("project-key"));
+        fs::remove_dir_all(dir).unwrap();
+    }
 
-        let cfg = Config::resolve_layered(Some(&project), Some(&user), Some("cli-model")).unwrap();
-        assert_eq!(cfg.model, "cli-model");
+    #[test]
+    fn explicit_config_ignores_layered_lookup() {
+        let dir = temp_dir("explicit");
+        let explicit = dir.join("other.toml");
+        fs::write(&explicit, "model = \"other-model\"\napi_key = \"k\"\n").unwrap();
+        let cfg = Config::resolve_explicit(&explicit).unwrap();
+        assert_eq!(cfg.model, "other-model");
+        assert_eq!(cfg.api_key.as_deref(), Some("k"));
+        assert_eq!(cfg.base_url, DEFAULT_BASE_URL);
+
+        let missing = dir.join("missing.toml");
+        let err = Config::resolve_explicit(&missing).unwrap_err();
+        assert!(err.contains("config file not found"));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -255,7 +311,7 @@ mod tests {
     fn missing_file_is_silently_ignored() {
         let dir = temp_dir("missing");
         let missing = dir.join("nope.toml");
-        let cfg = Config::resolve_layered(Some(&missing), Some(&missing), None).unwrap();
+        let cfg = Config::resolve_layered(Some(&missing), Some(&missing)).unwrap();
         assert_eq!(cfg.base_url, DEFAULT_BASE_URL);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -266,7 +322,14 @@ mod tests {
         assert!(parse("reasoning_effort = \"extreme\"\n").is_err());
         assert!(parse("model = unquoted\n").is_err());
         assert!(parse("base_url = \"\"\n").is_err());
+        assert!(parse("api_key = \"\"\n").is_err());
         assert!(parse("just garbage\n").is_err());
+    }
+
+    #[test]
+    fn api_key_parses() {
+        let cfg = parse("api_key = \"sk-test\"\n").unwrap();
+        assert_eq!(cfg.api_key.as_deref(), Some("sk-test"));
     }
 
     #[test]
@@ -282,8 +345,8 @@ mod tests {
         let nested = repo.join("a").join("b");
         fs::create_dir_all(&nested).unwrap();
         fs::create_dir_all(repo.join(".git")).unwrap();
-        fs::write(repo.join(".gish.toml"), "model = \"repo\"\n").unwrap();
-        assert_eq!(find_project_config(&nested), Some(repo.join(".gish.toml")));
+        fs::write(repo.join("gish.toml"), "model = \"repo\"\n").unwrap();
+        assert_eq!(find_project_config(&nested), Some(repo.join("gish.toml")));
 
         // A config above the git root must not be picked up.
         let outer = temp_dir("walk-outer");
@@ -291,8 +354,12 @@ mod tests {
         let nested2 = repo2.join("a");
         fs::create_dir_all(&nested2).unwrap();
         fs::create_dir_all(repo2.join(".git")).unwrap();
-        fs::write(outer.join(".gish.toml"), "model = \"outer\"\n").unwrap();
+        fs::write(outer.join("gish.toml"), "model = \"outer\"\n").unwrap();
         assert_eq!(find_project_config(&nested2), None);
+
+        // Legacy `.gish.toml` is no longer recognised.
+        fs::write(nested.join(".gish.toml"), "model = \"legacy\"\n").unwrap();
+        assert_eq!(find_project_config(&nested), Some(repo.join("gish.toml")));
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(outer).unwrap();
     }

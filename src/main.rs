@@ -20,30 +20,33 @@ use crate::provider::openai_compat::OpenAiCompat;
 use crate::provider::ProviderError;
 use crate::types::Message;
 
+/// Default context file name when `--context-jsonl` is not given.
+const DEFAULT_CONTEXT_FILE: &str = "gish.jsonl";
+
 /// gish - single-command terminal agent harness
 #[derive(FromArgs)]
 struct Args {
-    /// path to the JSONL context file
+    /// JSONL context file path (default: gish.jsonl)
+    #[argh(option, short = 'c')]
+    context_jsonl: Option<PathBuf>,
+    /// config TOML file path (default: nearest gish.toml, then user config)
+    #[argh(option, short = 'f')]
+    config: Option<PathBuf>,
+    /// user input: literal text or path to an existing file (same as positional input)
     #[argh(option)]
-    context_file: Option<PathBuf>,
-    /// read file contents as one user message and append it
-    #[argh(option)]
-    input_file: Option<PathBuf>,
-    /// override the model name from config
-    #[argh(option)]
-    model: Option<String>,
+    input: Option<String>,
     /// create the initial context template and exit
-    #[argh(switch)]
+    #[argh(switch, short = 'i')]
     init: bool,
     /// print version and exit
-    #[argh(switch)]
+    #[argh(switch, short = 'V')]
     version: bool,
     /// print token usage to stderr
-    #[argh(switch)]
+    #[argh(switch, short = 'v')]
     verbose: bool,
-    /// user message text (joined with spaces if multiple)
+    /// user input: literal text or path to an existing file (joined with spaces)
     #[argh(positional, greedy)]
-    input: Vec<String>,
+    message: Vec<String>,
 }
 
 fn main() -> ExitCode {
@@ -53,7 +56,11 @@ fn main() -> ExitCode {
     } else {
         argv.remove(0)
     };
-    let arg_refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    // argh always provides `--help`; accept the common `-h` alias too.
+    let arg_refs: Vec<&str> = argv
+        .iter()
+        .map(|arg| if arg == "-h" { "--help" } else { arg.as_str() })
+        .collect();
     let args = match Args::from_args(&[program.as_str()], &arg_refs) {
         Ok(a) => a,
         Err(exit) => {
@@ -71,10 +78,10 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let Some(context_path) = args.context_file.clone() else {
-        eprintln!("gish: --context-file is required");
-        return ExitCode::from(2);
-    };
+    let context_path = args
+        .context_jsonl
+        .clone()
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_CONTEXT_FILE));
 
     if args.init {
         if context_path.exists() {
@@ -93,7 +100,7 @@ fn main() -> ExitCode {
         };
     }
 
-    let cfg = match Config::resolve(args.model.as_deref()) {
+    let cfg = match Config::resolve(args.config.as_deref()) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("gish: invalid configuration: {e}");
@@ -103,7 +110,7 @@ fn main() -> ExitCode {
 
     if !context_path.is_file() {
         eprintln!(
-            "gish: context file not found: {}; run `gish --init --context-file <path>` first",
+            "gish: context file not found: {}; run `gish --init` (or `gish --init --context-jsonl <path>`) first",
             context_path.display()
         );
         return ExitCode::from(2);
@@ -116,21 +123,36 @@ fn main() -> ExitCode {
     }
 }
 
-/// Collect text from `--input-file`, piped stdin, or positional args.
+/// Resolve an input argument: an existing file path is read as text, otherwise
+/// the argument itself is literal message text.
+fn resolve_input_arg(raw: &str) -> Result<String, ExitCode> {
+    let path = Path::new(raw);
+    if path.is_file() {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Ok(text),
+            Err(e) => {
+                eprintln!("gish: cannot read {}: {e}", path.display());
+                Err(ExitCode::from(1))
+            }
+        }
+    } else {
+        Ok(raw.to_string())
+    }
+}
+
+/// Collect text from `--input`, positional args, or piped stdin.
 ///
 /// Returns `Ok(None)` when none was provided, or an error exit code when more
 /// than one source is present or a file cannot be read.
 fn gather_input(args: &Args) -> Result<Option<String>, ExitCode> {
     let mut sources: Vec<String> = Vec::new();
 
-    if let Some(path) = &args.input_file {
-        match std::fs::read_to_string(path) {
-            Ok(t) => sources.push(t),
-            Err(e) => {
-                eprintln!("gish: cannot read {}: {e}", path.display());
-                return Err(ExitCode::from(1));
-            }
-        }
+    if let Some(input) = &args.input {
+        sources.push(resolve_input_arg(input)?);
+    }
+    if !args.message.is_empty() {
+        let joined = args.message.join(" ");
+        sources.push(resolve_input_arg(&joined)?);
     }
     if !std::io::stdin().is_terminal() {
         let mut text = String::new();
@@ -142,16 +164,13 @@ fn gather_input(args: &Args) -> Result<Option<String>, ExitCode> {
             sources.push(text);
         }
     }
-    if !args.input.is_empty() {
-        sources.push(args.input.join(" "));
-    }
 
     match sources.len() {
         0 => Ok(None),
         1 => Ok(sources.pop()),
         _ => {
             eprintln!(
-                "gish: multiple input sources provided; provide exactly one of --input-file, stdin, or positional argument"
+                "gish: multiple input sources provided; provide exactly one of --input, positional argument, or stdin"
             );
             Err(ExitCode::from(2))
         }
@@ -159,7 +178,7 @@ fn gather_input(args: &Args) -> Result<Option<String>, ExitCode> {
 }
 
 fn run_with_new_input(context_path: &Path, cfg: &Config, text: &str, verbose: bool) -> ExitCode {
-    let Some(api_key) = require_api_key() else {
+    let Some(api_key) = require_api_key(cfg) else {
         return ExitCode::from(2);
     };
     if let Err(e) = context::append(context_path, &Message::user(text)) {
@@ -187,21 +206,26 @@ fn run_with_pending_input(context_path: &Path, cfg: &Config, verbose: bool) -> E
         .unwrap_or(false);
     if !pending {
         eprintln!(
-            "gish: no pending user input. Append a user message to context.jsonl, or provide input via --input-file, stdin, or argument."
+            "gish: no pending user input. Append a user message to the context file, or provide input via --input, positional argument, or stdin."
         );
         return ExitCode::SUCCESS;
     }
-    let Some(api_key) = require_api_key() else {
+    let Some(api_key) = require_api_key(cfg) else {
         return ExitCode::from(2);
     };
     run_agent(context_path, cfg, api_key, verbose)
 }
 
-fn require_api_key() -> Option<String> {
-    match std::env::var("DEEPSEEK_API_KEY") {
-        Ok(key) if !key.trim().is_empty() => Some(key),
-        _ => {
-            eprintln!("gish: DEEPSEEK_API_KEY not set");
+fn require_api_key(cfg: &Config) -> Option<String> {
+    match cfg
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        Some(key) => Some(key.to_string()),
+        None => {
+            eprintln!("gish: api_key not set in config");
             None
         }
     }

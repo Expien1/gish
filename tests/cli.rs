@@ -41,28 +41,39 @@ fn stdout(out: &Output) -> String {
 }
 
 #[test]
-fn version_prints_version() {
+fn version_prints_version_with_long_and_short_flags() {
     let dir = temp_dir("version");
-    let out = gish(&["--version"], &dir);
-    assert_eq!(out.status.code(), Some(0));
-    assert!(stdout(&out).starts_with("gish "));
+    for flag in ["--version", "-V"] {
+        let out = gish(&[flag], &dir);
+        assert_eq!(out.status.code(), Some(0));
+        assert!(stdout(&out).starts_with("gish "));
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn init_creates_template_and_refuses_overwrite() {
-    let dir = temp_dir("init");
-    let ctx = dir.join("context.jsonl");
-    let ctx_str = ctx.to_string_lossy().into_owned();
+fn help_via_h_and_long_flag() {
+    let dir = temp_dir("help");
+    for flag in ["-h", "--help"] {
+        let out = gish(&[flag], &dir);
+        assert_eq!(out.status.code(), Some(0));
+        assert!(stdout(&out).contains("--context-jsonl"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
 
-    let out = gish(&["--init", "--context-file", &ctx_str], &dir);
+#[test]
+fn init_defaults_to_gish_jsonl_and_refuses_overwrite() {
+    let dir = temp_dir("init-default");
+    let out = gish(&["--init"], &dir);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    let ctx = dir.join("gish.jsonl");
     let text = fs::read_to_string(&ctx).unwrap();
     let first: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
     assert_eq!(first["role"], "system");
     assert!(first["content"].as_str().unwrap().contains("gish"));
 
-    let out = gish(&["--init", "--context-file", &ctx_str], &dir);
+    let out = gish(&["-i"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("already exists"));
     assert_eq!(fs::read_to_string(&ctx).unwrap(), text);
@@ -70,9 +81,24 @@ fn init_creates_template_and_refuses_overwrite() {
 }
 
 #[test]
+fn init_with_custom_context_path() {
+    let dir = temp_dir("init-custom");
+    let out = gish(&["-i", "-c", "custom.jsonl"], &dir);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert!(dir.join("custom.jsonl").is_file());
+    assert!(!dir.join("gish.jsonl").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn missing_context_file_exits_2_with_hint() {
-    let dir = temp_dir("missing");
-    let out = gish(&["--context-file", "nope.jsonl"], &dir);
+    let dir = temp_dir("missing-default");
+    let out = gish(&[], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("gish.jsonl"));
+    assert!(stderr(&out).contains("--init"));
+
+    let out = gish(&["--context-jsonl", "nope.jsonl"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("--init"));
     assert!(stdout(&out).is_empty());
@@ -80,28 +106,12 @@ fn missing_context_file_exits_2_with_hint() {
 }
 
 #[test]
-fn missing_context_file_option_exits_2() {
-    let dir = temp_dir("noopt");
-    let out = gish(&["--verbose"], &dir);
-    assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).contains("--context-file"));
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn no_pending_input_exits_0_with_message() {
+fn no_pending_input_exits_0_with_message_without_requiring_config() {
     let dir = temp_dir("noinput");
-    let ctx = dir.join("context.jsonl");
-    let ctx_str = ctx.to_string_lossy().into_owned();
-    assert_eq!(
-        gish(&["--init", "--context-file", &ctx_str], &dir)
-            .status
-            .code(),
-        Some(0)
-    );
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
 
-    let out = gish(&["--context-file", &ctx_str], &dir);
-    assert_eq!(out.status.code(), Some(0));
+    let out = gish(&[], &dir);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
     assert!(stderr(&out).contains("no pending user input"));
     assert!(stdout(&out).is_empty());
     fs::remove_dir_all(dir).unwrap();
@@ -110,106 +120,109 @@ fn no_pending_input_exits_0_with_message() {
 #[test]
 fn multiple_input_sources_rejected() {
     let dir = temp_dir("multi");
-    let ctx = dir.join("context.jsonl");
-    let ctx_str = ctx.to_string_lossy().into_owned();
-    assert_eq!(
-        gish(&["--init", "--context-file", &ctx_str], &dir)
-            .status
-            .code(),
-        Some(0)
-    );
-    let input_file = dir.join("input.txt");
-    fs::write(&input_file, "from file").unwrap();
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    let before = fs::read_to_string(dir.join("gish.jsonl")).unwrap();
 
-    let out = gish(
-        &[
-            "--context-file",
-            &ctx_str,
-            "--input-file",
-            input_file.to_str().unwrap(),
-            "from argument",
-        ],
-        &dir,
-    );
+    let out = gish(&["--input", "from option", "from argument"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("multiple input sources"));
-    // Context must be untouched.
-    assert_eq!(fs::read_to_string(&ctx).unwrap().lines().count(), 1);
+    assert_eq!(fs::read_to_string(dir.join("gish.jsonl")).unwrap(), before);
     fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn missing_api_key_exits_2_before_network_and_leaves_context_unchanged() {
+fn missing_api_key_in_config_exits_2_before_network_and_leaves_context_unchanged() {
     let dir = temp_dir("nokey");
-    let ctx = dir.join("context.jsonl");
-    let ctx_str = ctx.to_string_lossy().into_owned();
-    assert_eq!(
-        gish(&["--init", "--context-file", &ctx_str], &dir)
-            .status
-            .code(),
-        Some(0)
-    );
-    let before = fs::read_to_string(&ctx).unwrap();
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    fs::write(dir.join("gish.toml"), "model = \"deepseek-flash\"\n").unwrap();
+    let before = fs::read_to_string(dir.join("gish.jsonl")).unwrap();
 
-    let out = gish(&["--context-file", &ctx_str, "hello"], &dir);
+    let out = gish(&["hello"], &dir);
     assert_eq!(out.status.code(), Some(2));
-    assert_eq!(stderr(&out).trim(), "gish: DEEPSEEK_API_KEY not set");
+    assert_eq!(stderr(&out).trim(), "gish: api_key not set in config");
     assert!(stdout(&out).is_empty());
-    assert_eq!(fs::read_to_string(&ctx).unwrap(), before);
+    assert_eq!(fs::read_to_string(dir.join("gish.jsonl")).unwrap(), before);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn environment_api_key_is_ignored() {
+    let dir = temp_dir("envignored");
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    let out = Command::new(env!("CARGO_BIN_EXE_gish"))
+        .args(["--context-jsonl", "gish.jsonl", "hello"])
+        .current_dir(&dir)
+        .env("DEEPSEEK_API_KEY", "sk-env-should-be-ignored")
+        .env("XDG_CONFIG_HOME", dir.join("xdg-empty"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("api_key not set in config"));
     fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn invalid_config_exits_2() {
     let dir = temp_dir("badcfg");
-    let ctx = dir.join("context.jsonl");
-    let ctx_str = ctx.to_string_lossy().into_owned();
-    assert_eq!(
-        gish(&["--init", "--context-file", &ctx_str], &dir)
-            .status
-            .code(),
-        Some(0)
-    );
-    fs::write(dir.join(".gish.toml"), "unknown_key = \"x\"\n").unwrap();
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    fs::write(dir.join("gish.toml"), "unknown_key = \"x\"\n").unwrap();
 
-    let out = gish(&["--context-file", &ctx_str, "hello"], &dir);
+    let out = gish(&["hello"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("invalid configuration"));
     fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
+fn explicit_config_replaces_default_config_lookup() {
+    let dir = temp_dir("explicitcfg");
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    // Broken project gish.toml must be ignored when --config is given.
+    fs::write(dir.join("gish.toml"), "broken = \"x\"\n").unwrap();
+    fs::write(dir.join("other.toml"), "model = \"deepseek-flash\"\n").unwrap();
+
+    let out = gish(&["-f", "other.toml", "hello"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("api_key not set in config"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!stderr(&out).contains("invalid configuration"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn missing_explicit_config_exits_2() {
+    let dir = temp_dir("missingcfg");
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    let out = gish(&["-f", "nope.toml", "hello"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("config file not found"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn pending_user_without_key_exits_2() {
     let dir = temp_dir("pending");
-    let ctx = dir.join("context.jsonl");
-    let ctx_str = ctx.to_string_lossy().into_owned();
-    assert_eq!(
-        gish(&["--init", "--context-file", &ctx_str], &dir)
-            .status
-            .code(),
-        Some(0)
-    );
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    let ctx = dir.join("gish.jsonl");
     let mut text = fs::read_to_string(&ctx).unwrap();
     text.push_str("{\"role\":\"user\",\"content\":\"hi\"}\n");
     fs::write(&ctx, text).unwrap();
 
-    let out = gish(&["--context-file", &ctx_str], &dir);
+    let out = gish(&[], &dir);
     assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).contains("DEEPSEEK_API_KEY not set"));
+    assert!(stderr(&out).contains("api_key not set in config"));
     fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn broken_tool_pairing_is_repaired_on_load() {
     let dir = temp_dir("repair");
-    let ctx = dir.join("context.jsonl");
-    let ctx_str = ctx.to_string_lossy().into_owned();
-    assert_eq!(
-        gish(&["--init", "--context-file", &ctx_str], &dir)
-            .status
-            .code(),
-        Some(0)
-    );
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    let ctx = dir.join("gish.jsonl");
     let mut text = fs::read_to_string(&ctx).unwrap();
     text.push_str(
         "{\"role\":\"assistant\",\"content\":null,\"reasoning_content\":\"r\",\"tool_calls\":[{\"id\":\"call_x\",\"type\":\"function\",\"function\":{\"name\":\"shell\",\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\"}}]}\n",
@@ -218,7 +231,7 @@ fn broken_tool_pairing_is_repaired_on_load() {
     fs::write(&ctx, text).unwrap();
 
     // No API key: repair still happens during context load, before the key check.
-    let out = gish(&["--context-file", &ctx_str], &dir);
+    let out = gish(&[], &dir);
     assert_eq!(out.status.code(), Some(2));
     let stderr_text = stderr(&out);
     assert!(
@@ -226,7 +239,7 @@ fn broken_tool_pairing_is_repaired_on_load() {
         "{stderr_text}"
     );
     assert!(
-        stderr_text.contains("DEEPSEEK_API_KEY not set"),
+        stderr_text.contains("api_key not set in config"),
         "{stderr_text}"
     );
 

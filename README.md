@@ -1,25 +1,31 @@
 # gish
 
-单命令终端 agent harness：唯一持久状态是可编辑的纯文本 `context.jsonl`，模型通过唯一工具 `shell` 观察或改变环境，最终文本打印到 stdout。
+单命令终端 agent harness：唯一持久状态是可编辑的纯文本 JSONL 上下文文件（默认 `gish.jsonl`），模型通过唯一工具 `shell` 观察或改变环境，最终文本打印到 stdout。
 
-需求文档：[SPEC.md](docs/SPEC.md)。模块与数据流：[docs/architecture.md](docs/architecture.md)。
-
-详细上手与日常用法见 [docs/guide.md](docs/guide.md)。
+详细上手与日常用法见 [docs/guide.md](docs/guide.md)。需求文档：[docs/SPEC.md](docs/SPEC.md)。模块与数据流：[docs/architecture.md](docs/architecture.md)。
 
 ## 快速开始
 
 ```bash
 cargo build --release
 
-# 1. 初始化上下文模板（写入极简 system prompt，可自由编辑）
-gish --init --context-file context.jsonl
+# 1. 创建配置（API key 只从配置文件读取，不使用环境变量；建议加入 .gitignore）
+cat > gish.toml <<'EOF'
+api_key = "sk-..."
+model = "deepseek-flash"
+EOF
 
-# 2. 发起一次任务（位置参数 / --input-file / 管道 stdin 三选一）
-export DEEPSEEK_API_KEY=sk-...
-gish --context-file context.jsonl "列出当前目录的 .rs 文件"
-# 或 gish --context-file context.jsonl --input-file prompt.txt
-# 或 echo "解释这个项目" | gish --context-file context.jsonl
+# 2. 初始化上下文模板（不指定路径时生成 gish.jsonl，可自由编辑）
+gish --init
+
+# 3. 发起一次任务（--input / 位置参数 / 管道 stdin 三选一，默认读 gish.jsonl）
+gish "列出当前目录的 .rs 文件"
+# 或 gish --input "列出当前目录的 .rs 文件"
+# 或 gish prompt.txt / gish --input prompt.txt（已存在文件路径读取全文）
+# 或 echo "解释这个项目" | gish
 ```
+
+`gish --input "hi"` 与 `gish "hi"` 等价；选项需写在位置消息之前。常用简写：`-c/--context-jsonl`（默认 `gish.jsonl`）、`-f/--config`（指定 TOML 配置，替代默认 `gish.toml` 查找）、`-i/--init`、`-V/--version`、`-v/--verbose`；`--input` 无简写。
 
 stdout 只输出模型最终文本，可直接管道消费；所有诊断、警告、进度写入 stderr。模型可多轮调用 `shell`（上限 `MAX_TURNS = 16`），每次 assistant 与 tool 消息都会追加回同一个 JSONL。
 
@@ -28,14 +34,14 @@ stdout 只输出模型最终文本，可直接管道消费；所有诊断、警�
 | 文档 | 内容 |
 |---|---|
 | [docs/guide.md](docs/guide.md) | 详细使用指南：安装、输入、编辑上下文、配置、排错、多 agent 与递归用法 |
-| [docs/cli.md](docs/cli.md) | 命令行参数、输入来源优先级、退出码 |
-| [docs/config.md](docs/config.md) | 配置文件层级、字段、API key |
-| [docs/context.md](docs/context.md) | JSONL 格式、追加语义、system 哈希检查 |
-| [docs/shell.md](docs/shell.md) | shell 工具契约、超时、截断、跨平台检测 |
+| [docs/cli.md](docs/cli.md) | 命令行参数与简写、输入来源、退出码 |
+| [docs/config.md](docs/config.md) | 配置文件查找与层级、字段、`api_key`、`--config` |
+| [docs/context.md](docs/context.md) | JSONL 格式、追加语义、工具配对自动修复、system 哈希检查 |
+| [docs/shell.md](docs/shell.md) | shell 工具契约、超时、截断、跨平台检测与 PowerShell UTF-8 兼容层 |
 | [docs/architecture.md](docs/architecture.md) | 模块职责、依赖方向、agent 循环 |
-| [docs/testing.md](docs/testing.md) | 单元/CLI/集成测试与检查命令 |
-| [docs/SPEC.md](docs/SPEC.md) | 权威需求与完成定义 |
+| [docs/testing.md](docs/testing.md) | 单元/CLI/mock/集成测试与检查命令 |
 | [docs/experiments.md](docs/experiments.md) | 上下文手工编辑、多 agent、递归 gish 的实测结论 |
+| [docs/SPEC.md](docs/SPEC.md) | 权威需求与完成定义 |
 
 ## 构建与度量
 
@@ -43,15 +49,15 @@ stdout 只输出模型最终文本，可直接管道消费；所有诊断、警�
 - `cargo tree -e normal --prefix none | sed 's/ v[0-9].*//' | sort -u` 实测：**35** 个唯一 crate（含 `gish` 自身与 6 个 proc-macro/derive：`argh_derive`、`serde_derive`、`syn`、`proc-macro2`、`quote`、`unicode-ident`）；剥离 proc-macro 后为 **28** 个运行时 crate。
 - `cargo tree` 实测说明：ureq 3.6.1 的 `rustls` feature 实际拉入 `aws-lc-rs`/`aws-lc-sys` 而非 `ring`，且 `rustls` + `webpki-roots` 本身带约 20 个传递 crate，因此 SPEC 中“传递依赖个位数 / 去重后 ≤ 10”的目标在当前允许依赖集合内无法达成；未引入任何禁止依赖，按允许列表实现并在此记录偏差。
 - release 二进制（Windows x86_64 MSVC，`lto=true, strip=true, codegen-units=1`）：`ls -lh target/release/gish.exe` = **3.2M**（连同 `gish.pdb` 2.4M；Unix 平台请以当地 `ls -lh target/release/gish` 为准）。
-- 测试：`cargo test` 全部通过（36 个单元测试 + 10 个 CLI 测试 + 7 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
+- 测试：`cargo test` 全部通过（38 个单元测试 + 14 个 CLI 测试 + 8 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
 
 ## 真实运行示例
 
-以下为 Windows + PowerShell 5.1 上的实际运行记录（DeepSeek `deepseek-flash`，`--verbose` 显示 usage）：
+以下数据来自 Windows + PowerShell 5.1 上的一次实际 DeepSeek `deepseek-flash` 运行（CLI 名称按当前版本书写）：
 
 ```bash
-$ gish --init --context-file ctx.jsonl
-$ gish --context-file ctx.jsonl --verbose "列出当前目录的 .rs 文件，不要读取文件内容，最后用不超过20字中文总结"
+$ gish --init
+$ gish -v "列出当前目录的 .rs 文件，不要读取文件内容，最后用不超过20字中文总结"
 ```
 
 stdout：
@@ -86,18 +92,19 @@ JSONL diff 摘要（运行前 1 行，运行后共 7 行）：
 
 ### 已执行的验证
 
-- 实测 live（DeepSeek `deepseek-flash`）：位置参数、`--input-file`、管道 stdin、JSONL 末尾待处理 user 四种输入方式；多轮工具调用闭环且第二轮请求成功；`--model` 覆盖项目配置、`reasoning_effort` 透传；无效模型名返回 HTTP 400 -> 退出码 4 且 stderr 打印状态码与响应体前 500 字符。
-- 本地 mock（0 token；仓库内 `tests/mock_e2e.rs` 6 个测试 + 独立脚本 33 项断言全部通过）：`MAX_TURNS=16` -> 退出码 3；多 `tool_calls` 仅执行首个并警告；非法 arguments 与 `timeout_s=0` 回注错误；HTTP 400 -> 4、非法 JSON -> 1；运行中修改 system 触发警告且下一轮重新加载可见；`reasoning_content`/`tool_call_id` 回传校验；DeepSeek 顶层与 OpenAI 嵌套缓存字段解析；请求体不含 `temperature`/`thinking`/默认 `reasoning_effort`；API key 未写入任何 JSONL/输出产物。
+- 实测 live（DeepSeek `deepseek-flash`）：位置参数、`--input`、管道 stdin、JSONL 末尾待处理 user 四种输入方式；多轮工具调用闭环且第二轮请求成功；`--config` 选择不同配置、`reasoning_effort` 透传；无效模型名返回 HTTP 400 -> 退出码 4 且 stderr 打印状态码与响应体前 500 字符。
+- 本地 mock（0 token；仓库内 `tests/mock_e2e.rs` 8 个测试 + 独立脚本 33 项断言全部通过）：`MAX_TURNS=16` -> 退出码 3；多 `tool_calls` 仅执行首个并警告；非法 arguments 与 `timeout_s=0` 回注错误；HTTP 400 -> 4、非法 JSON -> 1；运行中修改 system 触发警告且下一轮重新加载可见；`reasoning_content`/`tool_call_id` 回传校验；DeepSeek 顶层与 OpenAI 嵌套缓存字段解析；请求体不含 `temperature`/`thinking`/默认 `reasoning_effort`；工具配对自动修复；API key 未写入任何 JSONL/输出产物。
 - 实测缓存命中率（DeepSeek 自动前缀缓存）：同一任务多轮请求依次为 58.4%、74.1%、79.8%；续聊命中 640/845（75.7%）；多个独立会话相同 system 前缀也可命中（256 tokens）。
 
 ## 已知风险与边界
 
 - 模型可通过 shell 修改 JSONL 中的 system 消息；gish 在运行结束时比较 system 哈希，仅在 stderr 警告，**不阻止、不还原**。用户风险自担，下一次运行前请检查警告。
-- `MAX_TURNS = 16`、`DEFAULT_TIMEOUT_S = 600`、`MAX_TIMEOUT_S = 3600`、`OUTPUT_MAX_CHARS = 100_000` 均为代码常量，不可配置；模型陷入循环时只能 kill 进程或等待上限。
+- `MAX_TURNS = 16`、`DEFAULT_TIMEOUT_S = 600`、`MAX_TIMEOUT_S = 3600`、`OUTPUT_MAX_CHARS = 100_000` 均为代码常量，不可配置；模型陷入循环时只能终止进程或等待上限。
 - v1 不支持并行工具调用：模型一次返回多个 `tool_calls` 时只执行第一个，其余忽略并在 stderr 警告。
 - v1 不做流式输出：长响应用户看不到中间进度。
 - 达到 `MAX_TURNS` 时最后一条 tool result 已完整保存在 JSONL 中，不再重复追加摘要；摘要同时打印到 stderr。
 - 手工编辑 JSONL 会破坏 `assistant.tool_calls` 与 `tool` 配对时，gish 在加载时自动删除缺失的另一半并原子写回文件（stderr 逐条警告），详见 [docs/context.md](docs/context.md#工具调用配对的自动修复)；未改动仍成对的行保持原文本。
-- 多个 agent 可并行使用，但必须各自使用独立的 context 文件与工作目录；同一 context 文件并发运行没有文件锁，只是碰巧可用，结果不保证（实测见 [docs/experiments.md](docs/experiments.md)）。
-- agent 可以通过 shell 递归调用 gish 派发子 agent（实测两级递归成功）；子进程自动继承 `DEEPSEEK_API_KEY`，但 gish 没有递归深度限制或预算控制，递归会按层数放大 token 消耗。
+- 多个 agent 可并行使用，但必须各自使用独立的上下文文件与工作目录；同一上下文文件并发运行没有文件锁，结果不保证（实测见 [docs/experiments.md](docs/experiments.md)）。
+- agent 可以通过 shell 递归调用 gish 派发子 agent（实测两级递归成功）；子进程读取其工作目录向上找到的 `gish.toml`（或由命令显式 `-f` 指定配置），但 gish 没有递归深度限制或预算控制，递归会按层数放大 token 消耗。
+- API key 保存在配置文件中：请把含真实 key 的 `gish.toml` 加入 `.gitignore` 并限制文件权限；环境变量 `DEEPSEEK_API_KEY` 不再被读取。
 - Windows PowerShell 5.1 与 7+ 均按同一契约实现（`taskkill /T /F /PID` 杀进程树），本仓库在 Windows（Git Bash + PowerShell）上完成测试；Linux/macOS 路径（`$SHELL`、`process_group` + `kill -KILL -pgid`）已实现但未在本机实跑，需在对应平台执行 `cargo test` 验证。

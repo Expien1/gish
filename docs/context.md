@@ -1,6 +1,6 @@
-# context.jsonl 规范
+# 上下文 JSONL 规范
 
-`context.jsonl` 是 gish 唯一持久状态。需求依据见 [SPEC.md](./SPEC.md) §4 与 §11。
+上下文 JSONL 是 gish 唯一持久状态，默认文件名 `gish.jsonl`（`-c/--context-jsonl` 可改路径）。需求依据见 [SPEC.md](./SPEC.md) §4 与 §11。
 
 ## 文件结构
 
@@ -24,7 +24,7 @@
 
 ## 追加与初始化
 
-- `--init` 使用 `create_new` 创建文件，已存在时报错退出 2，不覆盖。
+- `--init` 使用 `create_new` 创建文件（未指定路径时为 `gish.jsonl`），已存在时报错退出 2，不覆盖。
 - 追加时若原文件末尾缺少换行会先补换行，然后写入一行紧凑 JSON 并 `sync_all`。
 - 工具 schema 硬编码在 [openai_compat.rs](../src/provider/openai_compat.rs)，不进入 JSONL，用户无法通过编辑上下文扩大模型能力。
 
@@ -46,7 +46,7 @@
 运行开始记录第 1 行消息规范化 JSON 的 FNV-1a 64 位哈希；运行结束重新加载并比较。若期间被修改（例如模型通过 shell 改了 JSONL），stderr 输出：
 
 ```text
-gish: system message was modified during this run; review context.jsonl
+gish: system message was modified during this run; review the context file
 ```
 
 不还原、不阻止；下一次运行加载修改后的 system。这是可见性机制而非沙箱。

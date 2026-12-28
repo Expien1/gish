@@ -112,7 +112,7 @@ pub fn run(
 
     let after = context::load(context_path).map_err(anyhow::Error::msg)?;
     if context::context_system_hash(&after) != system_hash {
-        eprintln!("gish: system message was modified during this run; review context.jsonl");
+        eprintln!("gish: system message was modified during this run; review the context file");
     }
 
     Ok(outcome)

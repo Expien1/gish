@@ -8,7 +8,7 @@
 src/
   main.rs                  CLI 解析、输入来源合并、退出码映射、配置错误处理
   config.rs                配置文件加载与逐级覆盖（最小 TOML 子集）
-  context.rs               context.jsonl 解析/追加/初始化、system 哈希
+  context.rs               上下文 JSONL 解析/追加/初始化、工具配对自动修复、system 哈希
   shell.rs                 ShellKind 检测、命令执行、超时杀进程树、输出截断
   provider/
     mod.rs                 Provider trait 与 ChatRequest/ChatResponse/ProviderError
@@ -31,13 +31,13 @@ config  无内部依赖
 ## 一次运行的数据流
 
 ```text
-context.jsonl
+gish.jsonl（或 -c 指定文件）
   │ context::load（第 1 行必须是 system；其余 system 行忽略；坏行跳过并警告；tool 配对缺失自动删除另一半并写回）
   ▼
-main: 收集输入来源（--input-file / 管道 stdin / 位置参数）
+main: 收集输入来源（--input / 位置参数 / 管道 stdin；已有文件路径读取全文）
   │ 有输入 -> 追加一条 user 行；无输入 -> 末尾 role 为 user 则视为待处理，否则退出 0
   ▼
-要求 DEEPSEEK_API_KEY（缺失则退出 2，不写文件、不发请求）
+要求配置中的 api_key（缺失则退出 2，不写文件、不发请求；不读环境变量）
   ▼
 loop::run
   ├─ 记录首条 system 消息哈希

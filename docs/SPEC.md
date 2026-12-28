@@ -2,7 +2,7 @@
 
 **语言**：Rust（edition 2024+）
 **首要 Provider**：DeepSeek（OpenAI Chat Completions 兼容格式）
-**唯一持久状态**：`context.jsonl`
+**唯一持久状态**：上下文 JSONL 文件（默认 `gish.jsonl`，可用 `--context-jsonl` 指定）
 
 ## 1. 项目概述
 
@@ -15,7 +15,7 @@ gish 是一个单命令终端 agent harness。持久状态是一个纯文本 JSO
 ## 2. 架构与数据流
 
 ```text
-context.jsonl（唯一持久状态）
+gish.jsonl（唯一持久状态）
     │
     ▼
 [输入处理] ── 三种途径之一追加 user 消息（或检测末尾未处理的 user）
@@ -82,7 +82,9 @@ codegen-units = 1
 
 实现完成后必须记录 `ls -lh target/release/gish` 的数字和 `cargo tree` 去重后的依赖数，写入 README。
 
-## 4. `context.jsonl` 规范
+## 4. 上下文 JSONL 规范
+
+默认文件名为 `gish.jsonl`（cwd 下）；`-c/--context-jsonl <path>` 可指定其他路径。下文以默认名 `gish.jsonl` 指代该文件。
 
 ### 4.1 文件结构
 
@@ -127,7 +129,7 @@ shell 工具的 schema **硬编码在 `provider/openai_compat.rs` 或 `types.rs`
 
 ### 4.5 初始化模板
 
-`gish --init` 生成 `context.jsonl`（若文件已存在则报错退出，不覆盖）。第一行是一个**极简 system prompt**，例如：
+`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖）。第一行是一个**极简 system prompt**，例如：
 
 ```json
 {"role":"system","content":"You are gish, a terminal agent. You have exactly one tool: shell. Use it to observe or change the environment. Prefer small, verifiable commands. Do not fabricate command output."}
@@ -138,27 +140,31 @@ shell 工具的 schema **硬编码在 `provider/openai_compat.rs` 或 `types.rs`
 ## 5. CLI 接口
 
 ```text
-gish --context-file <path> [OPTIONS]
-gish --init --context-file <path>
+gish [OPTIONS] [MESSAGE...]
+gish --init [--context-jsonl <path>]
+gish --version
 ```
 
-| 参数 | 必填 | 说明 |
-|---|---|---|
-| `--context-file <path>` | 是 | JSONL 文件路径 |
-| `--input-file <path>` | 否 | 读取文件内容作为一条 user 消息追加 |
-| `--model <name>` | 否 | 覆盖配置文件中的模型名 |
-| `--init` | 否 | 生成初始模板后退出 0 |
-| `--version` | 否 | 打印版本号，退出 0 |
+| 参数 | 简写 | 必填 | 说明 |
+|---|---|---|---|
+| `--context-jsonl <path>` | `-c` | 否 | JSONL 上下文文件路径；默认 `gish.jsonl` |
+| `--config <path>` | `-f` | 否 | 指定 TOML 配置文件；给出后不再自动查找 `gish.toml` / 用户配置，仅使用内置默认值 + 该文件；文件缺失或非法退出 2 |
+| `--input <value>` | 无 | 否 | 一条 user 输入：值为已存在文件路径时读取文件全文，否则按字面文本 |
+| `--init` | `-i` | 否 | 生成初始模板后退出 0；未指定 `-c` 时生成 `gish.jsonl` |
+| `--version` | `-V` | 否 | 打印版本号，退出 0 |
+| `--verbose` | `-v` | 否 | 将每轮 `usage` 输出到 stderr |
+| `--help` | `-h` | 否 | 打印用法说明后退出 0 |
+| `MESSAGE...` | — | 否 | 位置输入，语义与 `--input` 完全相同（多个参数先以空格连接，若结果是已存在文件路径则读取文件） |
 
-位置字符串参数（如 `gish --context-file ctx.jsonl "解释这个函数"`）作为一条 user 消息追加。
+`--input "hi"` 与位置参数 `"hi"` 等价；`--input prompt.txt` 与位置参数 `prompt.txt` 等价（文件存在时读取内容）。位置参数为 greedy：选项必须写在 `MESSAGE` 之前。`--model` 已移除，模型只由配置文件决定；需要不同模型时使用不同配置文件配合 `--config`。
 
 **退出码**：
 
 | 码 | 含义 |
 |---|---|
-| 0 | 成功（模型返回最终文本，或 `--init` 成功，或无待处理输入） |
-| 1 | 运行时错误（I/O、JSON 解析失败、provider 解析失败） |
-| 2 | 配置错误（API key 未设置、context 文件不存在且未 `--init`、无任何输入） |
+| 0 | 成功（模型返回最终文本，或 `--init` 成功，`--version`，或无待处理输入） |
+| 1 | 运行时错误（I/O、JSON 解析失败、provider 解析/传输失败） |
+| 2 | 配置/使用错误（配置缺少 `api_key`、配置文件缺失或非法、上下文文件不存在且未 `--init`、多输入来源、参数错误、`--init` 目标已存在） |
 | 3 | `MAX_TURNS` 达到上限未获得纯文本回答 |
 | 4 | Provider API 返回 HTTP 非 2xx |
 
@@ -166,18 +172,20 @@ gish --init --context-file <path>
 
 ## 6. 配置
 
-### 6.1 配置文件层级（从高到低）
+### 6.1 配置文件来源与层级
 
-1. 命令行参数（`--model`）
-2. 项目级 `.gish.toml`（从 cwd 向上查找，直到 git root 或文件系统根）
-3. 用户级 `~/.config/gish/config.toml`（或 `$XDG_CONFIG_HOME/gish/config.toml`）
-4. 内置默认值
+- 给出 `--config <path>`（`-f`）时：使用**内置默认值 + 该文件**，不再读取默认 `gish.toml` 或用户级配置；文件必须存在且合法。
+- 未给出 `--config` 时，从低到高叠加：
+  1. 内置默认值
+  2. 用户级 `~/.config/gish/config.toml`（或 `$XDG_CONFIG_HOME/gish/config.toml`）
+  3. 项目级 `gish.toml`（从 cwd 向上查找，直到 git root 或文件系统根；旧文件名 `.gish.toml` 不再识别）
 
-**逐级覆盖**：高优先级中出现的字段覆盖低优先级，未出现的字段继承低优先级。
+**逐级覆盖**：高优先级中出现的字段覆盖低优先级，未出现的字段继承低优先级。缺失的默认配置文件静默忽略；非法值/未知字段报错退出 2。
 
 ### 6.2 配置文件内容（只允许以下字段）
 
 ```toml
+api_key = "sk-..."
 base_url = "https://api.deepseek.com"
 model = "deepseek-flash"
 reasoning_effort = "high"   # 可选；不填则不传，用厂商默认
@@ -185,26 +193,26 @@ reasoning_effort = "high"   # 可选；不填则不传，用厂商默认
 
 **`reasoning_effort` 的映射**（DeepSeek 事实）：请求传入的 effort 与实际推理 effort 的映射为 `minimal→low`、`low→low`、`medium→high`、`high→high`、`xhigh→high`、`max→max`、`ultra→max`。DeepSeek 思考模式默认开启，默认 effort 为 `high`。gish 不填该字段时不传 `reasoning_effort`，让厂商默认生效。
 
-**不进入配置文件的字段**：`DEEPSEEK_API_KEY`（仅环境变量）、`MAX_TURNS`、`DEFAULT_TIMEOUT_S`、`MAX_TIMEOUT_S`、`OUTPUT_MAX_CHARS`、工具 schema。
+**不进入配置文件的字段**：`MAX_TURNS`、`DEFAULT_TIMEOUT_S`、`MAX_TIMEOUT_S`、`OUTPUT_MAX_CHARS`、工具 schema（均为代码常量）。
 
 ### 6.3 模型名称
 
-DeepSeek 当前正式模型名：`deepseek-flash`（对应 DeepSeek-V4.1-Flash）和 `deepseek-v4-pro`（对应 DeepSeek-V4-Pro）。旧名称 `deepseek-v4-flash` 和 `deepseek-v4-flash-vision-exp` 仍被接受，但对应模型已退役，请求由 DeepSeek-V4.1-Flash 服务。**默认模型名使用 `deepseek-flash`**，不硬编码 `deepseek-v4-flash`。
+DeepSeek 当前正式模型名：`deepseek-flash`（对应 DeepSeek-V4.1-Flash）和 `deepseek-v4-pro`（对应 DeepSeek-V4-Pro）。旧名称 `deepseek-v4-flash` 和 `deepseek-v4-flash-vision-exp` 仍被接受，但对应模型已退役，请求由 DeepSeek-V4.1-Flash 服务。**默认模型名使用 `deepseek-flash`**，不硬编码 `deepseek-v4-flash`。想使用不同模型请准备不同配置文件并用 `--config` 选择。
 
 ### 6.4 API Key
 
-`DEEPSEEK_API_KEY` 只从环境变量读取。**不提供 `--api-key` 参数，不允许写入配置文件或 JSONL**。未设置时在发起任何网络请求前以退出码 2 退出，stderr 输出 `gish: DEEPSEEK_API_KEY not set`。API key 不得出现在 stdout、JSONL 或日志中。
+API key 保存在配置文件的 `api_key` 字段中，**不再从环境变量读取**（`DEEPSEEK_API_KEY` 被忽略）；不提供 `--api-key` 参数，也不允许写入 JSONL。配置缺少 `api_key` 时在写文件、发起任何网络请求前以退出码 2 退出，stderr 输出 `gish: api_key not set in config`。API key 不得出现在 stdout、JSONL 或日志中。配置文件含密钥，建议加入 `.gitignore`。
 
 ## 7. 输入处理
 
-### 7.1 三种途径与优先级（从高到低）
+### 7.1 输入来源
 
-1. **`--input-file <path>`**：读取文件全部内容，**追加**一条 `role: "user"` 行到 JSONL。
-2. **stdin 不是终端**（管道或重定向，用 `std::io::IsTerminal` 判断）：读取全部 stdin，追加一条 `role: "user"` 行。
-3. **位置字符串参数**：追加一条 `role: "user"` 行。
-4. **JSONL 末尾未处理的 `role: "user"` 行**：作为后备。
+1. **`--input <value>`**：值为已存在文件路径时读取文件全部内容，否则作为字面文本；**追加**一条 `role: "user"` 行到 JSONL。
+2. **位置字符串参数 `MESSAGE...`**：先以空格连接，再按与 `--input` 相同规则解析（已存在文件路径读取全文，否则字面文本）；追加一条 `role: "user"` 行。
+3. **stdin 不是终端**（管道或重定向，用 `std::io::IsTerminal` 判断）：读取全部 stdin（空 stdin 不算输入），追加一条 `role: "user"` 行。
+4. **JSONL 末尾未处理的 `role: "user"` 行**：仅当前三种来源都未提供时作为后备。
 
-**如果多个途径同时提供**：报错退出（退出码 2），stderr 说明“提供一种输入途径”。不合并、不猜测。
+**如果多个显式来源同时提供**（例如 `--input "a"` 加位置参数 `"b"`，或输入加管道 stdin）：报错退出（退出码 2），stderr 说明只提供一种输入来源。不合并、不猜测。
 
 ### 7.2 途径 1–3 的追加语义
 
@@ -221,7 +229,7 @@ DeepSeek 当前正式模型名：`deepseek-flash`（对应 DeepSeek-V4.1-Flash�
 退出码 0，stderr 输出：
 
 ```text
-gish: no pending user input. Append a user message to context.jsonl, or provide input via --input-file, stdin, or argument.
+gish: no pending user input. Append a user message to the context file, or provide input via --input, positional argument, or stdin.
 ```
 
 **不静默退出**。
@@ -345,7 +353,7 @@ else:
 
 # 运行结束后
 if hash(load_jsonl(context_file)[0]) != system_hash:
-    eprintln("gish: system message was modified during this run; review context.jsonl")
+    eprintln("gish: system message was modified during this run; review the context file")
     # 下一次运行加载修改后的 system（用户可见警告，但不阻止）
 ```
 
@@ -368,7 +376,7 @@ if hash(load_jsonl(context_file)[0]) != system_hash:
 运行开始时记录 `messages[0]`（system 消息）的哈希（如 SHA-256 的前 16 字节，或直接比较规范化后的字符串）。运行结束后**重新加载** JSONL 第一行，比较哈希。
 
 - **匹配**：正常退出。
-- **不匹配**：stderr 输出 `gish: system message was modified during this run; review context.jsonl`。**不还原，不阻止**。下一次运行加载的是修改后的 system（用户已经收到警告，有机会审查或还原）。
+- **不匹配**：stderr 输出 `gish: system message was modified during this run; review the context file`。**不还原，不阻止**。下一次运行加载的是修改后的 system（用户已经收到警告，有机会审查或还原）。
 
 ### 11.2 为什么需要这个检查
 
@@ -378,8 +386,9 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 
 | 场景 | 行为 | 退出码 |
 |---|---|---|
-| `DEEPSEEK_API_KEY` 未设置 | stderr `gish: DEEPSEEK_API_KEY not set`，不发起网络请求 | 2 |
-| `context.jsonl` 不存在且未 `--init` | stderr 提示，建议 `--init` | 2 |
+| 配置缺少 `api_key` | stderr `gish: api_key not set in config`，不写文件、不发起网络请求 | 2 |
+| 上下文文件不存在且未 `--init` | stderr 提示，建议 `--init` | 2 |
+| `--config` 指定文件缺失或配置非法 | stderr 说明原因 | 2 |
 | HTTP 非 2xx | stderr status code + 响应体前 500 字符 | 4 |
 | 响应 JSON 不符合预期 | stderr 解析错误 + 原始响应前 500 字符 | 1 |
 | `tool_calls[0].function.arguments` 非法 JSON 或缺少 `command` | 回注 tool result `exit_code: -1\nstderr: gish: invalid tool arguments`，继续循环 | 不中断 |
@@ -387,6 +396,7 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 | `MAX_TURNS` 达到 | stderr 提示，追加摘要 | 3 |
 | JSONL 某行非法 JSON | stderr 指出行号，**跳过该行**并警告（不整体失败） | 继续 |
 | JSONL 非第一行出现 system | 忽略该行，stderr 警告 | 继续 |
+| assistant `tool_calls` 或对应 `tool` 消息缺失配对 | 自动删除缺失的另一半并原子写回文件，stderr 逐条警告 | 继续 |
 
 ## 13. 测试要求
 
@@ -412,9 +422,9 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 
 ### 13.2 集成测试（门控，`GISH_INTEGRATION=1`）
 
-最小闭环：`--init` 生成模板 → 追加一条 user 消息（“列出当前目录的 .rs 文件”）→ 运行 `gish` → 断言退出码 0，stdout 非空，JSONL 末尾有 assistant 消息，且 assistant 消息包含 `reasoning_content`（如果模型返回了它）。
+最小闭环：`--init` 生成默认 `gish.jsonl` 模板 → 追加一条 user 消息（“列出当前目录的 .rs 文件”）→ 运行 `gish` → 断言退出码 0，stdout 非空，JSONL 末尾有 assistant 消息，且 assistant 消息包含 `reasoning_content`（如果模型返回了它）。
 
-**这些测试默认跳过**，避免 CI 消耗 API 配额。
+测试 harness 通过把 `DEEPSEEK_API_KEY` 写入临时 `gish.toml` 注入 key（gish 本身不读取该环境变量）。**这些测试默认跳过**，避免 CI 消耗 API 配额。
 
 ## 14. 分阶段实现计划
 
@@ -428,7 +438,7 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 
 **交付**：`openai_compat.rs` 发不带 `tools` 的最小请求，解析文本响应；`main.rs` 加载 JSONL、构造 messages、打印响应。
 
-**验收**：`DEEPSEEK_API_KEY` 设置后，运行 `gish --context-file ctx.jsonl`（其中末尾有 user 行）打印模型回复，退出码 0。**验证 `reasoning_content` 被保存到 JSONL**。
+**验收**：在配置 `api_key` 后，运行 `gish -c ctx.jsonl`（其中末尾有 user 行）打印模型回复，退出码 0。**验证 `reasoning_content` 被保存到 JSONL**。
 
 ### 阶段 2：Shell 工具闭环
 
@@ -438,9 +448,9 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 
 ### 阶段 3：输入处理 + 配置 + 完整性检查
 
-**交付**：三种输入途径及优先级；`--input-file`；stdin 管道检测；位置参数；无输入时的行为；配置文件逐级覆盖；`reasoning_effort` 透传；system 哈希检查。
+**交付**：输入来源（`--input`/位置参数统一语义、stdin 管道检测、待处理 user 后备）；无输入时的行为；配置文件逐级覆盖与 `--config`、`gish.toml`、配置文件内 `api_key`；`reasoning_effort` 透传；system 哈希检查；工具配对自动修复。
 
-**验收**：分别用 `--input-file`、管道、位置参数触发一次完整运行；确认只接受一种输入；修改 JSONL 第一行 system 后运行，stderr 出现警告。
+**验收**：分别用 `--input`（文本与文件路径）、管道、位置参数触发一次完整运行；确认只接受一种输入；修改 JSONL 第一行 system 后运行，stderr 出现警告；破坏 tool 配对后运行自动修复。
 
 ### 阶段 4：跨平台构建与文档
 
@@ -493,7 +503,7 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 
 1. 创建 `Cargo.toml`，写入 §3.1 依赖和 §3.2 release profile。
 2. **先写 `shell.rs` 和 §13.1 的单元测试**，用 `cargo test` 验证。不要先写 HTTP。
-3. 用 `ureq` 对 DeepSeek 发一个不带 `tools` 的最小请求，确认 TLS 配置正确（用 `rustls` feature，不要 `rustls-no-provider`），确认 `DEEPSEEK_API_KEY` 读取和 `Authorization: Bearer` 头格式。
+3. 用 `ureq` 对 DeepSeek 发一个不带 `tools` 的最小请求，确认 TLS 配置正确（用 `rustls` feature，不要 `rustls-no-provider`），确认配置文件 `api_key` 读取和 `Authorization: Bearer` 头格式。
 4. 在最小请求跑通后，加入 `tools` 和 `tool_calls` 解析，进入阶段 2。**特别验证第二轮请求成功**——如果失败并返回 400，首先检查 `reasoning_content` 是否被保存并回传。
 5. 每完成一个阶段，运行对应验收标准，记录实际输出（二进制体积、依赖数、退出码、JSONL 前后行数），不要只依赖单元测试通过。
 

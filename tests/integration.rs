@@ -1,7 +1,9 @@
 //! Gated end-to-end test against the real DeepSeek API.
 //!
 //! Run with `GISH_INTEGRATION=1 DEEPSEEK_API_KEY=... cargo test --test integration -- --nocapture`.
-//! Skipped by default so CI does not consume API quota.
+//! Skipped by default so CI does not consume API quota. The test harness injects
+//! `DEEPSEEK_API_KEY` into a temporary `gish.toml`; gish itself only reads the
+//! key from config files, never from the environment.
 
 use std::fs;
 use std::path::PathBuf;
@@ -26,34 +28,42 @@ fn full_shell_tool_loop() {
         eprintln!("skipping integration test; set GISH_INTEGRATION=1 to run");
         return;
     }
-    if std::env::var("DEEPSEEK_API_KEY")
-        .map(|v| v.is_empty())
-        .unwrap_or(true)
-    {
+    let api_key = std::env::var("DEEPSEEK_API_KEY").unwrap_or_default();
+    if api_key.is_empty() {
         eprintln!("skipping integration test; DEEPSEEK_API_KEY not set");
         return;
     }
 
     let dir = temp_dir();
     fs::write(dir.join("sample.rs"), "fn main() {}\n").unwrap();
-    let ctx = dir.join("context.jsonl");
-    let ctx_str = ctx.to_string_lossy().into_owned();
+    fs::write(
+        dir.join("gish.toml"),
+        format!(
+            "base_url = \"https://api.deepseek.com\"\nmodel = \"deepseek-flash\"\napi_key = \"{api_key}\"\n"
+        ),
+    )
+    .unwrap();
 
+    // `--init` with no explicit path creates gish.jsonl in cwd.
+    let ctx = dir.join("gish.jsonl");
     let init = Command::new(env!("CARGO_BIN_EXE_gish"))
-        .args(["--init", "--context-file", &ctx_str])
+        .arg("--init")
         .current_dir(&dir)
         .stdin(Stdio::null())
         .output()
         .unwrap();
     assert_eq!(init.status.code(), Some(0));
+    assert!(ctx.is_file());
 
     let mut text = fs::read_to_string(&ctx).unwrap();
     text.push_str("{\"role\":\"user\",\"content\":\"列出当前目录的 .rs 文件\"}\n");
     fs::write(&ctx, text).unwrap();
 
+    // No CLI context path: default gish.jsonl is read.
     let out = Command::new(env!("CARGO_BIN_EXE_gish"))
-        .args(["--context-file", &ctx_str, "--verbose"])
+        .args(["--verbose"])
         .current_dir(&dir)
+        .env_remove("DEEPSEEK_API_KEY")
         .env("XDG_CONFIG_HOME", dir.join("xdg-empty"))
         .stdin(Stdio::null())
         .output()
@@ -74,9 +84,6 @@ fn full_shell_tool_loop() {
         .as_str()
         .map(|c| !c.is_empty())
         .unwrap_or(false));
-    // If the model returned reasoning_content, gish must have saved it; when
-    // present, it must be serialized on the assistant message as well.
-    assert!(last.get("reasoning_content").is_some() || last.get("reasoning_content").is_none());
 
     let has_tool = lines.iter().any(|m| m["role"] == "tool");
     eprintln!("tool round-trip observed: {has_tool}");

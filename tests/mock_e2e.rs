@@ -150,7 +150,7 @@ fn run_gish(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_gish"))
         .args(args)
         .current_dir(dir)
-        .env("DEEPSEEK_API_KEY", "mock-key")
+        .env_remove("DEEPSEEK_API_KEY")
         .env("XDG_CONFIG_HOME", dir.join("xdg-empty"))
         .stdin(Stdio::null())
         .output()
@@ -161,15 +161,15 @@ fn setup(server: &MockServer, scenario: &str, extra_toml: &str) -> (PathBuf, Pat
     let dir = temp_dir(scenario);
     let ctx = dir.join("context.jsonl");
     assert_eq!(
-        run_gish(&dir, &["--init", "--context-file", ctx.to_str().unwrap()])
+        run_gish(&dir, &["--init", "-c", ctx.to_str().unwrap()])
             .status
             .code(),
         Some(0)
     );
     fs::write(
-        dir.join(".gish.toml"),
+        dir.join("gish.toml"),
         format!(
-            "base_url = \"{}/{scenario}\"\n{extra_toml}",
+            "base_url = \"{}/{scenario}\"\napi_key = \"mock-key\"\n{extra_toml}",
             server.base_url
         ),
     )
@@ -178,10 +178,7 @@ fn setup(server: &MockServer, scenario: &str, extra_toml: &str) -> (PathBuf, Pat
 }
 
 fn run_agent(dir: &Path, ctx: &Path) -> Output {
-    run_gish(
-        dir,
-        &["--context-file", ctx.to_str().unwrap(), "--verbose", "go"],
-    )
+    run_gish(dir, &["-c", ctx.to_str().unwrap(), "--verbose", "go"])
 }
 
 fn load_messages(ctx: &Path) -> Vec<Value> {
@@ -441,7 +438,7 @@ fn system_modification_is_detected_across_turns() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
     assert!(
-        stderr.contains("system message was modified during this run; review context.jsonl"),
+        stderr.contains("system message was modified during this run; review the context file"),
         "{stderr}"
     );
     let first = &load_messages(&ctx)[0];
@@ -482,5 +479,111 @@ fn repaired_context_is_sent_cleanly_to_provider() {
     let prepared_again = load_messages(&ctx);
     // system + user(from run) + repaired-ok assistant: the dangling assistant was dropped, tool kept
     assert!(prepared_again.iter().all(|m| m["role"] != "tool"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn run_gish_stdin(dir: &Path, args: &[&str], input: &str) -> Output {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gish"))
+        .args(args)
+        .current_dir(dir)
+        .env_remove("DEEPSEEK_API_KEY")
+        .env("XDG_CONFIG_HOME", dir.join("xdg-empty"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn input_forms_default_context_and_config_selection() {
+    let server = MockServer::start(|_, _, _| chat_response(text_message("ok"), None));
+    let dir = temp_dir("inputs");
+    fs::write(
+        dir.join("gish.toml"),
+        format!(
+            "base_url = \"{}/inputs\"\nmodel = \"project-model\"\napi_key = \"mock-key\"\n",
+            server.base_url
+        ),
+    )
+    .unwrap();
+    fs::write(dir.join("prompt.txt"), "file-content").unwrap();
+    assert_eq!(run_gish(&dir, &["--init"]).status.code(), Some(0));
+    assert!(dir.join("gish.jsonl").is_file());
+
+    // Default context gish.jsonl is used; options come before the message.
+    assert_eq!(run_gish(&dir, &["positional-text"]).status.code(), Some(0));
+    assert_eq!(
+        run_gish(&dir, &["--input", "option-text"]).status.code(),
+        Some(0)
+    );
+    assert_eq!(run_gish(&dir, &["prompt.txt"]).status.code(), Some(0));
+    assert_eq!(
+        run_gish(&dir, &["--input", "prompt.txt"]).status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        run_gish_stdin(&dir, &[], "stdin-text\n").status.code(),
+        Some(0)
+    );
+
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 5);
+    let last_users: Vec<String> = requests
+        .iter()
+        .map(|(_, body)| {
+            assert_eq!(body["model"], "project-model");
+            body["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|m| m["role"] == "user")
+                .unwrap()["content"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(
+        last_users,
+        vec![
+            "positional-text",
+            "option-text",
+            "file-content",
+            "file-content",
+            "stdin-text\n"
+        ]
+    );
+    drop(requests);
+
+    // --config selects another file (and skips the project gish.toml).
+    fs::write(
+        dir.join("alt.toml"),
+        format!(
+            "base_url = \"{}/alt\"\nmodel = \"alt-model\"\napi_key = \"alt-key\"\n",
+            server.base_url
+        ),
+    )
+    .unwrap();
+    let out = run_gish(&dir, &["-f", "alt.toml", "-c", "gish.jsonl", "with-alt"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let requests = server.requests.lock().unwrap();
+    let (scenario, body) = requests.last().unwrap();
+    assert_eq!(scenario, "alt");
+    assert_eq!(body["model"], "alt-model");
     fs::remove_dir_all(dir).unwrap();
 }
