@@ -1,0 +1,299 @@
+//! Configuration loading with layered overrides.
+//!
+//! Precedence (high to low): CLI `--model`, project `.gish.toml` (found by
+//! walking up from cwd to the git root or filesystem root), user
+//! `$XDG_CONFIG_HOME/gish/config.toml` (or `~/.config/gish/config.toml`),
+//! built-in defaults.
+
+use std::path::{Path, PathBuf};
+
+/// Effective runtime configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Config {
+    /// Base URL of the OpenAI-compatible API, without `/chat/completions`.
+    pub base_url: String,
+    /// Model name sent in each request.
+    pub model: String,
+    /// Optional `reasoning_effort` passed through to the provider.
+    pub reasoning_effort: Option<String>,
+}
+
+/// Built-in default base URL.
+pub const DEFAULT_BASE_URL: &str = "https://api.deepseek.com";
+/// Built-in default model name.
+pub const DEFAULT_MODEL: &str = "deepseek-flash";
+
+/// Values accepted for `reasoning_effort` (all map to a real effort level on DeepSeek).
+const REASONING_EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+
+/// A single config file's fields; `None` means "inherit from lower priority".
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct FileConfig {
+    /// `base_url` from the file, if present.
+    pub base_url: Option<String>,
+    /// `model` from the file, if present.
+    pub model: Option<String>,
+    /// `reasoning_effort` from the file, if present.
+    pub reasoning_effort: Option<String>,
+}
+
+impl Config {
+    /// Resolve the effective config using the real process environment.
+    pub fn resolve(cli_model: Option<&str>) -> Result<Config, String> {
+        let cwd = std::env::current_dir().map_err(|e| format!("cannot read cwd: {e}"))?;
+        let project = find_project_config(&cwd);
+        let user = default_user_config_path();
+        Self::resolve_layered(project.as_deref(), user.as_deref(), cli_model)
+    }
+
+    /// Resolve config from explicit layer paths (used by tests and `resolve`).
+    ///
+    /// Missing files are silently skipped; malformed files are errors.
+    pub fn resolve_layered(
+        project_config: Option<&Path>,
+        user_config: Option<&Path>,
+        cli_model: Option<&str>,
+    ) -> Result<Config, String> {
+        let mut cfg = Config {
+            base_url: DEFAULT_BASE_URL.into(),
+            model: DEFAULT_MODEL.into(),
+            reasoning_effort: None,
+        };
+        for path in [user_config, project_config].into_iter().flatten() {
+            if let Some(layer) = load_file(path)? {
+                apply(&mut cfg, layer);
+            }
+        }
+        if let Some(model) = cli_model {
+            cfg.model = model.to_string();
+        }
+        Ok(cfg)
+    }
+}
+
+fn apply(cfg: &mut Config, layer: FileConfig) {
+    if let Some(v) = layer.base_url {
+        cfg.base_url = v;
+    }
+    if let Some(v) = layer.model {
+        cfg.model = v;
+    }
+    if let Some(v) = layer.reasoning_effort {
+        cfg.reasoning_effort = Some(v);
+    }
+}
+
+/// Load one config file. Returns `Ok(None)` when the file does not exist.
+pub fn load_file(path: &Path) -> Result<Option<FileConfig>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+    };
+    parse(&text)
+        .map(Some)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Parse the minimal TOML subset gish supports: `key = "string"` lines and `#` comments.
+pub fn parse(text: &str) -> Result<FileConfig, String> {
+    let mut cfg = FileConfig::default();
+    for (idx, raw) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = strip_comment(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (key, value) = line
+            .split_once('=')
+            .ok_or_else(|| format!("line {line_no}: expected `key = \"value\"`"))?;
+        let key = key.trim();
+        let value = parse_string(value.trim())
+            .ok_or_else(|| format!("line {line_no}: value must be a quoted string"))?;
+        match key {
+            "base_url" => {
+                if value.is_empty() {
+                    return Err(format!("line {line_no}: base_url must not be empty"));
+                }
+                cfg.base_url = Some(value);
+            }
+            "model" => {
+                if value.is_empty() {
+                    return Err(format!("line {line_no}: model must not be empty"));
+                }
+                cfg.model = Some(value);
+            }
+            "reasoning_effort" => {
+                if !REASONING_EFFORTS.contains(&value.as_str()) {
+                    return Err(format!(
+                        "line {line_no}: invalid reasoning_effort `{value}` (expected one of: {})",
+                        REASONING_EFFORTS.join(", ")
+                    ));
+                }
+                cfg.reasoning_effort = Some(value);
+            }
+            other => return Err(format!("line {line_no}: unknown key `{other}`")),
+        }
+    }
+    Ok(cfg)
+}
+
+fn strip_comment(line: &str) -> &str {
+    // The supported subset has no embedded `#` inside strings we care about, but
+    // scan carefully so a `#` inside a quoted string is preserved.
+    let mut in_string = false;
+    for (i, ch) in line.char_indices() {
+        match ch {
+            '"' => in_string = !in_string,
+            '#' if !in_string => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}
+
+fn parse_string(value: &str) -> Option<String> {
+    let inner = value.strip_prefix('"')?.strip_suffix('"')?;
+    // Reject unescaped quotes; support basic escapes `\"` and `\\`.
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => match chars.next()? {
+                '"' => out.push('"'),
+                '\\' => out.push('\\'),
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                _ => return None,
+            },
+            '"' => return None,
+            _ => out.push(ch),
+        }
+    }
+    Some(out)
+}
+
+/// Walk up from `cwd` looking for `.gish.toml`, stopping at the git root (inclusive)
+/// or the filesystem root.
+pub fn find_project_config(cwd: &Path) -> Option<PathBuf> {
+    let mut dir = Some(cwd);
+    while let Some(current) = dir {
+        let candidate = current.join(".gish.toml");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        if current.join(".git").exists() {
+            return None;
+        }
+        dir = current.parent();
+    }
+    None
+}
+
+/// User config path: `$XDG_CONFIG_HOME/gish/config.toml`, else `~/.config/gish/config.toml`.
+pub fn default_user_config_path() -> Option<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(xdg).join("gish").join("config.toml"));
+    }
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))?;
+    Some(
+        PathBuf::from(home)
+            .join(".config")
+            .join("gish")
+            .join("config.toml"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "gish-config-test-{}-{}-{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn defaults_when_no_files() {
+        let cfg = Config::resolve_layered(None, None, None).unwrap();
+        assert_eq!(cfg.base_url, DEFAULT_BASE_URL);
+        assert_eq!(cfg.model, DEFAULT_MODEL);
+        assert_eq!(cfg.reasoning_effort, None);
+    }
+
+    #[test]
+    fn layered_override_order() {
+        let dir = temp_dir("layers");
+        let user = dir.join("user.toml");
+        let project = dir.join("project.toml");
+        fs::write(&user, "base_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\n").unwrap();
+        fs::write(&project, "model = \"project-model\"\n").unwrap();
+
+        let cfg = Config::resolve_layered(Some(&project), Some(&user), None).unwrap();
+        assert_eq!(cfg.base_url, "https://user.example");
+        assert_eq!(cfg.model, "project-model");
+        assert_eq!(cfg.reasoning_effort.as_deref(), Some("medium"));
+
+        let cfg = Config::resolve_layered(Some(&project), Some(&user), Some("cli-model")).unwrap();
+        assert_eq!(cfg.model, "cli-model");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_file_is_silently_ignored() {
+        let dir = temp_dir("missing");
+        let missing = dir.join("nope.toml");
+        let cfg = Config::resolve_layered(Some(&missing), Some(&missing), None).unwrap();
+        assert_eq!(cfg.base_url, DEFAULT_BASE_URL);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_values_and_keys_are_errors() {
+        assert!(parse("model = \"ok\"\nunknown = \"x\"\n").is_err());
+        assert!(parse("reasoning_effort = \"extreme\"\n").is_err());
+        assert!(parse("model = unquoted\n").is_err());
+        assert!(parse("base_url = \"\"\n").is_err());
+        assert!(parse("just garbage\n").is_err());
+    }
+
+    #[test]
+    fn comments_and_blank_lines_allowed() {
+        let cfg = parse("# comment\n\nmodel = \"m\" # trailing\n").unwrap();
+        assert_eq!(cfg.model.as_deref(), Some("m"));
+    }
+
+    #[test]
+    fn project_config_walk_stops_at_git_root() {
+        let dir = temp_dir("walk");
+        let repo = dir.join("repo");
+        let nested = repo.join("a").join("b");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::write(repo.join(".gish.toml"), "model = \"repo\"\n").unwrap();
+        assert_eq!(find_project_config(&nested), Some(repo.join(".gish.toml")));
+
+        // A config above the git root must not be picked up.
+        let outer = temp_dir("walk-outer");
+        let repo2 = outer.join("repo2");
+        let nested2 = repo2.join("a");
+        fs::create_dir_all(&nested2).unwrap();
+        fs::create_dir_all(repo2.join(".git")).unwrap();
+        fs::write(outer.join(".gish.toml"), "model = \"outer\"\n").unwrap();
+        assert_eq!(find_project_config(&nested2), None);
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(outer).unwrap();
+    }
+}

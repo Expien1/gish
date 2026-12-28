@@ -1,0 +1,74 @@
+//! Provider abstraction: one method that sends a chat request and returns the model reply.
+
+use crate::types::{Message, ToolCall, Usage};
+
+pub mod openai_compat;
+
+/// One chat-completions request.
+#[derive(Debug, Clone)]
+pub struct ChatRequest<'a> {
+    /// Model name.
+    pub model: &'a str,
+    /// Full message history including the leading system message.
+    pub messages: &'a [Message],
+    /// Optional `reasoning_effort`; omitted from the request body when `None`.
+    pub reasoning_effort: Option<&'a str>,
+    /// Whether to advertise the hard-coded `shell` tool.
+    pub include_tools: bool,
+}
+
+/// Parsed model reply.
+#[derive(Debug, Clone)]
+pub struct ChatResponse {
+    /// Text content, if any.
+    pub content: Option<String>,
+    /// Reasoning trace that must be persisted and replayed verbatim.
+    pub reasoning_content: Option<String>,
+    /// Tool calls requested by the model (may be empty; only the first is executed).
+    pub tool_calls: Vec<ToolCall>,
+    /// Token usage, if reported.
+    pub usage: Option<Usage>,
+}
+
+/// Anything that can answer a [`ChatRequest`].
+pub trait Provider {
+    /// Send the request and return the parsed response.
+    fn chat(&self, request: &ChatRequest<'_>) -> Result<ChatResponse, ProviderError>;
+}
+
+/// Provider failures mapped to gish exit codes by the caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProviderError {
+    /// Provider returned a non-2xx HTTP status; `body` is truncated for diagnostics.
+    Http {
+        /// HTTP status code.
+        status: u16,
+        /// First 500 characters of the response body.
+        body: String,
+    },
+    /// Response body could not be parsed as expected.
+    Parse {
+        /// Human-readable parse error.
+        message: String,
+        /// First 500 characters of the raw response body.
+        body: String,
+    },
+    /// Network/transport failure (DNS, TLS, connection reset, ...).
+    Transport(String),
+}
+
+impl std::fmt::Display for ProviderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ProviderError::Http { status, body } => {
+                write!(f, "provider returned HTTP {status}: {body}")
+            }
+            ProviderError::Parse { message, body } => {
+                write!(f, "invalid provider response: {message}; raw: {body}")
+            }
+            ProviderError::Transport(msg) => write!(f, "provider request failed: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for ProviderError {}

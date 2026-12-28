@@ -1,0 +1,63 @@
+# 架构与数据流
+
+权威需求见 [SPEC.md](../SPEC.md)。本文件解释模块边界与一次运行的数据流。
+
+## 模块职责
+
+```text
+src/
+  main.rs                  CLI 解析、输入来源合并、退出码映射、配置错误处理
+  config.rs                配置文件加载与逐级覆盖（最小 TOML 子集）
+  context.rs               context.jsonl 解析/追加/初始化、system 哈希
+  shell.rs                 ShellKind 检测、命令执行、超时杀进程树、输出截断
+  provider/
+    mod.rs                 Provider trait 与 ChatRequest/ChatResponse/ProviderError
+    openai_compat.rs       OpenAI 兼容请求构造、响应解析、shell 工具 schema
+  loop.rs                  Agent 循环；唯一同时调用 provider 与 shell 的模块
+  types.rs                 Message、ToolCall、ShellOutput、Usage
+```
+
+依赖方向（单向，无环）：
+
+```text
+main -> {config, context, provider, loop, types}
+loop -> {config, context, provider, shell, types}
+provider -> types
+shell -> types           （不依赖 HTTP / JSON / CLI，可独立测试）
+context -> types
+config  无内部依赖
+```
+
+## 一次运行的数据流
+
+```text
+context.jsonl
+  │ context::load（第 1 行必须是 system；其余 system 行忽略并警告；坏行跳过并警告）
+  ▼
+main: 收集输入来源（--input-file / 管道 stdin / 位置参数）
+  │ 有输入 -> 追加一条 user 行；无输入 -> 末尾 role 为 user 则视为待处理，否则退出 0
+  ▼
+要求 DEEPSEEK_API_KEY（缺失则退出 2，不写文件、不发请求）
+  ▼
+loop::run
+  ├─ 记录首条 system 消息哈希
+  ├─ 每轮：从磁盘重新加载 JSONL -> provider.chat -> 追加 assistant 行
+  │    ├─ 无 tool_calls：追加 assistant 文本行后结束
+  │    └─ 有 tool_calls：只取第一个 -> shell::run -> 追加 tool 行 -> 下一轮
+  └─ 结束时重新加载首行比较哈希，不一致则 stderr 警告
+  ▼
+main: stdout 只打印最终文本；stderr 输出全部诊断；按结果映射退出码
+```
+
+## 关键设计决定
+
+- 每轮从磁盘重载 JSONL：`reasoning_content`/`tool_calls` 的序列化路径每轮都被真实测试，且与用户手工编辑保持一致。
+- `shell.rs` 只依赖 `types.rs`，用 `cargo test` 即可验证超时、截断、进程树清理。
+- 配置解析不引入 TOML crate：只支持 3 个字符串字段，手写解析器更小、更可预测。
+- 追加使用 `OpenOptions::append + sync_all`：避免 Windows 上 rename 的文件锁问题。
+- 超时清理：Unix 用独立进程组（`process_group(0)` + `kill -KILL -pgid`），Windows 用 `taskkill /T /F /PID`。
+- 输出读取：stdout/stderr 各自通过线程读取并送入同一 channel，实现合并；主线程在进程结束后限时排空，避免后台子进程持有管道导致挂起。
+
+## 退出码映射
+
+见 [cli.md](cli.md#退出码)。`ProviderError::Http` -> 4；`ProviderError::Parse/Transport` 与其他运行时错误 -> 1；配置/API key/输入冲突 -> 2；`MAX_TURNS` -> 3。
