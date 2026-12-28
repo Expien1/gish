@@ -129,7 +129,7 @@ shell 工具的 schema 由代码生成（`provider/openai_compat.rs`），用户
 
 ### 4.5 初始化模板
 
-`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[gish]` 两个表，并写入自动探测到的绝对 shell 路径（探测失败则留空）。第一行是一个**极简 system prompt**，例如：
+`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[gish]` 两个表：`[gish]` 显式填入 gish 全部默认值（绝对 shell 路径、`verbose=false`、`show_tool_calls=false`、`show_tool_results=false`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。第一行是一个**极简 system prompt**，例如：
 
 ```json
 {"role":"system","content":"You are gish, a terminal agent. You have exactly one tool: shell. Use it to observe or change the environment. Prefer small, verifiable commands. Do not fabricate command output."}
@@ -152,11 +152,13 @@ gish --version
 | `--input <value>` | 无 | 否 | 一条 user 输入：值为已存在文件路径时读取文件全文，否则按字面文本 |
 | `--init` | `-i` | 否 | 生成上下文模板（未指定 `-c` 时 `gish.jsonl`；已存在退出 2）与 `gish.toml` 配置模板（`--config` 路径或默认 `gish.toml`；已存在保留原文件并提示）后退出 0 |
 | `--version` | `-V` | 否 | 打印版本号，退出 0 |
-| `--verbose` | `-v` | 否 | 将每轮 `usage` 输出到 stderr；配置中 `verbose = true` 等效 |
+| `--verbose` | `-v` | 否 | 在 stderr 输出统一 `word=value` 的逐轮用量（`turn`/`request=Ns`/`tokens=输入/输出`/`cache=命中/总数(比例%)`/`reasoning=Nch`/`tools=N`）与结尾 `summary`（`turns`/`wall=N s`/`tokens`/`cache`/`tools`/`tool_time=Ns`）；配置 `verbose = true` 等效 |
+| `--show-tool-calls` | 无 | 否 | 在 stderr 以 `gish> <command>` + 顶格 `timeout=<N>s`（上下空行分隔）输出模型每次工具调用；配置 `show_tool_calls = true` 等效 |
+| `--show-tool-results` | 无 | 否 | 在 stderr 直接输出结果 `output` + 顶格 `exitcode=... duration=...s chars=...`（上下空行分隔，最多 2000 字符预览）；配置 `show_tool_results = true` 等效 |
 | `--help` | `-h` | 否 | 打印用法说明后退出 0 |
 | `MESSAGE...` | — | 否 | 位置输入，语义与 `--input` 完全相同（多个参数先以空格连接，若结果是已存在文件路径则读取文件） |
 
-`--input "hi"` 与位置参数 `"hi"` 等价；`--input prompt.txt` 与位置参数 `prompt.txt` 等价（文件存在时读取内容）。位置参数为 greedy：选项必须写在 `MESSAGE` 之前。`--model` 已移除，模型只由配置文件决定；需要不同模型时使用不同配置文件配合 `--config`。
+`--input "hi"` 与位置参数 `"hi"` 等价；`--input prompt.txt` 与位置参数 `prompt.txt` 等价（文件存在时读取内容）。选项可写在消息前或后（`gish "hi" -v` 与 `gish -v "hi"` 等价）；消息以 `-` 开头时用 `--` 结束选项解析。`--model` 已移除，模型只由配置文件决定；需要不同模型时使用不同配置文件配合 `--config`。
 
 **退出码**：
 
@@ -168,7 +170,7 @@ gish --version
 | 3 | `MAX_TURNS` 达到上限未获得纯文本回答 |
 | 4 | Provider API 返回 HTTP 非 2xx |
 
-**stdout 只输出模型最终文本**。所有诊断、警告、进度写入 stderr。
+**stdout 只输出模型最终文本**。所有诊断、警告、进度写入 stderr，并统一采用 `word=value` 风格（时间带 `s` 单位，`tokens=输入/输出`，`cache=命中/总数(比例%)`，其中输出即 `completion_tokens` 模型生成 token）；`verbose` 输出运行头、逐轮用量与结尾 `summary`，工具调用与工具返回分别由 `--show-tool-calls` / `--show-tool-results` 控制（工具调用以 `gish>` 开头，`timeout=`/`exitcode=` 状态行顶格并在上下各加空行分隔，结果不加前缀，默认关闭，预览 2000 字符）。
 
 ## 6. 配置
 
@@ -196,7 +198,9 @@ max_tokens = 4096           # 可选；正整数，不填不传
 
 [gish]                      # gish 自身运行设置
 shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-verbose = false             # 可选；true 时每轮在 stderr 打印 usage（等效 -v）
+verbose = false             # 可选；true 时打印逐轮用量与汇总（等效 -v）
+show_tool_calls = false     # 可选；true 时打印模型工具调用（等效 --show-tool-calls）
+show_tool_results = false   # 可选；true 时打印工具返回（等效 --show-tool-results）
 ```
 
 `[gish] shell` 可填绝对/相对路径或 PATH 中的名称；支持 bash/zsh/sh/dash/ksh/fish/ash/pwsh/powershell/cmd，未知或不存在则退出 2。首次解析后把绝对路径写回当前生效配置文件（`--config` 文件 > 项目 `gish.toml` > 已存在用户配置），保留其余内容与注释；之后不再探测。

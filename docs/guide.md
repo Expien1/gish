@@ -45,7 +45,9 @@ max_tokens = 4096           # 可选：限制单次回复 token 上限
 
 [gish]
 shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # 可选；不填自动探测并写回绝对路径
-verbose = false             # 可选：true 时默认打印 usage/缓存统计（等效 -v）
+verbose = false             # 可选：true 时默认打印用量与汇总（等效 -v）
+show_tool_calls = false     # 可选：true 时打印模型工具调用（等效 --show-tool-calls）
+show_tool_results = false   # 可选：true 时打印工具返回（等效 --show-tool-results）
 ```
 
 字段分成两个表：`[provider]` 放模型/端点/密钥，`[gish]` 放 gish 自身运行设置。`shell` 可填可执行文件路径或 PATH 中的名称，首次解析后会以绝对路径写回配置文件，之后不再探测；它同时决定 `shell` 工具 description 中向模型展示的 `Current shell: <路径> (<类型>).`，让模型第一轮就知道该用什么语法。
@@ -56,7 +58,7 @@ verbose = false             # 可选：true 时默认打印 usage/缓存统计�
 - 配置里没有 `api_key`（或为空串）时，在写文件、发请求之前以退出码 2 退出并提示 `gish: api_key not set in config`。
 - 哪些模型字段值得配置、为什么暂不加入 `temperature`/`thinking` 等，见 [config.md](config.md#模型相关配置为什么加这些为什么不加那些)。
 - 配置文件包含密钥：请把它加入 `.gitignore`，不要提交；gish 不会把 key 写进 stdout、JSONL 或日志。
-- `gish --init` 生成的 `gish.toml` 模板中 `api_key = ""` 为占位空值，填写后即可运行；模板已写入自动探测到的绝对 shell 路径，已有 `gish.toml` 不会被 `--init` 覆盖。详见 [config.md](config.md)。
+- `gish --init` 生成配置模板（已有 `gish.toml` 不覆盖）：`[gish]` 显式填入 gish 自己的全部默认值（探测到的 shell 路径、`verbose`/`show_tool_calls`/`show_tool_results`）；`[provider]` 字段默认全部注释掉，表示它们是 provider 侧设置而非 gish 运行默认值（省略时 gish 内置回退 `base_url`/`model`），需要手动取消注释填入 `api_key` 等。不提供 `--api-key`，避免密钥留在 shell 历史/进程列表。设计意图与字段说明见 [config.md](config.md#设计意图)。
 
 ## 4. 第一次运行
 
@@ -74,7 +76,7 @@ gish prompt.txt
 echo "解释 src/main.rs" | gish
 ```
 
-位置参数采用 greedy 解析，**所有选项必须写在消息文本之前**（`gish -v "消息"` 正确；`gish "消息" -v` 会把 `-v` 当成消息的一部分）。
+选项可以写在消息之前或之后（`gish "消息" -v` 与 `gish -v "消息"` 等价）；消息本身以 `-` 开头时用 `--` 结束选项解析（如 `gish -- "-v"`）。
 
 `--init` 生成的模板是一行 system 消息，内容只是起点，可按需修改。stdout 只有模型最终回答，可直接接管道：
 
@@ -83,7 +85,7 @@ gish "总结这个仓库" > answer.txt
 gish "总结这个仓库" | head -20
 ```
 
-查看进度/用量用 `-v/--verbose`（写 stderr，不污染 stdout）。
+查看进度/用量用 `-v/--verbose`，查看工具调用与返回用 `--show-tool-calls` / `--show-tool-results`（都写 stderr，不污染 stdout，格式见 [第 8 节](#8-用量缓存与过程观察)）。
 
 ## 5. 日常使用
 
@@ -119,6 +121,8 @@ gish -c work.jsonl "继续上一步"
 | `--version` | `-V` |
 | `--verbose` | `-v` |
 | `--input` | 无（可选参数，默认不填） |
+| `--show-tool-calls` | 无 |
+| `--show-tool-results` | 无 |
 | `--help` | `-h` |
 
 ### 5.4 模型字段的通用性
@@ -155,17 +159,40 @@ gish -c work.jsonl "继续上一步"
 - 默认超时 600 秒，模型可传 `timeout_s`（1–3600）；越界会被拒绝且命令不执行；超时会杀掉整个进程树。
 - Windows 自动选用 `pwsh`（若在 PATH 中）否则 `powershell.exe`；Unix 使用 `$SHELL`（默认 `bash`）。PowerShell 5.1 下强制 UTF-8 输出，包括语法错误信息。详见 [shell.md](shell.md)。
 
-## 8. 用量、缓存与成本观察
+## 8. 用量、缓存与过程观察
 
-`-v/--verbose` 时每轮请求在 stderr 输出：
+所有诊断写 stderr，格式统一为 `word=value`（值含空格或引号时加引号），stdout 永远只有最终回答。设计意图：把“运行概况/用量”“工具调用”“工具结果”分开控制，既能在终端看清过程，也能被脚本稳定解析/重定向；`[gish]` 中对应开关与命令行标志为逻辑或。
+
+`-v/--verbose` 示例（时间带 `s` 单位，`tokens` 与 `cache` 合并显示）：
 
 ```text
-gish: usage prompt=438 completion=101 cache_hit=256 cache_miss=182
+gish: verbose=on model=deepseek-flash shell=C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe shell_type="Windows PowerShell 5.1" context=gish.jsonl
+gish: turn=1 request=0.92s tokens=438/101 cache=256/438(58.4%) reasoning=145ch tools=1
+gish: turn=2 request=1.05s tokens=562/35 cache=384/562(68.3%) reasoning=0ch tools=0
+gish: summary turns=2 wall=2.13s tokens=1000/136 cache=640/1000(64.0%) tools=1 tool_time=0.31s
 ```
 
-- `prompt` / `completion`：输入与输出 token 数。
-- `cache_hit` / `cache_miss`：命中/未命中 DeepSeek 前缀缓存的 prompt token（同时兼容 OpenAI 嵌套字段）。
+- `tokens=输入/输出`：输入即 API 的 `prompt_tokens`；输出即 `completion_tokens`，是模型生成的输出 token 数（包含模型生成的 `reasoning_content` 及最终回答所占 token，具体计费口径以厂商为准）。
+- `cache=命中/总数(比例%)`：总数 = 命中 + 未命中（DeepSeek 顶层缓存字段，兼容 OpenAI 嵌套 `cached_tokens`）。
+- `reasoning=<N>ch`：本轮返回的 reasoning 字符数；`tools`：本轮模型请求的工具数量；`tool_time`：所有 shell 调用耗时合计。
+- 出错或达到 `MAX_TURNS` 时仍打印已有统计的 `summary`。
 - 想提高命中率：复用同一个上下文文件；不要修改已有历史行（保持前缀一致）；重复跑相同开头的任务也能命中 system 前缀。
+
+工具展示（默认关闭，可分别开启；与 `-v` 独立）：调用以 `gish>` 开头，`timeout=...` 与 `exitcode=...` 状态行顶格输出，并在上下各留一个空行分隔：
+
+```text
+gish> Get-ChildItem -Filter *.rs -File | Select-Object -ExpandProperty Name
+
+timeout=600s
+
+demo.rs
+
+exitcode=0 duration=0.18s chars=9
+```
+
+- `timeout` 显示本次实际使用的超时（模型传入值或默认 600s）；解析参数失败时显示原始 `arguments` 且 `timeout=none`。
+- 结果输出不再加前缀；预览最多 2000 字符，超出时追加 `[truncated shown_chars=2000 total_chars=...]`；完整内容仍写入上下文 JSONL 并原样发给模型。
+- 超时/工具错误的 `exitcode` 为 `none` 或 `-1`，错误文本直接作为结果输出显示。
 
 ## 9. 退出码与排错
 

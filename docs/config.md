@@ -26,16 +26,18 @@ max_tokens = 4096             # 可选：单次回复 completion token 上限，
 # gish 自身运行设置
 [gish]
 shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # 可选：shell 可执行文件路径或名称；空/不填自动探测
-verbose = false               # 可选：true 时每轮在 stderr 打印 usage/缓存统计（等效 -v）
+verbose = false               # 可选：true 时打印每轮用量与汇总（等效 -v）
+show_tool_calls = false       # 可选：true 时打印模型工具调用（等效 --show-tool-calls）
+show_tool_results = false     # 可选：true 时打印工具返回（等效 --show-tool-results）
 ```
 
 - `api_key`：仅从配置文件读取，**不使用环境变量**；不会写入 stdout、JSONL 或日志。
 - `max_tokens`：可选；限制单轮输出成本，不填则请求体不携带该字段。
-- `verbose`：可选；`-v/--verbose` 与配置为逻辑或。
+- `verbose` / `show_tool_calls` / `show_tool_results`：可选；命令行对应开关与配置为逻辑或；输出格式与设计意图见 [guide.md](guide.md#8-用量缓存与过程观察)。
 - `shell`：可写绝对/相对路径（推荐）或 PATH 中的名称（如 `bash`）。支持 `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash`（`-c`）、`pwsh`（`-Command`）、`powershell.exe`（PowerShell 5.1 UTF-8 兼容层）、`cmd.exe`（`/D /C`）；未知 shell 在启动前以退出码 2 报错。
 - 解析器支持 `[provider]` / `[gish]` 表、`#` 注释、引号字符串（`\"` `\\` `\n` `\t` 转义）、`true|false`、正整数；未在表内的键、未知表、未知 key 均报错。
 - 配置文件包含密钥：建议将 `gish.toml` 加入 `.gitignore`，不要把真实 key 提交到版本库。
-- `gish --init` 在缺失时生成 `gish.toml` 模板（模板含 `[provider]`/`[gish]`，并已写入自动探测到的绝对 shell 路径；`api_key = ""` 表示未配置）。已有配置文件不会被覆盖；若 `--init` 给了 `-f <path>`，模板写到该路径。
+- `gish --init` 在缺失时生成 `gish.toml` 模板：`[gish]` 显式填好 gish 的全部默认值（探测到的绝对 shell 路径、`verbose=false`、`show_tool_calls=false`、`show_tool_results=false`），`[provider]` 字段默认全部注释掉（含 `# api_key`，需要用户自行取消注释并填写）。已有配置文件不会被覆盖；若 `--init` 给了 `-f <path>`，模板写到该路径。
 
 ## 自动探测 shell 并写回
 
@@ -43,6 +45,14 @@ verbose = false               # 可选：true 时每轮在 stderr 打印 usage/�
 - 解析结果（**实际可执行文件的绝对路径**）会自动写回当前生效的配置文件（`--config` 指定文件，否则最近的项目 `gish.toml`，否则已存在的用户配置），并把 `shell = "bash"` 这类名称/相对路径规范化为绝对路径。写回保留文件其他行、注释与格式；文件不可写时只在 stderr 警告并继续运行。
 - 效果：首次运行后配置文件固定了 shell 路径，后续运行**不再探测**，`shell` 工具的 description（包含 `Current shell: <绝对路径> (<类型>).`）保持完全一致，不破坏提示前缀缓存。
 - 写回失败（只读文件）时每次运行仍会探测，但同一环境下结果一致；建议保证配置文件可写。
+
+## 设计意图
+
+- **为什么分 `[provider]` / `[gish]`**：模型/端点/密钥属于 provider 适配层，`shell`/输出展示属于 gish 运行层；分表后配置可读、可整表迁移（换模型只改 `[provider]` 或换文件），也避免新增 provider 字段时与运行参数混淆。
+- **为什么 `[gish]` 写死默认值、`[provider]` 注释掉**：`[gish]` 字段是 gish 自身行为，--init 显式写出全部默认值便于用户发现与修改；`[provider]` 字段是厂商/协议侧设置，gish 只提供内置回退（省略仍可运行），注释形式明确表示“这不是 gish 的运行默认值”，需要时再取消注释。
+- **为什么不提供 `--api-key`**：命令行参数会留在 shell 历史与进程列表中；`--init` 只生成模板，`api_key` 以注释占位提示用户手动填写（或由外部工具安全注入），避免参数泄露。
+- **为什么自动写回 shell 路径**：首次解析后固定绝对路径，避免每次探测导致工具 description 变化，同时保持工具 description 稳定以命中前缀缓存（详见下文与 [shell.md](shell.md)）。
+- **为什么诊断统一 `word=value` 且写 stderr**：stdout 只保留模型最终文本以便管道消费；合并相关数字（`tokens=输入/输出`、`cache=命中/总数(比例)`）、时间带 `s` 单位，减少噪音且可 grep；`verbose`、工具调用、工具结果三项独立开关、互不重复；工具调用用 `gish>` 块、状态行（`timeout=`/`exitcode=`）顶格并上下空行分隔（详见 [guide.md](guide.md#8-用量缓存与过程观察)）。
 
 ## 模型相关配置：为什么加这些、为什么不加那些
 

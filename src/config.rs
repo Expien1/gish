@@ -42,8 +42,12 @@ pub struct ProviderConfig {
 pub struct GishConfig {
     /// Explicit shell path or executable name; `None` means auto-detect.
     pub shell: Option<PathBuf>,
-    /// Print per-turn token usage to stderr (same as `-v`).
+    /// Print per-turn token usage and summary to stderr (same as `-v`).
     pub verbose: bool,
+    /// Print each model tool call to stderr.
+    pub show_tool_calls: bool,
+    /// Print each tool result to stderr.
+    pub show_tool_results: bool,
 }
 
 /// Effective runtime configuration.
@@ -78,6 +82,8 @@ impl Config {
             gish: GishConfig {
                 shell: None,
                 verbose: false,
+                show_tool_calls: false,
+                show_tool_results: false,
             },
         }
     }
@@ -114,6 +120,10 @@ pub struct GishFile {
     pub shell: Option<String>,
     /// `verbose` from the file, if present.
     pub verbose: Option<bool>,
+    /// `show_tool_calls` from the file, if present.
+    pub show_tool_calls: Option<bool>,
+    /// `show_tool_results` from the file, if present.
+    pub show_tool_results: Option<bool>,
 }
 
 /// Resolve the effective config using the real process environment.
@@ -183,6 +193,12 @@ fn apply(config: &mut Config, layer: FileConfig) {
     }
     if let Some(v) = g.verbose {
         config.gish.verbose = v;
+    }
+    if let Some(v) = g.show_tool_calls {
+        config.gish.show_tool_calls = v;
+    }
+    if let Some(v) = g.show_tool_results {
+        config.gish.show_tool_results = v;
     }
 }
 
@@ -311,16 +327,22 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                         Some(value)
                     };
                 }
-                "verbose" => {
-                    cfg.gish.verbose = Some(match raw_value {
+                "verbose" | "show_tool_calls" | "show_tool_results" => {
+                    let flag = match raw_value {
                         "true" => true,
                         "false" => false,
                         other => {
                             return Err(format!(
-                                "line {line_no}: verbose must be `true` or `false`, got `{other}`"
+                                "line {line_no}: {key} must be `true` or `false`, got `{other}`"
                             ))
                         }
-                    });
+                    };
+                    match key {
+                        "verbose" => cfg.gish.verbose = Some(flag),
+                        "show_tool_calls" => cfg.gish.show_tool_calls = Some(flag),
+                        "show_tool_results" => cfg.gish.show_tool_results = Some(flag),
+                        _ => unreachable!(),
+                    }
                 }
                 other => return Err(format!("line {line_no}: unknown key `{other}` in [gish]")),
             },
@@ -379,6 +401,10 @@ pub fn escape_toml_string(value: &str) -> String {
 }
 
 /// Config template written by `gish --init`.
+///
+/// `[gish]` defaults are written out explicitly because they are gish's own
+/// runtime defaults. `[provider]` values are commented out to signal they are
+/// provider-side options (gish has built-in fallbacks when omitted).
 pub fn init_template(shell_path: Option<&str>) -> String {
     let shell_line = match shell_path {
         Some(path) => format!("shell = \"{}\"", escape_toml_string(path)),
@@ -386,18 +412,22 @@ pub fn init_template(shell_path: Option<&str>) -> String {
     };
     format!(
         r#"# gish configuration (created by `gish --init`)
-# Provider settings: OpenAI-compatible endpoint and credentials.
-[provider]
-api_key = ""
-base_url = "{DEFAULT_BASE_URL}"
-model = "{DEFAULT_MODEL}"
-# reasoning_effort = "high"   # minimal|low|medium|high|xhigh|max|ultra
-# max_tokens = 4096           # optional completion token cap
 
-# gish runtime settings.
+# gish runtime defaults (explicitly filled in).
 [gish]
-{shell_line}
-# verbose = false             # print per-turn token usage to stderr
+{shell_line}  # shell executable; auto-detected and pinned to an absolute path
+verbose = false                       # print per-turn usage and run summary to stderr
+show_tool_calls = false               # print each model tool call to stderr
+show_tool_results = false             # print each tool result to stderr
+
+# Provider options: these are provider-side settings, not gish runtime defaults.
+# gish has built-in fallbacks for base_url/model when omitted; uncomment to override.
+[provider]
+# api_key = "sk-..."                  # required to run the agent; fill it in manually
+# base_url = "{DEFAULT_BASE_URL}"
+# model = "{DEFAULT_MODEL}"
+# reasoning_effort = "high"           # minimal|low|medium|high|xhigh|max|ultra
+# max_tokens = 4096                   # optional completion token cap
 "#
     )
 }
@@ -536,6 +566,8 @@ mod tests {
         assert_eq!(cfg.provider.api_key, None);
         assert_eq!(cfg.provider.max_tokens, None);
         assert!(!cfg.gish.verbose);
+        assert!(!cfg.gish.show_tool_calls);
+        assert!(!cfg.gish.show_tool_results);
         assert_eq!(cfg.gish.shell, None);
         assert_eq!(loaded.source_file, None);
     }
@@ -547,7 +579,7 @@ mod tests {
         let project = dir.join("project.toml");
         fs::write(
             &user,
-            "[provider]\nbase_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\napi_key = \"user-key\"\nmax_tokens = 512\n[gish]\nverbose = true\nshell = \"user-shell\"\n",
+            "[provider]\nbase_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\napi_key = \"user-key\"\nmax_tokens = 512\n[gish]\nverbose = true\nshow_tool_calls = true\nshell = \"user-shell\"\n",
         )
         .unwrap();
         fs::write(
@@ -564,6 +596,8 @@ mod tests {
         assert_eq!(cfg.provider.api_key.as_deref(), Some("project-key"));
         assert_eq!(cfg.provider.max_tokens, Some(512));
         assert!(cfg.gish.verbose);
+        assert!(cfg.gish.show_tool_calls);
+        assert!(!cfg.gish.show_tool_results);
         assert_eq!(cfg.gish.shell, Some(PathBuf::from("project-shell")));
         assert_eq!(loaded.source_file, Some(project));
         fs::remove_dir_all(dir).unwrap();
@@ -626,9 +660,14 @@ mod tests {
     }
 
     #[test]
-    fn verbose_and_max_tokens_parse() {
-        let cfg = parse("[gish]\nverbose = true\n[provider]\nmax_tokens = 2048\n").unwrap();
+    fn verbose_display_flags_and_max_tokens_parse() {
+        let cfg = parse(
+            "[gish]\nverbose = true\nshow_tool_calls = true\nshow_tool_results = false\n[provider]\nmax_tokens = 2048\n",
+        )
+        .unwrap();
         assert_eq!(cfg.gish.verbose, Some(true));
+        assert_eq!(cfg.gish.show_tool_calls, Some(true));
+        assert_eq!(cfg.gish.show_tool_results, Some(false));
         assert_eq!(cfg.provider.max_tokens, Some(2048));
         let cfg = parse("[gish]\nverbose = false\n").unwrap();
         assert_eq!(cfg.gish.verbose, Some(false));
@@ -644,14 +683,20 @@ mod tests {
     fn init_template_is_validation_safe() {
         let text = init_template(Some(r"C:\Program Files\PowerShell\7\pwsh.exe"));
         let cfg = parse(&text).unwrap();
-        assert_eq!(cfg.provider.api_key, None);
-        assert_eq!(cfg.provider.base_url.as_deref(), Some(DEFAULT_BASE_URL));
-        assert_eq!(cfg.provider.model.as_deref(), Some(DEFAULT_MODEL));
-        assert_eq!(cfg.gish.verbose, None);
+        // [gish] defaults are active and explicit.
+        assert_eq!(cfg.gish.verbose, Some(false));
+        assert_eq!(cfg.gish.show_tool_calls, Some(false));
+        assert_eq!(cfg.gish.show_tool_results, Some(false));
         assert_eq!(
             cfg.gish.shell.as_deref(),
             Some(r"C:\Program Files\PowerShell\7\pwsh.exe")
         );
+        // [provider] defaults are commented out (except api_key only when supplied).
+        assert_eq!(cfg.provider.api_key, None);
+        assert_eq!(cfg.provider.base_url, None);
+        assert_eq!(cfg.provider.model, None);
+        assert_eq!(cfg.provider.reasoning_effort, None);
+        assert_eq!(cfg.provider.max_tokens, None);
 
         let cfg = parse(&init_template(None)).unwrap();
         assert_eq!(cfg.gish.shell, None);
@@ -665,8 +710,11 @@ mod tests {
         let content = fs::read_to_string(&path).unwrap();
         assert!(content.contains("[provider]"));
         assert!(content.contains("[gish]"));
-        assert!(content.contains("api_key = \"\""));
+        assert!(content.contains("# api_key = \"sk-...\""));
         assert!(content.contains("shell = \"/bin/sh\""));
+        assert!(content.contains("verbose = false"));
+        assert!(content.contains("show_tool_calls = false"));
+        assert!(content.contains("show_tool_results = false"));
         assert!(!write_init_template(&path, Some("/bin/zsh")).unwrap());
         assert_eq!(fs::read_to_string(&path).unwrap(), content);
         fs::remove_dir_all(dir).unwrap();

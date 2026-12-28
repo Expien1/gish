@@ -1,6 +1,7 @@
 //! Agent loop: the only place that coordinates the provider and the shell tool.
 
 use std::path::Path;
+use std::time::Instant;
 
 use crate::config::Config;
 use crate::context;
@@ -11,6 +12,19 @@ use crate::types::Message;
 
 /// Maximum provider turns per run before giving up.
 pub const MAX_TURNS: usize = 16;
+/// Maximum characters shown for one tool command or result body on stderr.
+const DISPLAY_MAX_CHARS: usize = 2000;
+
+/// Which diagnostic sections to print to stderr.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DisplayOptions {
+    /// Per-turn usage/timing lines plus a final summary.
+    pub verbose: bool,
+    /// Print each model tool call (name, command/arguments, timeout).
+    pub show_tool_calls: bool,
+    /// Print each tool result (exit code, duration, output preview).
+    pub show_tool_results: bool,
+}
 
 /// How a loop run ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +33,56 @@ pub enum Outcome {
     Final(String),
     /// `MAX_TURNS` was exhausted without a final answer.
     MaxTurns,
+}
+
+struct Stats {
+    started: Instant,
+    turns: usize,
+    prompt: u64,
+    completion: u64,
+    cache_hit: u64,
+    cache_miss: u64,
+    tool_calls: usize,
+    tool_time_s: f64,
+}
+
+impl Stats {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            turns: 0,
+            prompt: 0,
+            completion: 0,
+            cache_hit: 0,
+            cache_miss: 0,
+            tool_calls: 0,
+            tool_time_s: 0.0,
+        }
+    }
+
+    fn cache_rate(&self) -> f64 {
+        let total = self.cache_hit + self.cache_miss;
+        if total == 0 {
+            0.0
+        } else {
+            self.cache_hit as f64 * 100.0 / total as f64
+        }
+    }
+
+    fn print_summary(&self) {
+        eprintln!(
+            "gish: summary turns={} wall={:.2}s tokens={}/{} cache={}/{}({:.1}%) tools={} tool_time={:.2}s",
+            self.turns,
+            self.started.elapsed().as_secs_f64(),
+            self.prompt,
+            self.completion,
+            self.cache_hit,
+            self.cache_hit + self.cache_miss,
+            self.cache_rate(),
+            self.tool_calls,
+            self.tool_time_s
+        );
+    }
 }
 
 /// Run the agent loop against `context_path`.
@@ -30,7 +94,32 @@ pub fn run(
     context_path: &Path,
     config: &Config,
     shell: &ShellKind,
-    verbose: bool,
+    display: DisplayOptions,
+) -> anyhow::Result<Outcome> {
+    let mut stats = Stats::new();
+    if display.verbose {
+        eprintln!(
+            "gish: verbose=on model={} shell={} shell_type={} context={}",
+            fmt_value(&config.provider.model),
+            fmt_value(&shell.path.to_string_lossy()),
+            fmt_value(&shell.display_name()),
+            fmt_value(&context_path.to_string_lossy())
+        );
+    }
+    let result = run_inner(provider, context_path, config, shell, display, &mut stats);
+    if display.verbose {
+        stats.print_summary();
+    }
+    result
+}
+
+fn run_inner(
+    provider: &dyn Provider,
+    context_path: &Path,
+    config: &Config,
+    shell: &ShellKind,
+    display: DisplayOptions,
+    stats: &mut Stats,
 ) -> anyhow::Result<Outcome> {
     let initial = context::load(context_path).map_err(anyhow::Error::msg)?;
     print_warnings(&initial.warnings);
@@ -50,18 +139,51 @@ pub fn run(
             max_tokens: config.provider.max_tokens,
             shell_info: &shell_info,
         };
+        stats.turns += 1;
+        let turn_started = Instant::now();
         let response = provider.chat(&request).map_err(anyhow::Error::new)?;
+        let request_s = turn_started.elapsed().as_secs_f64();
 
-        if verbose {
-            if let Some(usage) = &response.usage {
-                eprintln!(
-                    "gish: usage prompt={} completion={} cache_hit={} cache_miss={}",
-                    opt(usage.prompt_tokens),
-                    opt(usage.completion_tokens),
-                    opt(usage.cache_hit_tokens()),
-                    opt(usage.cache_miss_tokens())
-                );
+        if let Some(usage) = &response.usage {
+            stats.prompt += usage.prompt_tokens.unwrap_or(0);
+            stats.completion += usage.completion_tokens.unwrap_or(0);
+            stats.cache_hit += usage.cache_hit_tokens().unwrap_or(0);
+            stats.cache_miss += usage.cache_miss_tokens().unwrap_or(0);
+        }
+        if display.verbose {
+            let mut line = format!("gish: turn={} request={:.2}s", stats.turns, request_s);
+            match &response.usage {
+                Some(usage) => {
+                    let hit = usage.cache_hit_tokens().unwrap_or(0);
+                    let miss = usage.cache_miss_tokens().unwrap_or(0);
+                    let total = hit + miss;
+                    let rate = if total == 0 {
+                        0.0
+                    } else {
+                        hit as f64 * 100.0 / total as f64
+                    };
+                    line.push_str(&format!(
+                        " tokens={}/{} cache={}/{}({:.1}%)",
+                        opt(usage.prompt_tokens),
+                        opt(usage.completion_tokens),
+                        hit,
+                        total,
+                        rate
+                    ));
+                }
+                None => line.push_str(" tokens=none cache=none"),
             }
+            let reasoning_chars = response
+                .reasoning_content
+                .as_deref()
+                .map(|s| s.chars().count())
+                .unwrap_or(0);
+            line.push_str(&format!(
+                " reasoning={}ch tools={}",
+                reasoning_chars,
+                response.tool_calls.len()
+            ));
+            eprintln!("{line}");
         }
 
         if response.tool_calls.is_empty() {
@@ -88,13 +210,60 @@ pub fn run(
         );
         context::append(context_path, &assistant).map_err(anyhow::Error::msg)?;
 
-        let result_content = match parse_shell_args(&tool_call.function.arguments) {
+        stats.tool_calls += 1;
+        let parsed = parse_shell_args(&tool_call.function.arguments);
+        if display.show_tool_calls {
+            match &parsed {
+                Ok(args) => {
+                    eprintln!();
+                    eprintln!("gish> {}", args.command);
+                    eprintln!();
+                    let timeout = args.timeout_s.unwrap_or(shell::DEFAULT_TIMEOUT_S as f64);
+                    eprintln!("timeout={}s", format_seconds(timeout));
+                    eprintln!();
+                }
+                Err(_) => {
+                    eprintln!();
+                    eprintln!(
+                        "gish> {}",
+                        truncate_display(&tool_call.function.arguments).0
+                    );
+                    eprintln!();
+                    eprintln!("timeout=none");
+                    eprintln!();
+                }
+            }
+        }
+
+        let mut exit_code = None;
+        let mut duration_s = None;
+        let (result_content, display_body) = match parsed {
             Ok(args) => match shell::run(shell, &args.command, args.timeout_s) {
-                Ok(output) => output.tool_content(),
-                Err(e) => format!("exit_code: -1\nstderr: gish: {e}"),
+                Ok(output) => {
+                    stats.tool_time_s += output.duration_s;
+                    exit_code = output.exit_code;
+                    duration_s = Some(output.duration_s);
+                    let content = output.tool_content();
+                    (content, output.output)
+                }
+                Err(e) => {
+                    let content = format!("exit_code: -1\nstderr: gish: {e}");
+                    (content.clone(), content)
+                }
             },
-            Err(_) => "exit_code: -1\nstderr: gish: invalid tool arguments".to_string(),
+            Err(_) => {
+                let content = "exit_code: -1\nstderr: gish: invalid tool arguments".to_string();
+                (content.clone(), content)
+            }
         };
+        if display.show_tool_results {
+            print_tool_result(
+                exit_code,
+                duration_s,
+                &display_body,
+                !display.show_tool_calls,
+            );
+        }
         let tool_message = Message::tool(tool_call.id.clone(), result_content.clone());
         context::append(context_path, &tool_message).map_err(anyhow::Error::msg)?;
         last_tool_output = result_content;
@@ -122,6 +291,47 @@ pub fn run(
     Ok(outcome)
 }
 
+fn print_tool_result(
+    exit_code: Option<i32>,
+    duration_s: Option<f64>,
+    body: &str,
+    leading_blank: bool,
+) {
+    if leading_blank {
+        eprintln!();
+    }
+    let total_chars = body.chars().count();
+    let (preview, truncated) = truncate_display(body);
+    if !preview.is_empty() {
+        for line in preview.lines() {
+            eprintln!("{line}");
+        }
+        if truncated {
+            eprintln!(
+                "[truncated shown_chars={} total_chars={}]",
+                DISPLAY_MAX_CHARS, total_chars
+            );
+        }
+        eprintln!();
+    }
+    let exit_text = exit_code
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "none".into());
+    let duration_text = duration_s
+        .map(|d| format!("{d:.2}s"))
+        .unwrap_or_else(|| "none".into());
+    eprintln!("exitcode={exit_text} duration={duration_text} chars={total_chars}");
+    eprintln!();
+}
+
+fn format_seconds(v: f64) -> String {
+    if v.is_finite() && v.fract() == 0.0 && v.abs() < 1e15 {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
+    }
+}
+
 fn print_warnings(warnings: &[String]) {
     for warning in warnings {
         eprintln!("gish: {warning}");
@@ -130,4 +340,28 @@ fn print_warnings(warnings: &[String]) {
 
 fn opt(value: Option<u64>) -> String {
     value.map(|v| v.to_string()).unwrap_or_else(|| "?".into())
+}
+
+/// Format a value as `word=value`, quoting when the value contains whitespace
+/// or quotes and escaping newlines so each diagnostic stays on one line.
+fn fmt_value(value: &str) -> String {
+    if value.is_empty() {
+        return "\"\"".into();
+    }
+    if value.chars().any(|c| c.is_whitespace() || c == '"') {
+        let escaped = value
+            .replace('\r', "")
+            .replace('\n', "\\n")
+            .replace('"', "\\\"");
+        format!("\"{escaped}\"")
+    } else {
+        value.to_string()
+    }
+}
+
+fn truncate_display(text: &str) -> (String, bool) {
+    if text.chars().count() <= DISPLAY_MAX_CHARS {
+        return (text.to_string(), false);
+    }
+    (text.chars().take(DISPLAY_MAX_CHARS).collect(), true)
 }

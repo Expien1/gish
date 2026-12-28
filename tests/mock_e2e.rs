@@ -217,7 +217,7 @@ fn max_turns_exits_3_and_persists_each_turn() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("MAX_TURNS reached without final answer"));
-    assert_eq!(stderr.matches("cache_hit=60").count(), 16);
+    assert_eq!(stderr.matches("cache=60/100(60.0%)").count(), 16);
     assert!(out.stdout.is_empty());
     let msgs = load_messages(&ctx);
     // system + user + 16 * (assistant + tool)
@@ -397,8 +397,8 @@ fn reasoning_replay_effort_and_nested_usage() {
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "replay-final");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("cache_hit=8 cache_miss=12"), "{stderr}");
-    assert!(stderr.contains("cache_hit=5 cache_miss=9"), "{stderr}");
+    assert!(stderr.contains("cache=8/20(40.0%)"), "{stderr}");
+    assert!(stderr.contains("cache=5/14(35.7%)"), "{stderr}");
     fs::remove_dir_all(dir).unwrap();
 
     let (dir, ctx) = setup(&server, "effort", "reasoning_effort = \"high\"\n", "");
@@ -610,7 +610,7 @@ fn config_verbose_and_max_tokens_are_applied() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("cache_hit=60"),
+        stderr.contains("cache=60/100(60.0%)"),
         "usage should be printed via config verbose: {stderr}"
     );
     fs::remove_dir_all(dir).unwrap();
@@ -672,5 +672,72 @@ fn shell_path_is_persisted_and_identical_in_tool_description() {
         descs[0]
     );
     assert!(descs[0].contains("Execute one shell command locally"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn options_after_message_and_tool_display_flags() {
+    let server = MockServer::start(|_, n, _| {
+        if n == 0 {
+            chat_response(
+                tool_call("d1", json!({"command": "echo hi"}), "r"),
+                Some(
+                    json!({"prompt_tokens": 80, "completion_tokens": 5, "prompt_cache_hit_tokens": 40, "prompt_cache_miss_tokens": 40}),
+                ),
+            )
+        } else {
+            chat_response(text_message("display-final"), None)
+        }
+    });
+    let (dir, ctx) = setup(&server, "display", "", "");
+    // Options after the message must still be parsed as options, and -v must
+    // not become part of the user message.
+    let out = run_gish(
+        &dir,
+        &[
+            "-c",
+            ctx.to_str().unwrap(),
+            "go",
+            "-v",
+            "--show-tool-calls",
+            "--show-tool-results",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "display-final");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("gish: verbose=on model=deepseek-flash"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("gish: turn=1 request="), "{stderr}");
+    assert!(
+        stderr.contains("tokens=80/5 cache=40/80(50.0%)"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("gish> echo hi"), "{stderr}");
+    assert!(stderr.contains("\n\ntimeout=600s\n\n"), "{stderr}");
+    assert!(!stderr.contains("gish<"), "{stderr}");
+    assert!(stderr.contains("\n\nhi\n\n"), "{stderr}");
+    assert!(stderr.contains("\n\nexitcode=0 duration="), "{stderr}");
+    assert!(stderr.contains("gish: summary turns=2 "), "{stderr}");
+    assert!(stderr.contains("tokens=180/15"), "{stderr}");
+    assert!(stderr.contains("tools=1"), "{stderr}");
+
+    // The context file must contain "go", not "go -v ...".
+    let msgs = load_messages(&ctx);
+    let users: Vec<&str> = msgs
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .map(|m| m["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(users, vec!["go"]);
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
     fs::remove_dir_all(dir).unwrap();
 }

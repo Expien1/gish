@@ -76,9 +76,13 @@ fn init_defaults_to_gish_jsonl_and_refuses_overwrite() {
     let cfg_text = fs::read_to_string(&cfg_path).unwrap();
     assert!(cfg_text.contains("[provider]"));
     assert!(cfg_text.contains("[gish]"));
-    assert!(cfg_text.contains("api_key = \"\""));
-    assert!(cfg_text.contains("base_url = \"https://api.deepseek.com\""));
-    assert!(cfg_text.contains("model = \"deepseek-flash\""));
+    // gish's own defaults are active; provider options are commented out.
+    assert!(cfg_text.contains("verbose = false"));
+    assert!(cfg_text.contains("show_tool_calls = false"));
+    assert!(cfg_text.contains("show_tool_results = false"));
+    assert!(cfg_text.contains("# api_key = \"sk-...\""));
+    assert!(cfg_text.contains("# base_url = \"https://api.deepseek.com\""));
+    assert!(cfg_text.contains("# model = \"deepseek-flash\""));
     // The template embeds the auto-detected absolute shell path.
     assert!(cfg_text.contains("shell = \""), "{cfg_text}");
     assert!(!cfg_text.contains("shell = \"\""), "{cfg_text}");

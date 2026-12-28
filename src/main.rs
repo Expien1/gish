@@ -42,11 +42,17 @@ struct Args {
     /// print version and exit
     #[argh(switch, short = 'V')]
     version: bool,
-    /// print token usage to stderr
+    /// print per-turn usage and run summary to stderr
     #[argh(switch, short = 'v')]
     verbose: bool,
+    /// print each model tool call to stderr
+    #[argh(switch)]
+    show_tool_calls: bool,
+    /// print each tool result to stderr
+    #[argh(switch)]
+    show_tool_results: bool,
     /// user input: literal text or path to an existing file (joined with spaces)
-    #[argh(positional, greedy)]
+    #[argh(positional)]
     message: Vec<String>,
 }
 
@@ -136,10 +142,14 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
-    let verbose = args.verbose || cfg.gish.verbose;
+    let display = agent_loop::DisplayOptions {
+        verbose: args.verbose || cfg.gish.verbose,
+        show_tool_calls: args.show_tool_calls || cfg.gish.show_tool_calls,
+        show_tool_results: args.show_tool_results || cfg.gish.show_tool_results,
+    };
     match gather_input(&args) {
-        Ok(Some(text)) => run_with_new_input(&context_path, &loaded_cfg, &text, verbose),
-        Ok(None) => run_with_pending_input(&context_path, &loaded_cfg, verbose),
+        Ok(Some(text)) => run_with_new_input(&context_path, &loaded_cfg, &text, display),
+        Ok(None) => run_with_pending_input(&context_path, &loaded_cfg, display),
         Err(code) => code,
     }
 }
@@ -231,7 +241,7 @@ fn run_with_new_input(
     context_path: &Path,
     loaded: &config::LoadedConfig,
     text: &str,
-    verbose: bool,
+    display: agent_loop::DisplayOptions,
 ) -> ExitCode {
     let cfg = &loaded.config;
     let Some(api_key) = require_api_key(cfg) else {
@@ -245,13 +255,13 @@ fn run_with_new_input(
         eprintln!("gish: {e}");
         return ExitCode::from(1);
     }
-    run_agent(context_path, cfg, &shell, api_key, verbose)
+    run_agent(context_path, cfg, &shell, api_key, display)
 }
 
 fn run_with_pending_input(
     context_path: &Path,
     loaded: &config::LoadedConfig,
-    verbose: bool,
+    display: agent_loop::DisplayOptions,
 ) -> ExitCode {
     let cfg = &loaded.config;
     let loaded_ctx = match context::load(context_path) {
@@ -282,7 +292,7 @@ fn run_with_pending_input(
         Ok(s) => s,
         Err(code) => return code,
     };
-    run_agent(context_path, cfg, &shell, api_key, verbose)
+    run_agent(context_path, cfg, &shell, api_key, display)
 }
 
 fn require_api_key(cfg: &Config) -> Option<String> {
@@ -306,10 +316,10 @@ fn run_agent(
     cfg: &Config,
     shell: &ShellKind,
     api_key: String,
-    verbose: bool,
+    display: agent_loop::DisplayOptions,
 ) -> ExitCode {
     let provider = OpenAiCompat::new(cfg.provider.base_url.clone(), api_key);
-    match agent_loop::run(&provider, context_path, cfg, shell, verbose) {
+    match agent_loop::run(&provider, context_path, cfg, shell, display) {
         Ok(agent_loop::Outcome::Final(text)) => {
             print!("{text}");
             if !text.ends_with('\n') {
