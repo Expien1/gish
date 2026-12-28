@@ -1,6 +1,6 @@
 # context.jsonl 规范
 
-`context.jsonl` 是 gish 唯一持久状态。需求依据见 [SPEC.md](../SPEC.md) §4 与 §11。
+`context.jsonl` 是 gish 唯一持久状态。需求依据见 [SPEC.md](./SPEC.md) §4 与 §11。
 
 ## 文件结构
 

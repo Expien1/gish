@@ -2,7 +2,7 @@
 
 单命令终端 agent harness：唯一持久状态是可编辑的纯文本 `context.jsonl`，模型通过唯一工具 `shell` 观察或改变环境，最终文本打印到 stdout。
 
-需求文档：[SPEC.md](SPEC.md)。模块与数据流：[docs/architecture.md](docs/architecture.md)。
+需求文档：[SPEC.md](docs/SPEC.md)。模块与数据流：[docs/architecture.md](docs/architecture.md)。
 
 ## 快速开始
 
@@ -31,7 +31,7 @@ stdout 只输出模型最终文本，可直接管道消费；所有诊断、警�
 | [docs/shell.md](docs/shell.md) | shell 工具契约、超时、截断、跨平台检测 |
 | [docs/architecture.md](docs/architecture.md) | 模块职责、依赖方向、agent 循环 |
 | [docs/testing.md](docs/testing.md) | 单元/CLI/集成测试与检查命令 |
-| [SPEC.md](SPEC.md) | 权威需求与完成定义 |
+| [docs/SPEC.md](docs/SPEC.md) | 权威需求与完成定义 |
 
 ## 构建与度量
 
@@ -39,40 +39,52 @@ stdout 只输出模型最终文本，可直接管道消费；所有诊断、警�
 - `cargo tree -e normal --prefix none | sed 's/ v[0-9].*//' | sort -u` 实测：**35** 个唯一 crate（含 `gish` 自身与 6 个 proc-macro/derive：`argh_derive`、`serde_derive`、`syn`、`proc-macro2`、`quote`、`unicode-ident`）；剥离 proc-macro 后为 **28** 个运行时 crate。
 - `cargo tree` 实测说明：ureq 3.6.1 的 `rustls` feature 实际拉入 `aws-lc-rs`/`aws-lc-sys` 而非 `ring`，且 `rustls` + `webpki-roots` 本身带约 20 个传递 crate，因此 SPEC 中“传递依赖个位数 / 去重后 ≤ 10”的目标在当前允许依赖集合内无法达成；未引入任何禁止依赖，按允许列表实现并在此记录偏差。
 - release 二进制（Windows x86_64 MSVC，`lto=true, strip=true, codegen-units=1`）：`ls -lh target/release/gish.exe` = **3.2M**（连同 `gish.pdb` 2.4M；Unix 平台请以当地 `ls -lh target/release/gish` 为准）。
-- 单元测试与 CLI 测试：`cargo test` 全部通过（29 个单元测试 + 9 个 CLI 测试；集成测试默认跳过）。
+- 单元测试与 CLI 测试：`cargo test` 全部通过（30 个单元测试 + 9 个 CLI 测试；集成测试默认跳过）。
 
 ## 真实运行示例
 
-环境未提供 `DEEPSEEK_API_KEY`，因此以下为一次完整 shell 闭环的预期形态（结构与 gish 写入的字段完全一致；可用 [docs/testing.md](docs/testing.md#集成测试门控消耗-api-配额) 中的门控集成测试实际跑通并验证）。
+以下为 Windows + PowerShell 5.1 上的实际运行记录（DeepSeek `deepseek-flash`，`--verbose` 显示 usage）：
 
 ```bash
 $ gish --init --context-file ctx.jsonl
-$ gish --context-file ctx.jsonl "列出当前目录的 .rs 文件"
-src/main.rs
-src/config.rs
-...
+$ gish --context-file ctx.jsonl --verbose "列出当前目录的 .rs 文件，不要读取文件内容，最后用不超过20字中文总结"
 ```
 
-运行前 `ctx.jsonl`（1 行）：
-
-```json
-{"role":"system","content":"You are gish, a terminal agent. ..."}
-```
-
-运行后新增的行（diff 摘要，具体 reasoning 文本由模型返回）：
+stdout：
 
 ```text
-+ {"role":"user","content":"列出当前目录的 .rs 文件"}
-+ {"role":"assistant","content":null,"reasoning_content":"...","tool_calls":[{"id":"call_xxx","type":"function","function":{"name":"shell","arguments":"{\"command\":\"...\"}"}}]}
-+ {"role":"tool","tool_call_id":"call_xxx","content":"exit_code: 0\nstdout:\n...\n[exit 0, 0.1s]"}
-+ {"role":"assistant","content":"...","reasoning_content":"..."}
+当前目录下只有 1 个 .rs 文件：`demo.rs`（未读取其内容）。
+
+总结：仅一个 .rs 文件 demo.rs。
 ```
 
-要真实验证（含第二轮请求成功的 `reasoning_content` 回传）：
+stderr（每轮请求的 token 用量与缓存命中）：
 
-```bash
-GISH_INTEGRATION=1 DEEPSEEK_API_KEY=... cargo test --test integration -- --nocapture
+```text
+gish: usage prompt=438 completion=101 cache_hit=256 cache_miss=182
+gish: usage prompt=691 completion=75 cache_hit=512 cache_miss=179
+gish: usage prompt=802 completion=35 cache_hit=640 cache_miss=162
 ```
+
+JSONL diff 摘要（运行前 1 行，运行后共 7 行）：
+
+```text
+  1 system     （--init 模板，未改动）
++ 2 user       "列出当前目录的 .rs 文件，不要读取文件内容，最后用不超过20字中文总结"
++ 3 assistant  content=null, reasoning_content(145 字符), tool_calls=[shell: ls ... / find ...]
++ 4 tool       tool_call_id=call_..., exit_code= 0（PowerShell 语法错误信息为可读 UTF-8）
++ 5 assistant  content=null, reasoning_content(76 字符), tool_calls=[shell: Get-ChildItem ...]
++ 6 tool       tool_call_id=call_..., exit_code= 0, stdout="demo.rs\r\n"
++ 7 assistant  content="当前目录下只有 1 个 .rs 文件...", reasoning_content 由模型返回时已保存
+```
+
+同一上下文追加一轮（`"只回复：OK"`）时首请求 `prompt=845 cache_hit=640 cache_miss=205`，证明历史前缀（含 `reasoning_content`/`tool_calls`）被原样回传并命中缓存。
+
+### 已执行的验证
+
+- 实测 live（DeepSeek `deepseek-flash`）：位置参数、`--input-file`、管道 stdin、JSONL 末尾待处理 user 四种输入方式；多轮工具调用闭环且第二轮请求成功；`--model` 覆盖项目配置、`reasoning_effort` 透传；无效模型名返回 HTTP 400 -> 退出码 4 且 stderr 打印状态码与响应体前 500 字符。
+- 本地 mock（0 token，33 项断言全部通过）：`MAX_TURNS=16` -> 退出码 3；多 `tool_calls` 仅执行首个并警告；非法 arguments 与 `timeout_s=0` 回注错误；HTTP 400 -> 4、非法 JSON -> 1；运行中修改 system 触发警告且下一轮重新加载可见；`reasoning_content`/`tool_call_id` 回传校验；DeepSeek 顶层与 OpenAI 嵌套缓存字段解析；请求体不含 `temperature`/`thinking`/默认 `reasoning_effort`；API key 未写入任何 JSONL/输出产物。
+- 实测缓存命中率（DeepSeek 自动前缀缓存）：同一任务多轮请求依次为 58.4%、74.1%、79.8%；续聊命中 640/845（75.7%）；多个独立会话相同 system 前缀也可命中（256 tokens）。
 
 ## 已知风险与边界
 

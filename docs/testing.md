@@ -6,7 +6,7 @@
 cargo test
 ```
 
-覆盖范围（详见 [SPEC.md](../SPEC.md) §13.1）：
+覆盖范围（详见 [SPEC.md](./SPEC.md) §13.1）：
 
 - `shell.rs`：长输出中间截断与完整文件保存、超时杀进程（Unix 额外验证孙进程被杀）、非零退出码、无输出、stderr 大输出合并截断、命令不存在、`timeout_s` 越界不执行。
 - `context.rs`：`reasoning_content` / `tool_calls` / `tool_call_id` 往返、首行 system 约束、非首行 system 忽略并警告、坏行跳过、追加行数、system 哈希检测、`--init` 不覆盖。

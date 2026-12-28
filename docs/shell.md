@@ -1,6 +1,6 @@
 # Shell 工具
 
-需求依据见 [SPEC.md](../SPEC.md) §8；实现见 [shell.rs](../src/shell.rs)（仅依赖 [types.rs](../src/types.rs)，不依赖 HTTP/JSON/CLI）。
+需求依据见 [SPEC.md](./SPEC.md) §8；实现见 [shell.rs](../src/shell.rs)（仅依赖 [types.rs](../src/types.rs)，不依赖 HTTP/JSON/CLI）。
 
 ## 工具契约
 
@@ -42,5 +42,5 @@ stdout:
 ## Shell 检测
 
 - Unix：读取 `$SHELL` 取文件名，空则 `bash`；版本取 `<shell> --version` 首行；执行 `<shell> -c <command>`。
-- Windows：`PATH` 中有 `pwsh` 则用 PowerShell 7（`pwsh -NoLogo -NoProfile -NonInteractive -Command`）；否则 `powershell.exe`（PowerShell 5.1，同样参数）。
+- Windows：`PATH` 中有 `pwsh` 则用 PowerShell 7（`pwsh -NoLogo -NoProfile -NonInteractive -Command`）；否则 `powershell.exe`（PowerShell 5.1，同样参数，并在命令前注入 `[Console]::OutputEncoding = $OutputEncoding = UTF8`，避免非英文系统下重定向输出按 OEM 代码页变成乱码）。
 - 检测结果进程内缓存一次。

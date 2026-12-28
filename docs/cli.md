@@ -1,6 +1,6 @@
 # CLI 接口
 
-需求依据见 [SPEC.md](../SPEC.md) §5 与 §7。
+需求依据见 [SPEC.md](./SPEC.md) §5 与 §7。
 
 ## 用法
 
@@ -18,7 +18,7 @@ gish --version
 | `--init` | 生成初始模板后退出 0；文件已存在则退出 2，不覆盖 |
 | `--version` | 打印 `gish <version>` 后退出 0 |
 | `--verbose` | 将 `usage` 的 prompt/completion/缓存命中/未命中 token 数写到 stderr |
-| `MESSAGE...` | 位置参数（多个参数以空格连接）作为一条 user 消息追加 |
+| `MESSAGE...` | 位置参数（多个参数以空格连接）作为一条 user 消息追加；采用 greedy 解析，选项必须写在 `MESSAGE` 之前 |
 
 ## 输入处理
 
