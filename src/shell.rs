@@ -78,13 +78,17 @@ impl ShellKind {
                 cmd
             }
             ShellKind::PowerShell51 { .. } => {
+                // Windows PowerShell 5.1 encodes redirected output with the OEM code page
+                // by default; force UTF-8 so tool results are readable on every locale.
+                const UTF8_SETUP: &str =
+                    "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; ";
                 let mut cmd = Command::new("powershell.exe");
                 cmd.args([
                     "-NoLogo",
                     "-NoProfile",
                     "-NonInteractive",
                     "-Command",
-                    command,
+                    &format!("{UTF8_SETUP}{command}"),
                 ]);
                 cmd
             }
@@ -516,6 +520,21 @@ mod tests {
             assert_eq!(err.0, expected);
             assert!(!marker.exists(), "command ran despite invalid timeout");
         }
+    }
+
+    #[test]
+    fn utf8_output_roundtrip() {
+        #[cfg(windows)]
+        let command = "Write-Output '中文测试'";
+        #[cfg(not(windows))]
+        let command = "printf '中文测试'";
+        let out = run(command, None).unwrap();
+        assert_eq!(out.exit_code, Some(0));
+        assert!(
+            out.output.contains("中文测试"),
+            "output was {:?}",
+            out.output
+        );
     }
 
     #[test]
