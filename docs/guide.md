@@ -134,7 +134,7 @@ gish -c work.jsonl "继续上一步"
 每行一个 JSON 对象，例如一次带工具调用的对话：
 
 ```json
-{"role":"system","content":"You are gish, a terminal agent. ..."}
+{"role":"system","content":"You are gish, a terminal agent with one tool: shell. ..."}
 {"role":"user","content":"列出 .rs 文件"}
 {"role":"assistant","content":null,"reasoning_content":"...","tool_calls":[{"id":"call_1","type":"function","function":{"name":"shell","arguments":"{\"command\":\"Get-ChildItem -Filter *.rs\"}"}}]}
 {"role":"tool","tool_call_id":"call_1","content":"exit_code: 0\nstdout:\ndemo.rs\n[exit 0, 0.2s]"}

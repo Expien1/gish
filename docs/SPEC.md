@@ -132,7 +132,7 @@ shell 工具的 schema 由代码生成（`provider/openai_compat.rs`），用户
 `gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[gish]` 两个表：`[gish]` 显式填入 gish 全部默认值（绝对 shell 路径、`verbose=false`、`show_tool_calls=false`、`show_tool_results=false`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。第一行是一个**极简 system prompt**，例如：
 
 ```json
-{"role":"system","content":"You are gish, a terminal agent. You have exactly one tool: shell. Use it to observe or change the environment. Prefer small, verifiable commands. Do not fabricate command output."}
+{"role":"system","content":"You are gish, a terminal agent with one tool: shell. Each loop sends the conversation to you, runs the shell call you make, and appends the result; calling no tool ends the run and prints your reply as output. Complete the user's request accurately and efficiently however you judge best, and be concise."}
 ```
 
 **这个 system prompt 是模板内容，用户可自由编辑**。gish 不区分“内置”和“用户”system——JSONL 第一行是什么，就是什么。
