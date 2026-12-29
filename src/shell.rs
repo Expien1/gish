@@ -321,7 +321,7 @@ pub fn run(
     }
 
     let full = String::from_utf8_lossy(&bytes).into_owned();
-    let (output, full_output_path) = truncate_output(&full);
+    let (output, full_output, full_output_path) = truncate_output(&full);
 
     let exit_code = if timed_out {
         None
@@ -335,6 +335,7 @@ pub fn run(
         timed_out,
         duration_s,
         full_output_path,
+        full_output,
     })
 }
 
@@ -405,9 +406,9 @@ fn kill_tree(child: &mut Child) {
 
 /// Middle-truncate output over [`OUTPUT_MAX_CHARS`] characters, saving the full
 /// text to a temp file. Returns the (possibly truncated) output and the temp path.
-fn truncate_output(full: &str) -> (String, Option<PathBuf>) {
+fn truncate_output(full: &str) -> (String, Option<String>, Option<PathBuf>) {
     if full.chars().count() <= OUTPUT_MAX_CHARS {
-        return (full.to_string(), None);
+        return (full.to_string(), None, None);
     }
     let head: String = full.chars().take(KEEP_CHARS).collect();
     let tail: String = {
@@ -423,7 +424,7 @@ fn truncate_output(full: &str) -> (String, Option<PathBuf>) {
         .unwrap_or(0);
     let path = std::env::temp_dir().join(format!("gish-output-{}-{nanos}.txt", std::process::id()));
     let saved = std::fs::write(&path, full).is_ok();
-    (output, saved.then_some(path))
+    (output, Some(full.to_string()), saved.then_some(path))
 }
 
 #[cfg(test)]
@@ -506,12 +507,16 @@ mod tests {
     fn long_output_is_middle_truncated_and_saved() {
         let out = run(&test_shell(), cmd_big_stdout(), None).unwrap();
         assert_eq!(out.exit_code, Some(0));
-        assert!(out
-            .output
-            .contains("[gish: output truncated, middle omitted]"));
+        assert!(
+            out.output
+                .contains("[gish: output truncated, middle omitted]")
+        );
         assert!(out.output.starts_with("xxxx"));
         let body_chars = out.output.chars().filter(|c| *c == 'x').count();
         assert!(body_chars <= OUTPUT_MAX_CHARS, "kept {body_chars} x chars");
+        let full = out.full_output.as_deref().expect("full output retained");
+        assert!(full.len() >= 200_000);
+        assert!(!full.contains("output truncated"));
         let path = out.full_output_path.expect("full output file path");
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(saved.len() >= 200_000);
@@ -572,15 +577,17 @@ mod tests {
         let out = run(&test_shell(), cmd_noop(), None).unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert!(out.output.trim().is_empty());
+        assert!(out.full_output.is_none());
     }
 
     #[test]
     fn large_stderr_is_merged_and_truncated() {
         let out = run(&test_shell(), cmd_big_stderr(), None).unwrap();
         assert_eq!(out.exit_code, Some(0));
-        assert!(out
-            .output
-            .contains("[gish: output truncated, middle omitted]"));
+        assert!(
+            out.output
+                .contains("[gish: output truncated, middle omitted]")
+        );
         assert!(out.output.contains('e'));
         if let Some(path) = out.full_output_path {
             let _ = std::fs::remove_file(path);

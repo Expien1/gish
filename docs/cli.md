@@ -22,6 +22,7 @@ gish --version
 | `--verbose` | `-v` | 在 stderr 输出统一的 `word=value` 分层信息：运行头、每轮 `tokens`/`cache`/耗时、结束 `summary`（含单位 `s`；格式见 [guide.md](guide.md#8-用量缓存与过程观察)）；配置中 `verbose = true` 等效 |
 | `--show-tool-calls` | 无 | 在 stderr 以 `gish> <command>` + 顶格 `timeout=<N>s`（上下空行分隔）输出模型工具调用；配置 `show_tool_calls = true` 等效 |
 | `--show-tool-results` | 无 | 在 stderr 直接输出工具返回预览 + 顶格 `exitcode=... duration=...s chars=...`（上下空行分隔）；配置 `show_tool_results = true` 等效 |
+| `--json` | `-j` | 完整执行 agent 流程，stdout 输出一份 JSON（含 API 原始响应、本次新增消息、内嵌完整工具输出）；schema 与错误格式见 [json.md](json.md)。不能与 `--init`/`--version` 同用 |
 | `--help` | `-h` | 打印用法说明后退出 0 |
 | `MESSAGE...` | — | 位置输入，与 `--input` 语义完全相同：多个参数以空格连接后，若结果是已存在文件路径则读取文件，否则作为字面文本 |
 
@@ -64,6 +65,7 @@ gish: no pending user input. Append a user message to the context file, or provi
 ## 错误信息要点
 
 - `gish: api_key not set in config`
+- `gish: --json cannot be combined with --init or --version`
 - `gish: invalid configuration: <原因>`
 - `gish: context file not found: <path>; run \`gish --init\` (or \`gish --init --context-jsonl <path>\`) first`
 - `gish: multiple input sources provided; provide exactly one of --input, positional argument, or stdin`

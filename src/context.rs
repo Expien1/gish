@@ -149,77 +149,78 @@ fn repair_tool_pairing(entries: Vec<Entry>, warnings: &mut Vec<String>) -> (Vec<
     while i < entries.len() {
         let entry = &entries[i];
         if entry.msg.role == "assistant"
-            && let Some(calls) = entry.msg.tool_calls.clone().filter(|c| !c.is_empty()) {
-                // Collect the contiguous block of tool messages following the assistant.
-                let mut j = i + 1;
-                while j < entries.len() && entries[j].msg.role == "tool" {
-                    j += 1;
-                }
-                let following = &entries[i + 1..j];
-                let mut used = vec![false; following.len()];
-                let mut kept_calls = Vec::new();
-                for call in &calls {
-                    let matched = following.iter().enumerate().position(|(k, t)| {
-                        !used[k] && t.msg.tool_call_id.as_deref() == Some(call.id.as_str())
-                    });
-                    match matched {
-                        Some(k) => {
-                            used[k] = true;
-                            kept_calls.push(call.clone());
-                        }
-                        None => {
-                            repaired = true;
-                            warnings.push(format!(
-                                "line {}: dropped tool_call `{}` (no matching tool message)",
-                                entry.line_no, call.id
-                            ));
-                        }
+            && let Some(calls) = entry.msg.tool_calls.clone().filter(|c| !c.is_empty())
+        {
+            // Collect the contiguous block of tool messages following the assistant.
+            let mut j = i + 1;
+            while j < entries.len() && entries[j].msg.role == "tool" {
+                j += 1;
+            }
+            let following = &entries[i + 1..j];
+            let mut used = vec![false; following.len()];
+            let mut kept_calls = Vec::new();
+            for call in &calls {
+                let matched = following.iter().enumerate().position(|(k, t)| {
+                    !used[k] && t.msg.tool_call_id.as_deref() == Some(call.id.as_str())
+                });
+                match matched {
+                    Some(k) => {
+                        used[k] = true;
+                        kept_calls.push(call.clone());
                     }
-                }
-                let mut surviving_tools = Vec::new();
-                for (k, tool) in following.iter().enumerate() {
-                    if used[k] {
-                        surviving_tools.push(tool.clone());
-                    } else {
+                    None => {
                         repaired = true;
                         warnings.push(format!(
-                            "line {}: dropped orphan tool message (tool_call_id `{}`)",
-                            tool.line_no,
-                            tool.msg.tool_call_id.as_deref().unwrap_or("")
+                            "line {}: dropped tool_call `{}` (no matching tool message)",
+                            entry.line_no, call.id
                         ));
                     }
                 }
-                if kept_calls.len() == calls.len() {
-                    kept.push(entry.clone());
-                } else if !kept_calls.is_empty() {
+            }
+            let mut surviving_tools = Vec::new();
+            for (k, tool) in following.iter().enumerate() {
+                if used[k] {
+                    surviving_tools.push(tool.clone());
+                } else {
+                    repaired = true;
+                    warnings.push(format!(
+                        "line {}: dropped orphan tool message (tool_call_id `{}`)",
+                        tool.line_no,
+                        tool.msg.tool_call_id.as_deref().unwrap_or("")
+                    ));
+                }
+            }
+            if kept_calls.len() == calls.len() {
+                kept.push(entry.clone());
+            } else if !kept_calls.is_empty() {
+                let mut fixed = entry.clone();
+                fixed.msg.tool_calls = Some(kept_calls);
+                fixed.changed = true;
+                kept.push(fixed);
+            } else {
+                let has_text = entry
+                    .msg
+                    .content
+                    .as_deref()
+                    .map(|t| !t.trim().is_empty())
+                    .unwrap_or(false);
+                if has_text {
                     let mut fixed = entry.clone();
-                    fixed.msg.tool_calls = Some(kept_calls);
+                    fixed.msg.tool_calls = None;
                     fixed.changed = true;
                     kept.push(fixed);
                 } else {
-                    let has_text = entry
-                        .msg
-                        .content
-                        .as_deref()
-                        .map(|t| !t.trim().is_empty())
-                        .unwrap_or(false);
-                    if has_text {
-                        let mut fixed = entry.clone();
-                        fixed.msg.tool_calls = None;
-                        fixed.changed = true;
-                        kept.push(fixed);
-                    } else {
-                        repaired = true;
-                        warnings.push(format!(
-                            "line {}: dropped assistant tool-call message (no matching tool responses)",
-                            entry.line_no
-                        ));
-                    }
+                    repaired = true;
+                    warnings.push(format!(
+                        "line {}: dropped assistant tool-call message (no matching tool responses)",
+                        entry.line_no
+                    ));
                 }
-                kept.extend(surviving_tools);
-                i = j;
-                continue;
             }
+            kept.extend(surviving_tools);
+            i = j;
+            continue;
+        }
         if entry.msg.role == "tool" {
             repaired = true;
             warnings.push(format!(
@@ -511,10 +512,12 @@ mod tests {
         let loaded = load(&path).unwrap();
         assert_eq!(loaded.messages.len(), 2);
         assert_eq!(loaded.messages[1].role, "user");
-        assert!(loaded
-            .warnings
-            .iter()
-            .any(|w| w.contains("dropped orphan tool message") && w.contains("call_missing")));
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.contains("dropped orphan tool message") && w.contains("call_missing"))
+        );
         let repaired = fs::read_to_string(&path).unwrap();
         assert_eq!(repaired.lines().count(), 2);
         assert!(!repaired.contains("call_missing"));
@@ -534,14 +537,18 @@ mod tests {
         let loaded = load(&path).unwrap();
         assert_eq!(loaded.messages.len(), 2);
         assert_eq!(loaded.messages[1].role, "user");
-        assert!(loaded
-            .warnings
-            .iter()
-            .any(|w| w.contains("dropped tool_call `call_x`")));
-        assert!(loaded
-            .warnings
-            .iter()
-            .any(|w| w.contains("dropped assistant tool-call message")));
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.contains("dropped tool_call `call_x`"))
+        );
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.contains("dropped assistant tool-call message"))
+        );
         let repaired = fs::read_to_string(&path).unwrap();
         assert_eq!(repaired.lines().count(), 2);
         assert!(!repaired.contains("call_x"));
@@ -608,14 +615,18 @@ mod tests {
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].id, "call_a");
         assert_eq!(loaded.messages[2].tool_call_id.as_deref(), Some("call_a"));
-        assert!(loaded
-            .warnings
-            .iter()
-            .any(|w| w.contains("dropped tool_call `call_b`")));
-        assert!(loaded
-            .warnings
-            .iter()
-            .any(|w| w.contains("dropped orphan tool message") && w.contains("call_zzz")));
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.contains("dropped tool_call `call_b`"))
+        );
+        assert!(
+            loaded
+                .warnings
+                .iter()
+                .any(|w| w.contains("dropped orphan tool message") && w.contains("call_zzz"))
+        );
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

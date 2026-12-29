@@ -8,7 +8,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -739,5 +739,157 @@ fn options_after_message_and_tool_display_flags() {
     assert_eq!(users, vec!["go"]);
     let requests = server.requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn json_output_success_schema_and_new_messages_only() {
+    let server = MockServer::start(|_, n, _| {
+        if n == 0 {
+            chat_response(
+                tool_call("j1", json!({"command": "echo hi"}), "reason"),
+                None,
+            )
+        } else {
+            chat_response(text_message("json-final"), None)
+        }
+    });
+    let (dir, ctx) = setup(&server, "jsonok", "", "");
+    let out = run_gish(&dir, &["-j", "-c", ctx.to_str().unwrap(), "hello"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).expect("stdout must be JSON");
+    let obj = report.as_object().unwrap();
+    assert_eq!(obj.len(), 5, "keys: {:?}", obj.keys().collect::<Vec<_>>());
+    for key in ["content", "responses", "messages", "tool_results", "error"] {
+        assert!(obj.contains_key(key), "missing key {key}");
+    }
+    assert_eq!(report["content"], "json-final");
+    assert!(report["error"].is_null());
+
+    let responses = report["responses"].as_array().unwrap();
+    assert_eq!(responses.len(), 2);
+    assert_eq!(responses[0]["choices"][0]["message"]["role"], "assistant");
+    assert_eq!(responses[0]["usage"]["prompt_tokens"], 100);
+
+    let messages = report["messages"].as_array().unwrap();
+    let roles: Vec<&str> = messages
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    // Only messages added during this run: new user + assistant/tool/assistant.
+    assert_eq!(roles, vec!["user", "assistant", "tool", "assistant"]);
+    assert_eq!(messages[0]["content"], "hello");
+    assert_eq!(messages[1]["reasoning_content"], "reason");
+    assert_eq!(messages[2]["tool_call_id"], "j1");
+    assert!(messages[2]["content"].as_str().unwrap().contains("hi"));
+
+    let tools = report["tool_results"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    let tool = &tools[0];
+    assert_eq!(tool["tool_call_id"], "j1");
+    assert_eq!(tool["name"], "shell");
+    assert_eq!(tool["arguments"], "{\"command\":\"echo hi\"}");
+    assert_eq!(tool["command"], "echo hi");
+    assert!(tool["timeout_s"].is_null());
+    assert_eq!(tool["exit_code"], 0);
+    assert_eq!(tool["timed_out"], false);
+    assert!(tool["duration_s"].is_number());
+    assert!(tool["output"].as_str().unwrap().contains("hi"));
+    assert_eq!(tool["output_truncated"], false);
+
+    // Context file only contains messages, no gish JSON wrapper junk.
+    let ctx_msgs = load_messages(&ctx);
+    assert_eq!(ctx_msgs.len(), 5); // system + user + assistant(tool) + tool + final
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn json_output_embeds_full_truncated_output() {
+    #[cfg(windows)]
+    let big_cmd = "Write-Output ('x' * 150000)";
+    #[cfg(not(windows))]
+    let big_cmd = "head -c 150000 /dev/zero | tr '\\0' 'x'";
+    let server = MockServer::start(move |_, n, _| {
+        if n == 0 {
+            chat_response(tool_call("big1", json!({"command": big_cmd}), "r"), None)
+        } else {
+            chat_response(text_message("big-done"), None)
+        }
+    });
+    let (dir, ctx) = setup(&server, "jsonbig", "", "");
+    let out = run_gish(&dir, &["--json", "-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).expect("stdout must be JSON");
+    let tool = &report["tool_results"][0];
+    assert_eq!(tool["output_truncated"], true);
+    let full = tool["output"].as_str().unwrap();
+    assert!(full.chars().filter(|c| *c == 'x').count() >= 150_000);
+    assert!(!full.contains("output truncated"));
+    let tool_msg = report["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .unwrap();
+    let visible = tool_msg["content"].as_str().unwrap();
+    assert!(visible.contains("[gish: output truncated, middle omitted]"));
+    assert!(visible.chars().count() < full.chars().count());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn json_output_http_error_and_max_turns() {
+    let server = MockServer::start(|scenario, _, _| match scenario {
+        "jsonhttp" => (
+            400,
+            json!({"error": {"message": "mock json bad request detail"}}).to_string(),
+        ),
+        _ => chat_response(tool_call("m1", json!({"command": "echo hi"}), "r"), None),
+    });
+    let (dir, ctx) = setup(&server, "jsonhttp", "", "");
+    let out = run_gish(&dir, &["--json", "-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(out.status.code(), Some(4));
+    let report: Value = serde_json::from_slice(&out.stdout).expect("stdout must be JSON");
+    assert!(report["content"].is_null());
+    assert_eq!(report["error"]["type"], "http");
+    assert_eq!(report["error"]["status"], 400);
+    assert!(
+        report["error"]["body"]
+            .as_str()
+            .unwrap()
+            .contains("mock json bad request detail")
+    );
+    assert_eq!(report["responses"].as_array().unwrap().len(), 0);
+    assert_eq!(report["tool_results"].as_array().unwrap().len(), 0);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("400") && stderr.contains("mock json bad request detail"));
+    fs::remove_dir_all(dir).unwrap();
+
+    let server = MockServer::start(|_, n, _| {
+        chat_response(
+            tool_call(&format!("m{n}"), json!({"command": "echo hi"}), "r"),
+            None,
+        )
+    });
+    let (dir, ctx) = setup(&server, "jsonmax", "", "");
+    let out = run_gish(&dir, &["--json", "-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(out.status.code(), Some(3));
+    let report: Value = serde_json::from_slice(&out.stdout).expect("stdout must be JSON");
+    assert!(report["content"].is_null());
+    assert_eq!(report["error"]["type"], "max_turns");
+    assert_eq!(report["responses"].as_array().unwrap().len(), 16);
+    assert_eq!(report["tool_results"].as_array().unwrap().len(), 16);
+    // new user + 16 assistant + 16 tool
+    assert_eq!(report["messages"].as_array().unwrap().len(), 33);
     fs::remove_dir_all(dir).unwrap();
 }

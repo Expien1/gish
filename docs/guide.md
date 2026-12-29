@@ -123,6 +123,7 @@ gish -c work.jsonl "继续上一步"
 | `--input` | 无（可选参数，默认不填） |
 | `--show-tool-calls` | 无 |
 | `--show-tool-results` | 无 |
+| `--json` | `-j` |
 | `--help` | `-h` |
 
 ### 5.4 模型字段的通用性
@@ -196,6 +197,10 @@ exitcode=0 duration=0.18s chars=9
 - `timeout` 显示本次实际使用的超时（模型传入值或默认 600s）；解析参数失败时显示原始 `arguments` 且 `timeout=none`。
 - 结果输出不再加前缀；预览最多 2000 字符，超出时追加 `[truncated shown_chars=2000 total_chars=...]`；完整内容仍写入上下文 JSONL 并原样发给模型。
 - 超时/工具错误的 `exitcode` 为 `none` 或 `-1`，错误文本直接作为结果输出显示。
+
+### 8.1 `--json` 结构化输出
+
+`-j/--json` 仍完整执行正常流程，只把 stdout 换成一份紧凑 JSON：`content`（正常模式的最终文本）、`responses`（每轮 API 原始响应对象）、`messages`（**仅本次运行新增**的 OpenAI 格式消息）、`tool_results`（每次工具执行详情，`output` 内嵌完整未截断输出）、`error`。错误时 stdout 仍是合法 JSON（含 error.type/status/body），退出码不变。完整 schema、错误类型与示例见 [json.md](json.md)。
 
 ## 9. 退出码与排错
 

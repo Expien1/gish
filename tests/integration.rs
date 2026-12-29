@@ -80,10 +80,12 @@ fn full_shell_tool_loop() {
         .collect();
     let last = lines.last().unwrap();
     assert_eq!(last["role"], "assistant");
-    assert!(last["content"]
-        .as_str()
-        .map(|c| !c.is_empty())
-        .unwrap_or(false));
+    assert!(
+        last["content"]
+            .as_str()
+            .map(|c| !c.is_empty())
+            .unwrap_or(false)
+    );
 
     let has_tool = lines.iter().any(|m| m["role"] == "tool");
     eprintln!("tool round-trip observed: {has_tool}");

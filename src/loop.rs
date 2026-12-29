@@ -3,6 +3,9 @@
 use std::path::Path;
 use std::time::Instant;
 
+use serde::Serialize;
+use serde_json::Value;
+
 use crate::config::Config;
 use crate::context;
 use crate::provider::openai_compat::parse_shell_args;
@@ -24,6 +27,42 @@ pub struct DisplayOptions {
     pub show_tool_calls: bool,
     /// Print each tool result (exit code, duration, output preview).
     pub show_tool_results: bool,
+}
+
+/// Data collected for `--json` output. Only populated when explicitly requested.
+#[derive(Debug, Clone, Default)]
+pub struct RunData {
+    /// Complete raw provider response JSON objects, one per request.
+    pub responses: Vec<Value>,
+    /// Messages appended during this run (OpenAI chat format), in order.
+    pub messages: Vec<Message>,
+    /// Full per-tool execution records (including untruncated output).
+    pub tool_results: Vec<ToolRecord>,
+}
+
+/// One tool execution record for `--json` output.
+#[derive(Debug, Clone, Serialize)]
+pub struct ToolRecord {
+    /// Id of the assistant tool call this result answers.
+    pub tool_call_id: String,
+    /// Tool name (always `shell` for gish v1).
+    pub name: String,
+    /// Raw arguments JSON string as sent by the model.
+    pub arguments: String,
+    /// Parsed command, or `null` when arguments were invalid.
+    pub command: Option<String>,
+    /// Parsed timeout seconds, or `null` when omitted/invalid.
+    pub timeout_s: Option<f64>,
+    /// Exit code; `null` on timeout, `-1` for validation/spawn errors.
+    pub exit_code: Option<i32>,
+    /// Whether the command was killed by the timeout.
+    pub timed_out: bool,
+    /// Wall-clock duration in seconds, or `null` when the command did not run.
+    pub duration_s: Option<f64>,
+    /// Complete merged stdout+stderr output (never truncated).
+    pub output: String,
+    /// Whether the model-visible tool message was truncated.
+    pub output_truncated: bool,
 }
 
 /// How a loop run ended.
@@ -97,6 +136,7 @@ pub fn run(
     config: &Config,
     shell: &ShellKind,
     display: DisplayOptions,
+    data: Option<&mut RunData>,
 ) -> anyhow::Result<Outcome> {
     let mut stats = Stats::new();
     if display.verbose {
@@ -108,7 +148,15 @@ pub fn run(
             fmt_value(&shell.display_name())
         );
     }
-    let result = run_inner(provider, context_path, config, shell, display, &mut stats);
+    let result = run_inner(
+        provider,
+        context_path,
+        config,
+        shell,
+        display,
+        &mut stats,
+        data,
+    );
     if display.verbose {
         stats.print_summary();
     }
@@ -122,6 +170,7 @@ fn run_inner(
     shell: &ShellKind,
     display: DisplayOptions,
     stats: &mut Stats,
+    mut data: Option<&mut RunData>,
 ) -> anyhow::Result<Outcome> {
     let initial = context::load(context_path).map_err(anyhow::Error::msg)?;
     print_warnings(&initial.warnings);
@@ -145,6 +194,9 @@ fn run_inner(
         let turn_started = Instant::now();
         let response = provider.chat(&request).map_err(anyhow::Error::new)?;
         let request_s = turn_started.elapsed().as_secs_f64();
+        if let Some(d) = data.as_deref_mut() {
+            d.responses.push(response.raw.clone());
+        }
 
         if let Some(usage) = &response.usage {
             stats.prompt += usage.prompt_tokens.unwrap_or(0);
@@ -193,6 +245,9 @@ fn run_inner(
             let message =
                 Message::assistant(Some(content.clone()), response.reasoning_content, None);
             context::append(context_path, &message).map_err(anyhow::Error::msg)?;
+            if let Some(d) = data.as_deref_mut() {
+                d.messages.push(message);
+            }
             outcome = Some(Outcome::Final(content));
             break;
         }
@@ -211,6 +266,9 @@ fn run_inner(
             Some(vec![tool_call.clone()]),
         );
         context::append(context_path, &assistant).map_err(anyhow::Error::msg)?;
+        if let Some(d) = data.as_deref_mut() {
+            d.messages.push(assistant);
+        }
 
         stats.tool_calls += 1;
         let parsed = parse_shell_args(&tool_call.function.arguments);
@@ -237,27 +295,82 @@ fn run_inner(
             }
         }
 
-        let mut exit_code = None;
-        let mut duration_s = None;
-        let (result_content, display_body) = match parsed {
+        let parsed_command = match &parsed {
+            Ok(args) => Some(args.command.clone()),
+            Err(_) => None,
+        };
+        let parsed_timeout = match &parsed {
+            Ok(args) => args.timeout_s,
+            Err(_) => None,
+        };
+        let (
+            result_content,
+            display_body,
+            exit_code,
+            duration_s,
+            timed_out,
+            output_truncated,
+            full_output,
+        ) = match parsed {
             Ok(args) => match shell::run(shell, &args.command, args.timeout_s) {
                 Ok(output) => {
                     stats.tool_time_s += output.duration_s;
-                    exit_code = output.exit_code;
-                    duration_s = Some(output.duration_s);
+                    let truncated = output.full_output.is_some();
+                    let full = output
+                        .full_output
+                        .clone()
+                        .unwrap_or_else(|| output.output.clone());
                     let content = output.tool_content();
-                    (content, output.output)
+                    (
+                        content,
+                        output.output,
+                        output.exit_code,
+                        Some(output.duration_s),
+                        output.timed_out,
+                        truncated,
+                        full,
+                    )
                 }
                 Err(e) => {
                     let content = format!("exit_code: -1\nstderr: gish: {e}");
-                    (content.clone(), content)
+                    (
+                        content.clone(),
+                        content.clone(),
+                        Some(-1),
+                        None,
+                        false,
+                        false,
+                        content,
+                    )
                 }
             },
             Err(_) => {
                 let content = "exit_code: -1\nstderr: gish: invalid tool arguments".to_string();
-                (content.clone(), content)
+                (
+                    content.clone(),
+                    content.clone(),
+                    Some(-1),
+                    None,
+                    false,
+                    false,
+                    content,
+                )
             }
         };
+        if let Some(d) = data.as_deref_mut() {
+            d.tool_results.push(ToolRecord {
+                tool_call_id: tool_call.id.clone(),
+                name: tool_call.function.name.clone(),
+                arguments: tool_call.function.arguments.clone(),
+                command: parsed_command,
+                timeout_s: parsed_timeout,
+                exit_code,
+                timed_out,
+                duration_s,
+                output: full_output,
+                output_truncated,
+            });
+        }
         if display.show_tool_results {
             print_tool_result(
                 exit_code,
@@ -268,6 +381,9 @@ fn run_inner(
         }
         let tool_message = Message::tool(tool_call.id.clone(), result_content.clone());
         context::append(context_path, &tool_message).map_err(anyhow::Error::msg)?;
+        if let Some(d) = data.as_deref_mut() {
+            d.messages.push(tool_message);
+        }
         last_tool_output = result_content;
     }
 

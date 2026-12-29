@@ -155,6 +155,7 @@ gish --version
 | `--verbose` | `-v` | 否 | 在 stderr 输出统一 `word=value` 的逐轮用量（`turn`/`request=Ns`/`tokens=输入/输出`/`cache=命中/总数(比例%)`/`reasoning=Nch`/`tools=N`）与结尾 `summary`（`turns`/`wall=N s`/`tokens`/`cache`/`tools`/`tool_time=Ns`）；配置 `verbose = true` 等效 |
 | `--show-tool-calls` | 无 | 否 | 在 stderr 以 `gish> <command>` + 顶格 `timeout=<N>s`（上下空行分隔）输出模型每次工具调用；配置 `show_tool_calls = true` 等效 |
 | `--show-tool-results` | 无 | 否 | 在 stderr 直接输出结果 `output` + 顶格 `exitcode=... duration=...s chars=...`（上下空行分隔，最多 2000 字符预览）；配置 `show_tool_results = true` 等效 |
+| `--json` | `-j` | 否 | 完整执行 agent 流程，stdout 输出紧凑 JSON：`content`/`responses`/`messages`/`tool_results`/`error`；`messages` 仅本次运行新增；`tool_results[].output` 内嵌未截断完整输出；错误时 stdout 仍为合法 JSON 且退出码不变；与 `--init`/`--version` 互斥（退出 2） |
 | `--help` | `-h` | 否 | 打印用法说明后退出 0 |
 | `MESSAGE...` | — | 否 | 位置输入，语义与 `--input` 完全相同（多个参数先以空格连接，若结果是已存在文件路径则读取文件） |
 
@@ -170,7 +171,7 @@ gish --version
 | 3 | `MAX_TURNS` 达到上限未获得纯文本回答 |
 | 4 | Provider API 返回 HTTP 非 2xx |
 
-**stdout 只输出模型最终文本**。所有诊断、警告、进度写入 stderr，并统一采用 `word=value` 风格（时间带 `s` 单位，`tokens=输入/输出`，`cache=命中/总数(比例%)`，其中输出即 `completion_tokens` 模型生成 token）；`verbose` 以空行开头并输出运行头（`context` 在首位、其后 `model`/`shell` 类型，不输出 shell 路径与 `verbose=on`）、逐轮用量与上下带空行的结尾 `summary`，工具调用与工具返回分别由 `--show-tool-calls` / `--show-tool-results` 控制（工具调用以 `gish>` 开头，`timeout=`/`exitcode=` 状态行顶格并在上下各加空行分隔，结果不加前缀，默认关闭，预览 2000 字符）。
+**stdout 只输出模型最终文本**（`--json` 时改为一份含 `content`/`responses`/`messages`/`tool_results`/`error` 的合法 JSON，见 [json.md](json.md)）。所有诊断、警告、进度写入 stderr，并统一采用 `word=value` 风格（时间带 `s` 单位，`tokens=输入/输出`，`cache=命中/总数(比例%)`，其中输出即 `completion_tokens` 模型生成 token）；`verbose` 以空行开头并输出运行头（`context` 在首位、其后 `model`/`shell` 类型，不输出 shell 路径与 `verbose=on`）、逐轮用量与上下带空行的结尾 `summary`，工具调用与工具返回分别由 `--show-tool-calls` / `--show-tool-results` 控制（工具调用以 `gish>` 开头，`timeout=`/`exitcode=` 状态行顶格并在上下各加空行分隔，结果不加前缀，默认关闭，预览 2000 字符）。
 
 ## 6. 配置
 
@@ -407,6 +408,7 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 | 场景 | 行为 | 退出码 |
 |---|---|---|
 | 配置缺少 `api_key` | stderr `gish: api_key not set in config`，不写文件、不发起网络请求 | 2 |
+| `--json` 与 `--init`/`--version` 同用 | stderr 与 stdout JSON 错误说明用法错误 | 2 |
 | 上下文文件不存在且未 `--init` | stderr 提示，建议 `--init` | 2 |
 | `--config` 指定文件缺失或配置非法 | stderr 说明原因 | 2 |
 | HTTP 非 2xx | stderr status code + 响应体前 500 字符 | 4 |

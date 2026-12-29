@@ -247,8 +247,8 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                 "gish" => Section::Gish,
                 other => {
                     return Err(format!(
-                    "line {line_no}: unknown section `[{other}]` (expected [provider] or [gish])"
-                ))
+                        "line {line_no}: unknown section `[{other}]` (expected [provider] or [gish])"
+                    ));
                 }
             });
             continue;
@@ -314,7 +314,7 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                 other => {
                     return Err(format!(
                         "line {line_no}: unknown key `{other}` in [provider]"
-                    ))
+                    ));
                 }
             },
             Section::Gish => match key {
@@ -334,7 +334,7 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                         other => {
                             return Err(format!(
                                 "line {line_no}: {key} must be `true` or `false`, got `{other}`"
-                            ))
+                            ));
                         }
                     };
                     match key {
@@ -472,11 +472,12 @@ pub fn write_shell_setting(path: &Path, shell_path: &str) -> Result<(), String> 
         }
         if section.as_deref() == Some("gish")
             && let Some((key, _)) = code.split_once('=')
-                && key.trim() == "shell" {
-                    *line = new_line.clone();
-                    replaced = true;
-                    break;
-                }
+            && key.trim() == "shell"
+        {
+            *line = new_line.clone();
+            replaced = true;
+            break;
+        }
     }
     if !replaced {
         match gish_header {

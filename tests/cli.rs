@@ -299,3 +299,39 @@ fn broken_tool_pairing_is_repaired_on_load() {
     assert_eq!(lines[1]["role"], "user");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn json_mode_errors_no_pending_and_conflicts() {
+    let dir = temp_dir("json-cli");
+    // --json with --version is rejected with JSON error on stdout.
+    let out = gish(&["--json", "--version"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["type"], "usage");
+    assert!(
+        report["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--json")
+    );
+
+    // No pending input with --json still emits a JSON report and exits 0.
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    let out = gish(&["-j"], &dir);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(report["content"].is_null());
+    assert!(report["error"].is_null());
+    for key in ["responses", "messages", "tool_results"] {
+        assert_eq!(report[key].as_array().unwrap().len(), 0);
+    }
+
+    // Missing api_key yields a JSON error envelope on stdout and exit 2.
+    let out = gish(&["--json", "hello"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["error"]["type"], "config");
+    assert_eq!(report["error"]["message"], "api_key not set in config");
+    assert!(stderr(&out).contains("api_key not set in config"));
+    fs::remove_dir_all(dir).unwrap();
+}

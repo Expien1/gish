@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::provider::{ChatRequest, ChatResponse, Provider, ProviderError};
 use crate::types::{Message, ToolCall, Usage};
@@ -132,25 +132,28 @@ struct ApiMessage {
     tool_calls: Option<Vec<ToolCall>>,
 }
 
-fn clip(s: &str) -> String {
-    s.chars().take(500).collect()
-}
-
 /// Parse a chat-completions response body into a [`ChatResponse`].
 ///
-/// Error bodies are clipped to 500 characters to keep diagnostics readable.
+/// The complete parsed JSON object is retained in `ChatResponse::raw`; error
+/// diagnostics clip raw bodies for display while keeping the full body for
+/// machine-readable JSON output.
 pub fn parse_response(body: &str) -> Result<ChatResponse, ProviderError> {
-    let parsed: ApiResponse = serde_json::from_str(body).map_err(|e| ProviderError::Parse {
+    let raw: Value = serde_json::from_str(body).map_err(|e| ProviderError::Parse {
         message: e.to_string(),
-        body: clip(body),
+        body: body.to_string(),
     })?;
+    let parsed: ApiResponse =
+        serde_json::from_value(raw.clone()).map_err(|e| ProviderError::Parse {
+            message: e.to_string(),
+            body: body.to_string(),
+        })?;
     let choice = parsed
         .choices
         .into_iter()
         .next()
         .ok_or_else(|| ProviderError::Parse {
             message: "`choices` is empty".into(),
-            body: clip(body),
+            body: body.to_string(),
         })?;
     let msg = choice.message;
     Ok(ChatResponse {
@@ -158,6 +161,7 @@ pub fn parse_response(body: &str) -> Result<ChatResponse, ProviderError> {
         reasoning_content: msg.reasoning_content,
         tool_calls: msg.tool_calls.unwrap_or_default(),
         usage: parsed.usage,
+        raw,
     })
 }
 
@@ -204,10 +208,7 @@ impl Provider for OpenAiCompat {
             .map_err(|e| ProviderError::Transport(e.to_string()))?;
 
         if !(200..300).contains(&status) {
-            return Err(ProviderError::Http {
-                status,
-                body: clip(&text),
-            });
+            return Err(ProviderError::Http { status, body: text });
         }
         parse_response(&text)
     }
@@ -238,6 +239,8 @@ mod tests {
         assert_eq!(resp.content.as_deref(), Some("hello"));
         assert_eq!(resp.reasoning_content.as_deref(), Some("thought"));
         assert!(resp.tool_calls.is_empty());
+        assert_eq!(resp.raw["choices"][0]["message"]["content"], "hello");
+        assert_eq!(resp.raw["usage"]["prompt_cache_hit_tokens"], 7);
         let usage = resp.usage.unwrap();
         assert_eq!(usage.cache_hit_tokens(), Some(7));
         assert_eq!(usage.cache_miss_tokens(), Some(3));

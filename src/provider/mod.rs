@@ -33,6 +33,8 @@ pub struct ChatResponse {
     pub tool_calls: Vec<ToolCall>,
     /// Token usage, if reported.
     pub usage: Option<Usage>,
+    /// Complete raw provider response JSON object.
+    pub raw: serde_json::Value,
 }
 
 /// Anything that can answer a [`ChatRequest`].
@@ -66,10 +68,14 @@ impl std::fmt::Display for ProviderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ProviderError::Http { status, body } => {
-                write!(f, "provider returned HTTP {status}: {body}")
+                write!(f, "provider returned HTTP {status}: {}", clip500(body))
             }
             ProviderError::Parse { message, body } => {
-                write!(f, "invalid provider response: {message}; raw: {body}")
+                write!(
+                    f,
+                    "invalid provider response: {message}; raw: {}",
+                    clip500(body)
+                )
             }
             ProviderError::Transport(msg) => write!(f, "provider request failed: {msg}"),
         }
@@ -77,3 +83,7 @@ impl std::fmt::Display for ProviderError {
 }
 
 impl std::error::Error for ProviderError {}
+
+fn clip500(s: &str) -> String {
+    s.chars().take(500).collect()
+}
