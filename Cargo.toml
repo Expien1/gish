@@ -3,6 +3,7 @@ name = "gish"
 version = "0.1.0"
 edition = "2024"
 description = "A single-command terminal agent harness backed by an editable JSONL context file"
+license = "Apache-2.0"
 
 [dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }

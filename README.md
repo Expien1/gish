@@ -112,3 +112,7 @@ JSONL diff 摘要（运行前 1 行，运行后共 7 行）：
 - shell 自动探测的绝对路径会写回 `gish.toml` 的 `[runtime] shell`，之后不再探测；该路径同时写入 `shell` 工具 description（`Current shell: <path> (<type>).`），同一配置下请求前缀稳定，模型无需靠报错试错来识别 shell。
 - 输出语义：stdout 只输出用户选择的内容（默认最终回答；`--show-thinking`/`--show-tools`/`--json` 按需扩展），stderr 只放警告/修复通知/错误；不再有 verbose/进度输出，纯文本不输出 metadata，JSON 的 `usage` 仅在 `--show-metadata` 时输出。
 - Windows PowerShell 5.1 与 7+ 均按同一契约实现（`taskkill /T /F /PID` 杀进程树），本仓库在 Windows（Git Bash + PowerShell）上完成测试；Linux/macOS 路径（`$SHELL`、`process_group` + `kill -KILL -pgid`）已实现但未在本机实跑，需在对应平台执行 `cargo test` 验证。
+
+## 许可证
+
+本项目采用 [Apache License 2.0](LICENSE) 开源协议。
