@@ -149,10 +149,10 @@ gish -c work.jsonl "继续上一步"
 你可以：
 
 - **删除失败的中间轮次**：删掉某一组 `assistant`(`tool_calls`) + 对应 `tool` 消息后，重新运行并给出新输入，模型会基于剩余历史继续。
-- **自动修复配对**：如果只删了同一对中的任意一条（或只删了 assistant 的 `tool_calls`，或只删了 `tool` 结果），gish 加载时自动删除缺失的另一半并原子写回文件，同时在 stderr 逐条警告修复了哪一行。多 `tool_calls` 中只缺失部分时，保留匹配成功的对，删除未匹配的调用与孤儿响应；assistant 若因此没有 `tool_calls` 且无文本则整行删除，有文本则保留为纯文本回答。规则与警告格式见 [context.md](context.md#工具调用配对的自动修复)。
+- **自动修复配对**：如果只删了同一对中的任意一条（或只删了 assistant 的 `tool_calls`，或只删了 `tool` 结果），gish 加载时自动删除缺失的另一半并原子写回文件，同时在 stderr 逐条警告修复了哪一行。多 `tool_calls` 中只缺失部分时，保留匹配成功的对，删除未匹配的调用与孤儿响应；assistant 若因此没有 `tool_calls` 且无文本则整行删除，有文本则保留为纯文本回答。规则与警告格式见 [context.md](context.md#上下文自动修复删除优先)。
 - **手动准备输入**：在文件末尾追加 `{"role":"user","content":"继续..."}`，然后直接运行 gish。
 - **编辑 system**：第一行是什么就是什么。运行期间若 system 被改（例如模型通过 shell 修改），结束时会警告 `system message was modified during this run; review the context file`，不还原、不阻止。非第一行的 `system` 行会被忽略并警告。
-- **非法行**：除首行外的非法 JSON 行会被跳过并警告（文件不会被改写）；空行忽略。首行必须是合法的 system 消息，否则报错退出 1。
+- **非法行**：除首行外的非法 JSON/无法解析为 message 的行会被删除并原子写回，同时 stderr 警告行号与原因；未知 `role` 等不确定项不删、原样交给 API 报错；空行忽略。首行必须是合法的 system 消息，否则报错退出 1。
 
 编辑时避免把 `tool_call_id` 改成不匹配的值——自动修复会把它当作孤儿删除。
 

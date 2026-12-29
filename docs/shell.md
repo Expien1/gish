@@ -51,4 +51,4 @@ stdout:
 - 自动探测到的绝对路径会写回配置文件（保留其余内容与注释），之后运行不再探测；已配置的名称/相对路径也会规范化为绝对路径写回。
 - `shell` 工具 description（英文）包含执行环境信息：`Current shell: <绝对路径> (<类型>).`，并尽量精简（不堆叠语法提示），让模型根据实际 shell 自行选择语法；同一配置下 description 保持稳定，不影响前缀缓存。
 - PowerShell 5.1 兼容层：PowerShell 5.1 重定向输出默认按 OEM 代码页编码，且语法错误会在任何编码设置执行前中止脚本。gish 把用户命令放入环境变量 `GISH_SHELL_COMMAND`，先用固定安全脚本设置 UTF-8 输出编码，再 `Invoke-Expression` 求值用户命令，并在结束后按 `$Error.Count` / `$LASTEXITCODE` 还原非零退出码。这样语法错误信息也是可读 UTF-8，`exit N` 仍原样传播。
-- 检测结果进程内缓存一次。
+- 每次运行只解析一次 shell，并把绝对路径写回当前生效配置文件的 `[runtime] shell`；之后运行直接读取配置，不再探测。

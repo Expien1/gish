@@ -1,6 +1,6 @@
 # 架构与数据流
 
-权威需求见 [SPEC.md](../SPEC.md)。本文件解释模块边界与一次运行的数据流。
+权威需求见 [SPEC.md](SPEC.md)。本文件解释模块边界与一次运行的数据流。
 
 ## 模块职责
 
@@ -33,7 +33,7 @@ config  无内部依赖
 
 ```text
 gish.jsonl（或 -c 指定文件）
-  │ context::load（第 1 行必须是 system；其余 system 行忽略；坏行跳过并警告；tool 配对缺失自动删除另一半并写回）
+  │ context::load（第 1 行必须是 system；其余 system 行忽略并警告；首行后非法行删除并写回；tool 配对缺失自动删除另一半并写回）
   ▼
 main: 收集输入来源（--input / 位置参数 / 管道 stdin；已有文件路径读取全文）；解析 shell 并将绝对路径写回 [runtime]；合并 CLI 与 [output] 的输出选项
   │ 有输入 -> 追加一条 user 行；无输入 -> 末尾 role 为 user 则视为待处理，否则退出 0
@@ -47,18 +47,18 @@ loop::run
   │    └─ 有 tool_calls：只取第一个 -> shell::run -> 追加 tool 行 -> 下一轮
   └─ 结束时重新加载首行比较哈希，不一致则 stderr 警告
   ▼
-main: stdout 只打印最终文本；stderr 输出全部诊断；按结果映射退出码
+main: stdout 只输出用户选择的内容（默认最终文本；--show-*/--json 按需扩展）；stderr 输出全部诊断；按结果映射退出码
 ```
 
 ## 关键设计决定
 
-- 每轮从磁盘重载 JSONL：`reasoning_content`/`tool_calls` 的序列化路径每轮都被真实测试，且与用户手工编辑保持一致。加载时自动修复缺失配对的 `tool_calls`/`tool` 行（规则见 [context.md](context.md#工具调用配对的自动修复)）。
+- 每轮从磁盘重载 JSONL：`reasoning_content`/`tool_calls` 的序列化路径每轮都被真实测试，且与用户手工编辑保持一致。加载时自动删除确定不可用的内容（首行后非法行、缺失配对的 `tool_calls`/`tool` 行；规则见 [context.md](context.md#上下文自动修复删除优先)）。
 - `shell.rs` 只依赖 `types.rs`，用 `cargo test` 即可验证超时、截断、进程树清理。
-- 配置解析不引入 TOML crate：只支持 3 个字符串字段，手写解析器更小、更可预测。
+- 配置解析不引入 TOML crate：只支持有限子集（`[provider]`/`[runtime]`/`[output]` 三表 + 字符串/布尔/非负整数），手写解析器更小、更可预测。
 - 追加使用 `OpenOptions::append + sync_all`：避免 Windows 上 rename 的文件锁问题。
 - 超时清理：Unix 用独立进程组（`process_group(0)` + `kill -KILL -pgid`），Windows 用 `taskkill /T /F /PID`。
 - 输出读取：stdout/stderr 各自通过线程读取并送入同一 channel，实现合并；主线程在进程结束后限时排空，避免后台子进程持有管道导致挂起。
 
 ## 退出码映射
 
-见 [cli.md](cli.md#退出码)。`ProviderError::Http` -> 4；`ProviderError::Parse/Transport` 与其他运行时错误 -> 1；配置/API key/输入冲突 -> 2；`MAX_TURNS` -> 3。
+见 [cli.md](cli.md#退出码)。`ProviderError::Http` -> 4；`ProviderError::Parse/Transport` 与其他运行时错误 -> 1；配置/API key/输入冲突 -> 2；达到配置的正整数 `max_turns` 上限 -> 3。

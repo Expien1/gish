@@ -132,7 +132,7 @@ impl ShellKind {
 
 /// Resolve the shell to use.
 ///
-/// `configured`: path or executable name from `[gish] shell`; when `None`/empty
+/// `configured`: path or executable name from `[runtime] shell`; when `None`/empty
 /// auto-detects (`$SHELL` then `bash` on Unix; `pwsh` then `powershell` on
 /// Windows). The returned path is absolute.
 pub fn resolve(configured: Option<&str>) -> Result<ShellKind, ShellError> {
