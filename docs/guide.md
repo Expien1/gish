@@ -48,6 +48,7 @@ shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # 可�
 verbose = false             # 可选：true 时默认打印用量与汇总（等效 -v）
 show_tool_calls = false     # 可选：true 时打印模型工具调用（等效 --show-tool-calls）
 show_tool_results = false   # 可选：true 时打印工具返回（等效 --show-tool-results）
+max_turns = 0               # 可选：单次运行最大模型请求轮数；0 = 无限（默认）
 ```
 
 字段分成两个表：`[provider]` 放模型/端点/密钥，`[gish]` 放 gish 自身运行设置。`shell` 可填可执行文件路径或 PATH 中的名称，首次解析后会以绝对路径写回配置文件，之后不再探测；它同时决定 `shell` 工具 description 中向模型展示的 `Current shell: <路径> (<类型>).`，让模型第一轮就知道该用什么语法。
@@ -179,7 +180,7 @@ gish: summary turns=2 wall=2.13s tokens=1000/136 cache=640/1000(64.0%) tools=1 t
 - `tokens=输入/输出`：输入即 API 的 `prompt_tokens`；输出即 `completion_tokens`，是模型生成的输出 token 数（包含模型生成的 `reasoning_content` 及最终回答所占 token，具体计费口径以厂商为准）。
 - `cache=命中/总数(比例%)`：总数 = 命中 + 未命中（DeepSeek 顶层缓存字段，兼容 OpenAI 嵌套 `cached_tokens`）。
 - `reasoning=<N>ch`：本轮返回的 reasoning 字符数；`tools`：本轮模型请求的工具数量；`tool_time`：所有 shell 调用耗时合计。
-- 出错或达到 `MAX_TURNS` 时仍打印已有统计的 `summary`。
+- 出错或达到配置的 `max_turns` 上限时仍打印已有统计的 `summary`。
 - 想提高命中率：复用同一个上下文文件；不要修改已有历史行（保持前缀一致）；重复跑相同开头的任务也能命中 system 前缀。
 
 工具展示（默认关闭，可分别开启；与 `-v` 独立）：调用以 `gish>` 开头，`timeout=...` 与 `exitcode=...` 状态行顶格输出，并在上下各留一个空行分隔：
@@ -209,7 +210,7 @@ exitcode=0 duration=0.18s chars=9
 | 0 | 成功 / `--init` / `--version` / 无待处理输入 | 正常 |
 | 1 | 运行时错误：I/O、JSONL 解析、provider 响应解析/网络错误 | 看 stderr 提示；`-v` 重试 |
 | 2 | 配置/使用错误：缺 `api_key`、配置文件缺失或非法、上下文文件不存在、多输入来源、`--init` 目标已存在 | 按提示修正 |
-| 3 | 达到 `MAX_TURNS = 16` 仍未得到最终文本 | 查看 JSONL 末尾 tool result 与 stderr 摘要，缩小任务或继续运行 |
+| 3 | 配置了正整数 `[gish] max_turns` 并达到上限仍未得到最终文本（默认无限，不触发） | 查看 JSONL 末尾 tool result 与 stderr 摘要，缩小任务或调大/设 0 取消上限后继续 |
 | 4 | Provider 返回 HTTP 非 2xx | stderr 有状态码与响应体前 500 字符；常见：模型名不存在、余额不足、请求体被 API 拒绝 |
 
 常见现象：
@@ -253,7 +254,7 @@ gish "请用 shell 运行 <gish 路径> -c child.jsonl 并把 stdout 原样回�
 
 - 模型可以执行任意 shell 命令，包括修改上下文文件本身。system 哈希检查只在运行结束时发出警告，不阻止、不还原。请只在信任的环境与任务中使用，并在运行后检查警告。
 - `gish.toml` 保存 API key：注意文件权限与版本控制，不要提交真实密钥。
-- `MAX_TURNS = 16`、超时/截断常量不可配置；模型陷入循环时只能等待上限或终止进程。
+- 轮数默认无限：`[gish] max_turns = 0`（或省略）不设上限，需要防失控时设正整数；超时/截断常量仍不可配置。
 - v1 不支持流式输出、并行工具调用（多个 `tool_calls` 只执行第一个并警告）、沙箱/审批流、session 恢复。
 - 上下文中的历史会全部发送给 DeepSeek API；不要放入你不希望外传的敏感信息。
 

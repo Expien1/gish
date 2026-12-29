@@ -1,6 +1,6 @@
 # `--json` 输出
 
-`-j/--json` 让 gish 完整执行正常流程（输入、配置、shell、agent loop、JSONL 追加、自动修复、`MAX_TURNS`、退出码全部不变），但 stdout 只输出**一份紧凑 JSON 对象**（末尾换行），而不是最终文本。诊断、警告、进度、人类可读错误仍写 stderr。与 `--init`/`--version` 同时使用会以退出码 2 报错。
+`-j/--json` 让 gish 完整执行正常流程（输入、配置、shell、agent loop、JSONL 追加、自动修复、轮数上限、退出码全部不变），但 stdout 只输出**一份紧凑 JSON 对象**（末尾换行），而不是最终文本。诊断、警告、进度、人类可读错误仍写 stderr。与 `--init`/`--version` 同时使用会以退出码 2 报错。
 
 ## 结构
 
@@ -15,7 +15,7 @@
 ```
 
 ### `content`
-等价于普通模式下 stdout 打印的文本；`MAX_TURNS`、出错或没有待处理输入时为 `null`。
+等价于普通模式下 stdout 打印的文本；达到配置的 `max_turns` 上限、出错或没有待处理输入时为 `null`。
 
 ### `responses`
 每轮 API 调用返回的完整响应 JSON（保留 `id`、`object`、`model`、`choices`、`usage` 等全部字段），按发生顺序排列。直接按 OpenAI 格式访问即可，例如 `jq '.responses[-1].usage'`。
@@ -54,7 +54,7 @@
 {"type":"http","status":400,"message":"provider returned HTTP 400","body":"原始错误响应体"}
 ```
 
-- `type` 取值：`config`（配置/密钥/上下文文件不存在）、`input`（多输入来源等）、`http`（附 `status`、`body`）、`parse`（附 `body`）、`transport`、`max_turns`（`MAX_TURNS` 达到上限）、`runtime`（I/O/解析等）、`usage`（`--json` 与 `--init`/`--version` 冲突）；
+- `type` 取值：`config`（配置/密钥/上下文文件不存在）、`input`（多输入来源等）、`http`（附 `status`、`body`）、`parse`（附 `body`）、`transport`、`max_turns`（达到配置的正整数 `[gish] max_turns` 上限；默认无限不会触发）、`runtime`（I/O/解析等）、`usage`（`--json` 与 `--init`/`--version` 冲突）；
 - stdout 始终是合法 JSON，退出码保持原有语义（0/1/2/3/4）；
 - 运行中途失败时，已完成的 `responses`/`messages`/`tool_results` 仍保留。
 

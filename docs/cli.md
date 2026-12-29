@@ -59,7 +59,7 @@ gish: no pending user input. Append a user message to the context file, or provi
 | 0 | 成功：模型返回最终文本、`--init` 成功、`--version`、或无待处理输入 |
 | 1 | 运行时错误：I/O、context 解析、provider 解析/传输失败 |
 | 2 | 配置/使用错误：配置缺少 `api_key`、配置文件缺失或非法、上下文文件不存在且未 `--init`、参数错误、多输入来源、`--init` 目标已存在 |
-| 3 | `MAX_TURNS` 达到上限未获得纯文本回答 |
+| 3 | 配置了 `[gish] max_turns` 且达到上限仍未获得纯文本回答（默认无限轮，不会触发） |
 | 4 | Provider 返回 HTTP 非 2xx |
 
 ## 错误信息要点
@@ -70,4 +70,4 @@ gish: no pending user input. Append a user message to the context file, or provi
 - `gish: context file not found: <path>; run \`gish --init\` (or \`gish --init --context-jsonl <path>\`) first`
 - `gish: multiple input sources provided; provide exactly one of --input, positional argument, or stdin`
 - `gish: multiple tool_calls returned; only the first is executed`
-- `gish: MAX_TURNS reached without final answer`
+- `gish: MAX_TURNS reached without final answer`（仅在配置了正整数 `[gish] max_turns` 并达到上限时出现，退出码 3）

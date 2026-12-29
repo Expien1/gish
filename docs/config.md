@@ -29,11 +29,13 @@ shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # 可�
 verbose = false               # 可选：true 时打印每轮用量与汇总（等效 -v）
 show_tool_calls = false       # 可选：true 时打印模型工具调用（等效 --show-tool-calls）
 show_tool_results = false     # 可选：true 时打印工具返回（等效 --show-tool-results）
+max_turns = 0                 # 可选：每次运行的最大模型请求轮数；0 = 无上限（默认），正整数 = 硬上限
 ```
 
 - `api_key`：仅从配置文件读取，**不使用环境变量**；不会写入 stdout、JSONL 或日志。
 - `max_tokens`：可选；限制单轮输出成本，不填则请求体不携带该字段。
 - `verbose` / `show_tool_calls` / `show_tool_results`：可选；命令行对应开关与配置为逻辑或；输出格式与设计意图见 [guide.md](guide.md#8-用量缓存与过程观察)。
+- `max_turns`：可选；默认 `0` 表示**无限轮**；设为正整数时限制单次运行的模型请求轮数（每轮一次 `/chat/completions`，含最终回答轮）。达到上限且未得到纯文本回答时退出码 3、JSON 错误 `type=max_turns`，已完成的消息与工具结果保留。是否设置由用户决定：gish 默认不设人为小上限。
 - `shell`：可写绝对/相对路径（推荐）或 PATH 中的名称（如 `bash`）。支持 `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash`（`-c`）、`pwsh`（`-Command`）、`powershell.exe`（PowerShell 5.1 UTF-8 兼容层）、`cmd.exe`（`/D /C`）；未知 shell 在启动前以退出码 2 报错。
 - 解析器支持 `[provider]` / `[gish]` 表、`#` 注释、引号字符串（`\"` `\\` `\n` `\t` 转义）、`true|false`、正整数；未在表内的键、未知表、未知 key 均报错。
 - 配置文件包含密钥：建议将 `gish.toml` 加入 `.gitignore`，不要把真实 key 提交到版本库。
@@ -52,6 +54,7 @@ show_tool_results = false     # 可选：true 时打印工具返回（等效 --s
 - **为什么 `[gish]` 写死默认值、`[provider]` 注释掉**：`[gish]` 字段是 gish 自身行为，--init 显式写出全部默认值便于用户发现与修改；`[provider]` 字段是厂商/协议侧设置，gish 只提供内置回退（省略仍可运行），注释形式明确表示“这不是 gish 的运行默认值”，需要时再取消注释。
 - **为什么不提供 `--api-key`**：命令行参数会留在 shell 历史与进程列表中；`--init` 只生成模板，`api_key` 以注释占位提示用户手动填写（或由外部工具安全注入），避免参数泄露。
 - **为什么自动写回 shell 路径**：首次解析后固定绝对路径，避免每次探测导致工具 description 变化，同时保持工具 description 稳定以命中前缀缓存（详见下文与 [shell.md](shell.md)）。
+- **为什么默认无限轮 + 可选 `max_turns`**：固定的小上限会截断复杂任务；参考 FreeHand（headless 默认 1000、交互默认无限）与 pi（coding-agent 无固定默认上限，durable 层可选 `maxTurns`），gish 默认不限制，仅保留可选正整数上限用于无人值守保护。参考细节见 [design-notes.md](design-notes.md)。
 - **为什么诊断统一 `word=value` 且写 stderr**：stdout 只保留模型最终文本以便管道消费；合并相关数字（`tokens=输入/输出`、`cache=命中/总数(比例)`）、时间带 `s` 单位，减少噪音且可 grep；`verbose`、工具调用、工具结果三项独立开关、互不重复；工具调用用 `gish>` 块、状态行（`timeout=`/`exitcode=`）顶格并上下空行分隔（详见 [guide.md](guide.md#8-用量缓存与过程观察)）。
 
 ## 模型相关配置：为什么加这些、为什么不加那些
@@ -75,6 +78,6 @@ show_tool_results = false     # 可选：true 时打印工具返回（等效 --s
 - `tools` / `tool_choice` / 并行工具调用 `n`：工具 schema 硬编码是安全边界（模型不能通过改上下文扩大能力），v1 也明确不支持并行工具调用。
 - `stream`：v1 不做流式，配置无意义。
 - `stop`、`user`、`response_format` 等：当前 agent 场景收益低，且增加行为差异与复杂度。
-- 运行期常量（`MAX_TURNS`、`DEFAULT_TIMEOUT_S`、`MAX_TIMEOUT_S`、`OUTPUT_MAX_CHARS`）：目前仍是代码常量以保证行为可预测；若未来开放，放在 `[gish]` 并保留安全上限。
+- 运行期常量（`DEFAULT_TIMEOUT_S`、`MAX_TIMEOUT_S`、`OUTPUT_MAX_CHARS`）：目前仍是代码常量以保证行为可预测；轮数上限已作为 `[gish] max_turns` 开放，默认无限。
 
 > 说明：这些字段并非所有 OpenAI 兼容厂商通用。`api_key`/`base_url`/`model`/`max_tokens` 较常见但有差异（Azure 认证头与路径、OpenAI 新模型改用 `max_completion_tokens`、Anthropic 原生协议不同等）；`reasoning_effort` 通用性最低。详见 [guide.md](guide.md) 的「模型字段的通用性」一节。

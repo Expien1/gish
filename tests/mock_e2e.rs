@@ -207,7 +207,7 @@ fn max_turns_exits_3_and_persists_each_turn() {
             None,
         )
     });
-    let (dir, ctx) = setup(&server, "max", "", "");
+    let (dir, ctx) = setup(&server, "max", "", "max_turns = 3\n");
     let out = run_agent(&dir, &ctx);
     assert_eq!(
         out.status.code(),
@@ -217,14 +217,14 @@ fn max_turns_exits_3_and_persists_each_turn() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("MAX_TURNS reached without final answer"));
-    assert_eq!(stderr.matches("cache=60/100(60.0%)").count(), 16);
+    assert_eq!(stderr.matches("cache=60/100(60.0%)").count(), 3);
     assert!(out.stdout.is_empty());
     let msgs = load_messages(&ctx);
-    // system + user + 16 * (assistant + tool)
-    assert_eq!(msgs.len(), 34);
+    // system + user + 3 * (assistant + tool)
+    assert_eq!(msgs.len(), 8);
 
     let requests = server.requests.lock().unwrap();
-    assert_eq!(requests.len(), 16);
+    assert_eq!(requests.len(), 3);
     for (_, body) in requests.iter() {
         assert_eq!(body["tools"][0]["function"]["name"], "shell");
         assert_eq!(body["tool_choice"], "auto");
@@ -881,15 +881,41 @@ fn json_output_http_error_and_max_turns() {
             None,
         )
     });
-    let (dir, ctx) = setup(&server, "jsonmax", "", "");
+    let (dir, ctx) = setup(&server, "jsonmax", "", "max_turns = 3\n");
     let out = run_gish(&dir, &["--json", "-c", ctx.to_str().unwrap(), "go"]);
     assert_eq!(out.status.code(), Some(3));
     let report: Value = serde_json::from_slice(&out.stdout).expect("stdout must be JSON");
     assert!(report["content"].is_null());
     assert_eq!(report["error"]["type"], "max_turns");
-    assert_eq!(report["responses"].as_array().unwrap().len(), 16);
-    assert_eq!(report["tool_results"].as_array().unwrap().len(), 16);
-    // new user + 16 assistant + 16 tool
-    assert_eq!(report["messages"].as_array().unwrap().len(), 33);
+    assert_eq!(report["responses"].as_array().unwrap().len(), 3);
+    assert_eq!(report["tool_results"].as_array().unwrap().len(), 3);
+    // new user + 3 assistant + 3 tool
+    assert_eq!(report["messages"].as_array().unwrap().len(), 7);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn default_max_turns_is_unlimited() {
+    // 17 rounds would previously exceed MAX_TURNS=16; default is now unlimited.
+    let server = MockServer::start(|_, n, _| {
+        if n < 17 {
+            chat_response(tool_call(&format!("u{n}"), json!("{}"), "r"), None)
+        } else {
+            chat_response(text_message("unlimited-final"), None)
+        }
+    });
+    let (dir, ctx) = setup(&server, "unlimited", "", "");
+    let out = run_gish(&dir, &["--json", "-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).expect("stdout must be JSON");
+    assert_eq!(report["content"], "unlimited-final");
+    assert!(report["error"].is_null());
+    assert_eq!(report["responses"].as_array().unwrap().len(), 18);
+    assert_eq!(report["tool_results"].as_array().unwrap().len(), 17);
     fs::remove_dir_all(dir).unwrap();
 }

@@ -48,6 +48,8 @@ pub struct GishConfig {
     pub show_tool_calls: bool,
     /// Print each tool result to stderr.
     pub show_tool_results: bool,
+    /// Maximum provider turns per run; `None` means unlimited.
+    pub max_turns: Option<u32>,
 }
 
 /// Effective runtime configuration.
@@ -84,6 +86,7 @@ impl Config {
                 verbose: false,
                 show_tool_calls: false,
                 show_tool_results: false,
+                max_turns: None,
             },
         }
     }
@@ -124,6 +127,8 @@ pub struct GishFile {
     pub show_tool_calls: Option<bool>,
     /// `show_tool_results` from the file, if present.
     pub show_tool_results: Option<bool>,
+    /// `max_turns` from the file: `None` = not specified, `Some(None)` = unlimited (0), `Some(Some(n))` = limit n.
+    pub max_turns: Option<Option<u32>>,
 }
 
 /// Resolve the effective config using the real process environment.
@@ -199,6 +204,9 @@ fn apply(config: &mut Config, layer: FileConfig) {
     }
     if let Some(v) = g.show_tool_results {
         config.gish.show_tool_results = v;
+    }
+    if let Some(v) = g.max_turns {
+        config.gish.max_turns = v;
     }
 }
 
@@ -327,6 +335,14 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                         Some(value)
                     };
                 }
+                "max_turns" => {
+                    let value: u32 = raw_value.parse().map_err(|_| {
+                        format!(
+                            "line {line_no}: max_turns must be 0 (unlimited) or a positive integer"
+                        )
+                    })?;
+                    cfg.gish.max_turns = Some(if value == 0 { None } else { Some(value) });
+                }
                 "verbose" | "show_tool_calls" | "show_tool_results" => {
                     let flag = match raw_value {
                         "true" => true,
@@ -419,6 +435,7 @@ pub fn init_template(shell_path: Option<&str>) -> String {
 verbose = false                       # print per-turn usage and run summary to stderr
 show_tool_calls = false               # print each model tool call to stderr
 show_tool_results = false             # print each tool result to stderr
+max_turns = 0                         # max provider turns per run; 0 = unlimited
 
 # Provider options: these are provider-side settings, not gish runtime defaults.
 # gish has built-in fallbacks for base_url/model when omitted; uncomment to override.
@@ -567,6 +584,7 @@ mod tests {
         assert!(!cfg.gish.verbose);
         assert!(!cfg.gish.show_tool_calls);
         assert!(!cfg.gish.show_tool_results);
+        assert_eq!(cfg.gish.max_turns, None);
         assert_eq!(cfg.gish.shell, None);
         assert_eq!(loaded.source_file, None);
     }
@@ -578,12 +596,12 @@ mod tests {
         let project = dir.join("project.toml");
         fs::write(
             &user,
-            "[provider]\nbase_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\napi_key = \"user-key\"\nmax_tokens = 512\n[gish]\nverbose = true\nshow_tool_calls = true\nshell = \"user-shell\"\n",
+            "[provider]\nbase_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\napi_key = \"user-key\"\nmax_tokens = 512\n[gish]\nverbose = true\nshow_tool_calls = true\nmax_turns = 100\nshell = \"user-shell\"\n",
         )
         .unwrap();
         fs::write(
             &project,
-            "[provider]\nmodel = \"project-model\"\napi_key = \"project-key\"\n[gish]\nshell = \"project-shell\"\n",
+            "[provider]\nmodel = \"project-model\"\napi_key = \"project-key\"\n[gish]\nmax_turns = 0\nshell = \"project-shell\"\n",
         )
         .unwrap();
 
@@ -597,6 +615,10 @@ mod tests {
         assert!(cfg.gish.verbose);
         assert!(cfg.gish.show_tool_calls);
         assert!(!cfg.gish.show_tool_results);
+        assert_eq!(
+            cfg.gish.max_turns, None,
+            "project max_turns=0 overrides user limit to unlimited"
+        );
         assert_eq!(cfg.gish.shell, Some(PathBuf::from("project-shell")));
         assert_eq!(loaded.source_file, Some(project));
         fs::remove_dir_all(dir).unwrap();
@@ -646,6 +668,8 @@ mod tests {
         assert!(parse("[gish]\nshell = bash\n").is_err());
         assert!(parse("[provider]\nmax_tokens = 0\n").is_err());
         assert!(parse("[provider]\nmax_tokens = \"10\"\n").is_err());
+        assert!(parse("[gish]\nmax_turns = -1\n").is_err());
+        assert!(parse("[gish]\nmax_turns = \"10\"\n").is_err());
         assert!(parse("just garbage\n").is_err());
         assert!(parse("[provider\nmodel = \"x\"\n").is_err());
     }
@@ -656,6 +680,16 @@ mod tests {
         assert_eq!(cfg.provider.api_key.as_deref(), Some("sk-test"));
         let cfg = parse("[provider]\napi_key = \"\"\n").unwrap();
         assert_eq!(cfg.provider.api_key, None);
+    }
+
+    #[test]
+    fn max_turns_parses_positive_and_zero_unlimited() {
+        let cfg = parse("[gish]\nmax_turns = 100\n").unwrap();
+        assert_eq!(cfg.gish.max_turns, Some(Some(100)));
+        let cfg = parse("[gish]\nmax_turns = 0\n").unwrap();
+        assert_eq!(cfg.gish.max_turns, Some(None));
+        let cfg = parse("[gish]\n").unwrap();
+        assert_eq!(cfg.gish.max_turns, None);
     }
 
     #[test]
@@ -686,6 +720,7 @@ mod tests {
         assert_eq!(cfg.gish.verbose, Some(false));
         assert_eq!(cfg.gish.show_tool_calls, Some(false));
         assert_eq!(cfg.gish.show_tool_results, Some(false));
+        assert_eq!(cfg.gish.max_turns, Some(None));
         assert_eq!(
             cfg.gish.shell.as_deref(),
             Some(r"C:\Program Files\PowerShell\7\pwsh.exe")

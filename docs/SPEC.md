@@ -29,7 +29,7 @@ gish.jsonl（唯一持久状态）
 [system 完整性检查] 哈希比对上次运行结束时的 system 内容
     │
     ▼
-[Agent 循环]（最多 MAX_TURNS = 16 轮，代码常量）
+[Agent 循环]（轮数上限由 [gish] max_turns 配置；默认 0 = 无限）
     │  POST {base_url}/chat/completions
     │  tools = [shell]，tool_choice = "auto"
     │  若 tool_calls 非空 → 取第一个 → 执行 shell → 追加 assistant + tool 行 → 继续
@@ -168,7 +168,7 @@ gish --version
 | 0 | 成功（模型返回最终文本，或 `--init` 成功，`--version`，或无待处理输入） |
 | 1 | 运行时错误（I/O、JSON 解析失败、provider 解析/传输失败） |
 | 2 | 配置/使用错误（配置缺少 `api_key`、配置文件缺失或非法、上下文文件不存在且未 `--init`、多输入来源、参数错误、`--init` 目标已存在） |
-| 3 | `MAX_TURNS` 达到上限未获得纯文本回答 |
+| 3 | 配置了正整数 `max_turns` 并达到上限仍未获得纯文本回答（默认无限不触发） |
 | 4 | Provider API 返回 HTTP 非 2xx |
 
 **stdout 只输出模型最终文本**（`--json` 时改为一份含 `content`/`responses`/`messages`/`tool_results`/`error` 的合法 JSON，见 [json.md](json.md)）。所有诊断、警告、进度写入 stderr，并统一采用 `word=value` 风格（时间带 `s` 单位，`tokens=输入/输出`，`cache=命中/总数(比例%)`，其中输出即 `completion_tokens` 模型生成 token）；`verbose` 以空行开头并输出运行头（`context` 在首位、其后 `model`/`shell` 类型，不输出 shell 路径与 `verbose=on`）、逐轮用量与上下带空行的结尾 `summary`，工具调用与工具返回分别由 `--show-tool-calls` / `--show-tool-results` 控制（工具调用以 `gish>` 开头，`timeout=`/`exitcode=` 状态行顶格并在上下各加空行分隔，结果不加前缀，默认关闭，预览 2000 字符）。
@@ -202,13 +202,14 @@ shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
 verbose = false             # 可选；true 时打印逐轮用量与汇总（等效 -v）
 show_tool_calls = false     # 可选；true 时打印模型工具调用（等效 --show-tool-calls）
 show_tool_results = false   # 可选；true 时打印工具返回（等效 --show-tool-results）
+max_turns = 0               # 可选；单次运行最大模型请求轮数；0 = 无限（默认），正整数 = 硬上限
 ```
 
 `[gish] shell` 可填绝对/相对路径或 PATH 中的名称；支持 bash/zsh/sh/dash/ksh/fish/ash/pwsh/powershell/cmd，未知或不存在则退出 2。首次解析后把绝对路径写回当前生效配置文件（`--config` 文件 > 项目 `gish.toml` > 已存在用户配置），保留其余内容与注释；之后不再探测。
 
 **`reasoning_effort` 的映射**（DeepSeek 事实）：请求传入的 effort 与实际推理 effort 的映射为 `minimal→low`、`low→low`、`medium→high`、`high→high`、`xhigh→high`、`max→max`、`ultra→max`。DeepSeek 思考模式默认开启，默认 effort 为 `high`。gish 不填该字段时不传 `reasoning_effort`，让厂商默认生效。
 
-**不进入配置文件的字段**：`MAX_TURNS`、`DEFAULT_TIMEOUT_S`、`MAX_TIMEOUT_S`、`OUTPUT_MAX_CHARS`、工具 schema（均为代码常量）。`temperature`/`top_p`/`presence_penalty`/`frequency_penalty` 在 DeepSeek 思考模式下不生效、`thinking` 不属于当前 API 格式，均不加入配置。
+**不进入配置文件的字段**：`DEFAULT_TIMEOUT_S`、`MAX_TIMEOUT_S`、`OUTPUT_MAX_CHARS`、工具 schema（均为代码常量）。轮数上限已作为 `[gish] max_turns` 开放，默认 `0` 表示无限。`temperature`/`top_p`/`presence_penalty`/`frequency_penalty` 在 DeepSeek 思考模式下不生效、`thinking` 不属于当前 API 格式，均不加入配置。
 
 ### 6.3 模型名称
 
@@ -347,13 +348,18 @@ gish: no pending user input. Append a user message to the context file, or provi
 ## 10. Agent 循环
 
 ```text
-MAX_TURNS = 16  （代码常量，不暴露）
+max_turns = cfg.gish.max_turns   # None (0) = 无限；Some(n) = 上限
 
 messages = load_jsonl(context_file)
 system_hash = hash(messages[0])
+turn = 0
 
-for turn in 0..MAX_TURNS:
-    resp = provider.chat(messages, tools=[shell], reasoning_effort=cfg.reasoning_effort)
+loop:
+    if max_turns is Some(limit) and turn >= limit:
+        eprintln("gish: MAX_TURNS reached without final answer")
+        exit(3)
+    turn += 1
+    resp = provider.chat(messages, tools=[shell], reasoning_effort=cfg.reasoning_effort, max_tokens=cfg.max_tokens)
     append_usage_to_stderr(resp.usage)          # 可选诊断
 
     if resp.tool_calls is empty:
@@ -367,10 +373,6 @@ for turn in 0..MAX_TURNS:
     shell_out = shell.run(tc.command, tc.timeout_s)   # 超时/截断/合并输出
     append_to_jsonl(context_file, tool_message(tc.id, shell_out))
     messages = load_jsonl(context_file)           # 重新加载，保证与磁盘一致
-else:
-    append_to_jsonl(context_file, last_tool_result_summary)
-    eprintln("gish: MAX_TURNS reached without final answer")
-    exit(3)
 
 # 运行结束后
 if hash(load_jsonl(context_file)[0]) != system_hash:
@@ -382,7 +384,7 @@ if hash(load_jsonl(context_file)[0]) != system_hash:
 
 - 每轮从**磁盘重新加载 JSONL** 作为 `messages`，而不是在内存中维护一份与文件可能分叉的副本。这保证 `reasoning_content` 和 `tool_calls` 的序列化/反序列化路径在每轮都被真实测试。
 - 追加操作必须**原子**：写临时文件 + rename，或使用 `OpenOptions::append(true)` 逐行写入并 `sync`。个人对话量下两种都可接受；**优先 append + sync**，避免 rename 在 Windows 上的文件锁问题。
-- `MAX_TURNS` 达到上限时，**不写回模型文本**，但把最后一次 tool result 的前 500 字符追加到 JSONL（格式见下），让用户知道停在哪里。
+- 配置正整数 `max_turns` 并达到上限时，**不写回模型文本**；最后一条 tool result 已完整保存在 JSONL 中，摘要打印到 stderr，退出码 3。默认无限轮不会触发。
 
 **追加格式**（gish 自己写入的 assistant 和 tool 行）：
 
@@ -415,7 +417,7 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 | 响应 JSON 不符合预期 | stderr 解析错误 + 原始响应前 500 字符 | 1 |
 | `tool_calls[0].function.arguments` 非法 JSON 或缺少 `command` | 回注 tool result `exit_code: -1\nstderr: gish: invalid tool arguments`，继续循环 | 不中断 |
 | shell spawn 失败 | tool result 包含错误文本，模型可见 | 不中断 |
-| `MAX_TURNS` 达到 | stderr 提示，追加摘要 | 3 |
+| 达到配置的正整数 `max_turns` 上限 | stderr 提示，摘要 | 3 |
 | JSONL 某行非法 JSON | stderr 指出行号，**跳过该行**并警告（不整体失败） | 继续 |
 | JSONL 非第一行出现 system | 忽略该行，stderr 警告 | 继续 |
 | assistant `tool_calls` 或对应 `tool` 消息缺失配对 | 自动删除缺失的另一半并原子写回文件，stderr 逐条警告 | 继续 |
@@ -509,7 +511,7 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 
 **判断（可以在不破坏 DoD 的前提下调整，但需记录理由）** ：
 
-- `MAX_TURNS = 16`、`DEFAULT_TIMEOUT_S = 600`、`MAX_TIMEOUT_S = 3600`、`OUTPUT_MAX_CHARS = 100_000` 的具体数值是初始值，可以按实测调整。
+- `max_turns` 默认无限（参考 FreeHand/pi 的较长任务策略），可配置正整数上限；`DEFAULT_TIMEOUT_S = 600`、`MAX_TIMEOUT_S = 3600`、`OUTPUT_MAX_CHARS = 100_000` 的具体数值可按实测调整。设计参考见 [design-notes.md](design-notes.md)。
 - 中间截断（前 50KB + 后 50KB）vs 只保留开头：建议中间截断，但可替换为“保留开头 + 末尾 10KB”等变体。
 - 每轮从磁盘重新加载 JSONL vs 内存维护：推荐重新加载，但内存维护 + 结束时一次性写入也可接受（需保证崩溃不丢已确认的 tool result）。
 - 配置文件从 cwd 向上查找 git root：这是建议的解析策略，具体停止条件可由实现者决定。
@@ -517,7 +519,7 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 **已知风险（必须在 README 中明确记录）** ：
 
 - **模型可通过 shell 修改 JSONL 中的 system 消息**。system 哈希检查只提供 stderr 可见性，不阻止，不还原。这是“用户风险自担”边界的一部分，但用户在下一次运行前会收到警告。
-- **`MAX_TURNS` 是代码常量，不可由用户配置**。如果模型陷入循环，用户只能 kill 进程或等待达到上限。这是“减少自定义配置”的已知代价。
+- **默认无限轮**：`[gish] max_turns` 默认 `0`（无限），模型陷入循环时只能终止进程或由用户配置正整数上限；gish 没有内置自动上下文压缩，超长会话需用户自行精简上下文。
 - **v1 不支持并行工具调用**。模型返回多个 `tool_calls` 时只执行第一个，其余被忽略（stderr 警告）。
 - **v1 不做流式**。长响应期间用户看不到中间输出；`ureq` 的同步模型是原因之一，但不是不可克服的障碍。
 

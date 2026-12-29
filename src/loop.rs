@@ -13,8 +13,6 @@ use crate::provider::{ChatRequest, Provider};
 use crate::shell::{self, ShellKind};
 use crate::types::Message;
 
-/// Maximum provider turns per run before giving up.
-pub const MAX_TURNS: usize = 16;
 /// Maximum characters shown for one tool command or result body on stderr.
 const DISPLAY_MAX_CHARS: usize = 2000;
 
@@ -180,7 +178,14 @@ fn run_inner(
     let mut outcome = None;
     let shell_info = shell.model_description();
 
-    for _turn in 0..MAX_TURNS {
+    let mut turn_index = 0usize;
+    loop {
+        if let Some(limit) = config.gish.max_turns
+            && turn_index >= limit as usize
+        {
+            break;
+        }
+        turn_index += 1;
         let loaded = context::load(context_path).map_err(anyhow::Error::msg)?;
         let request = ChatRequest {
             model: &config.provider.model,
