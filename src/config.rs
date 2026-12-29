@@ -470,15 +470,13 @@ pub fn write_shell_setting(path: &Path, shell_path: &str) -> Result<(), String> 
             }
             continue;
         }
-        if section.as_deref() == Some("gish") {
-            if let Some((key, _)) = code.split_once('=') {
-                if key.trim() == "shell" {
+        if section.as_deref() == Some("gish")
+            && let Some((key, _)) = code.split_once('=')
+                && key.trim() == "shell" {
                     *line = new_line.clone();
                     replaced = true;
                     break;
                 }
-            }
-        }
     }
     if !replaced {
         match gish_header {

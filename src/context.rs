@@ -148,8 +148,8 @@ fn repair_tool_pairing(entries: Vec<Entry>, warnings: &mut Vec<String>) -> (Vec<
     let mut i = 0;
     while i < entries.len() {
         let entry = &entries[i];
-        if entry.msg.role == "assistant" {
-            if let Some(calls) = entry.msg.tool_calls.clone().filter(|c| !c.is_empty()) {
+        if entry.msg.role == "assistant"
+            && let Some(calls) = entry.msg.tool_calls.clone().filter(|c| !c.is_empty()) {
                 // Collect the contiguous block of tool messages following the assistant.
                 let mut j = i + 1;
                 while j < entries.len() && entries[j].msg.role == "tool" {
@@ -220,7 +220,6 @@ fn repair_tool_pairing(entries: Vec<Entry>, warnings: &mut Vec<String>) -> (Vec<
                 i = j;
                 continue;
             }
-        }
         if entry.msg.role == "tool" {
             repaired = true;
             warnings.push(format!(

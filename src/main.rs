@@ -224,16 +224,14 @@ fn resolve_shell_and_persist(loaded: &config::LoadedConfig) -> Result<ShellKind,
         Some(existing) => existing.as_path() != shell.path.as_path(),
         None => true,
     };
-    if needs_write {
-        if let Some(path) = &loaded.source_file {
-            if let Err(e) = config::write_shell_setting(path, &resolved_str) {
+    if needs_write
+        && let Some(path) = &loaded.source_file
+            && let Err(e) = config::write_shell_setting(path, &resolved_str) {
                 eprintln!(
                     "gish: could not persist shell path to {}: {e}",
                     path.display()
                 );
             }
-        }
-    }
     Ok(shell)
 }
 
