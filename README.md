@@ -11,8 +11,8 @@ cargo build --release
 
 # 1. 初始化：生成 gish.jsonl + gish.toml 模板（均不覆盖已有文件）
 gish --init
-# gish.toml 分为 [provider]（模型/端点/密钥）与 [gish]（shell、verbose、工具展示），
-# 模板已显式填入 [gish] 默认值与自动探测到的绝对 shell 路径；[provider] 字段默认注释，
+# gish.toml 分为 [provider]（模型/端点/密钥）、[runtime]（shell、max_turns）、[output]（输出策略）；
+# 模板已显式填入 [runtime]/[output] 默认值与自动探测到的绝对 shell 路径；[provider] 字段默认注释，
 # 手动取消注释并填入 api_key 即可
 
 # 2. 发起一次任务（--input / 位置参数 / 管道 stdin 三选一，默认读 gish.jsonl）
@@ -22,9 +22,9 @@ gish "列出当前目录的 .rs 文件"
 # 或 echo "解释这个项目" | gish
 ```
 
-`gish --input "hi"` 与 `gish "hi"` 等价；选项可写在消息前或后（消息以 `-` 开头时用 `--`）。常用简写：`-c/--context-jsonl`（默认 `gish.jsonl`）、`-f/--config`（指定 TOML 配置，替代默认 `gish.toml` 查找）、`-i/--init`、`-V/--version`、`-v/--verbose`、`-j/--json`（结构化输出，见 [docs/json.md](docs/json.md)）；`--input` 无简写。
+`gish --input "hi"` 与 `gish "hi"` 等价；选项可写在消息前或后（消息以 `-` 开头时用 `--`）。常用简写：`-c/--context-jsonl`（默认 `gish.jsonl`）、`-f/--config`（指定 TOML 配置，替代默认 `gish.toml` 查找）、`-i/--init`、`-V/--version`、`-j/--json`。输出粒度由 `--show-tools off|call_only|all`、`--show-thinking`、`--show-metadata`（仅 JSON）控制；`--input` 无简写。详见 [docs/json.md](docs/json.md) 与 [docs/guide.md](docs/guide.md)。
 
-stdout 只输出模型最终文本，可直接管道消费；所有诊断、警告、进度写入 stderr。模型可多轮调用 `shell`（默认无限轮，可用 `[gish] max_turns` 设正整数上限），每次 assistant 与 tool 消息都会追加回同一个 JSONL。
+stdout 只输出用户选择的内容：默认是模型最终文本，可直接管道消费；`--show-tools`/`--show-thinking`/`--json` 按需扩展模型相关输出；所有警告、修复通知、错误写入 stderr。模型可多轮调用 `shell`（默认无限轮，可用 `[runtime] max_turns` 设正整数上限），每次 assistant 与 tool 消息都会追加回同一个 JSONL。
 
 ## 文档索引
 
@@ -34,7 +34,7 @@ stdout 只输出模型最终文本，可直接管道消费；所有诊断、警�
 | [docs/cli.md](docs/cli.md) | 命令行参数与简写、输入来源、退出码 |
 | [docs/config.md](docs/config.md) | 配置文件查找与层级、字段、`api_key`、`--config` |
 | [docs/context.md](docs/context.md) | JSONL 格式、追加语义、工具配对自动修复、system 哈希检查 |
-| [docs/json.md](docs/json.md) | `-j/--json` 输出 schema、错误对象、完整工具输出与截断对照 |
+| [docs/json.md](docs/json.md) | `-j/--json` 输出结构：messages 过滤规则、汇总 usage、模型可见工具结果、错误只写 stderr |
 | [docs/design-notes.md](docs/design-notes.md) | 参考 FreeHand/pi/研究的设计来源、采用与未采用原因 |
 | [docs/shell.md](docs/shell.md) | shell 工具契约、超时、截断、跨平台检测与 PowerShell UTF-8 兼容层 |
 | [docs/architecture.md](docs/architecture.md) | 模块职责、依赖方向、agent 循环 |
@@ -48,7 +48,7 @@ stdout 只输出模型最终文本，可直接管道消费；所有诊断、警�
 - `cargo tree -e normal --prefix none | sed 's/ v[0-9].*//' | sort -u` 实测：**35** 个唯一 crate（含 `gish` 自身与 6 个 proc-macro/derive：`argh_derive`、`serde_derive`、`syn`、`proc-macro2`、`quote`、`unicode-ident`）；剥离 proc-macro 后为 **28** 个运行时 crate。
 - `cargo tree` 实测说明：ureq 3.6.1 的 `rustls` feature 实际拉入 `aws-lc-rs`/`aws-lc-sys` 而非 `ring`，且 `rustls` + `webpki-roots` 本身带约 20 个传递 crate，因此 SPEC 中“传递依赖个位数 / 去重后 ≤ 10”的目标在当前允许依赖集合内无法达成；未引入任何禁止依赖，按允许列表实现并在此记录偏差。
 - release 二进制（Windows x86_64 MSVC，`lto=true, strip=true, codegen-units=1`）：`ls -lh target/release/gish.exe` = **3.2M**（连同 `gish.pdb` 2.4M；Unix 平台请以当地 `ls -lh target/release/gish` 为准）。
-- 测试：`cargo test` 全部通过（44 个单元测试 + 16 个 CLI 测试 + 15 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
+- 测试：`cargo test` 全部通过（45 个单元测试 + 17 个 CLI 测试 + 15 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
 
 ## 真实运行示例
 
@@ -56,7 +56,7 @@ stdout 只输出模型最终文本，可直接管道消费；所有诊断、警�
 
 ```bash
 $ gish --init
-$ gish -v "列出当前目录的 .rs 文件，不要读取文件内容，最后用不超过20字中文总结"
+$ gish "列出当前目录的 .rs 文件，不要读取文件内容，最后用不超过20字中文总结"
 ```
 
 stdout：
@@ -69,23 +69,13 @@ stdout：
 总结：仅一个rs文件
 ```
 
-stderr（`-v --show-tool-calls --show-tool-results`，统一 `word=value` 风格）：
+默认 stdout 只有最终回答（无 `-v`/工具装饰）；启用工具/思考/JSON 时示例：
 
-```text
-
-gish: context=ctx.jsonl model=deepseek-flash shell="Windows PowerShell 5.1"
-gish: turn=1 request=0.79s tokens=446/92 cache=256/446(57.4%) reasoning=154ch tools=1
-gish> Get-ChildItem -Path . -Filter *.rs -File | Select-Object -ExpandProperty Name
-
-timeout=600s
-
-demo.rs
-
-exitcode=0 duration=0.18s chars=9
-gish: turn=2 request=0.64s tokens=574/75 cache=384/574(66.9%) reasoning=170ch tools=0
-
-gish: summary turns=2 wall=1.63s tokens=1020/167 cache=640/1020(62.7%) tools=1 tool_time=0.18s
-
+```bash
+# 纯文本实时输出工具命令与模型可见结果，并包含思考
+gish --show-tools all --show-thinking "列出当前目录的 .rs 文件"
+# JSON：messages 为本次运行模型生成的 OpenAI 原生消息；usage 仅 --show-metadata 时出现
+gish -j --show-tools all --show-thinking --show-metadata "列出当前目录的 .rs 文件"
 ```
 
 JSONL diff 摘要（运行前 1 行，运行后共 7 行）：
@@ -100,7 +90,7 @@ JSONL diff 摘要（运行前 1 行，运行后共 7 行）：
 + 7 assistant  content="当前目录下只有 1 个 .rs 文件...", reasoning_content 由模型返回时已保存
 ```
 
-同一上下文追加一轮（`"只回复：OK"`）时首请求 `tokens=845/2 cache=640/845(75.7%)`，证明历史前缀（含 `reasoning_content`/`tool_calls`）被原样回传并命中缓存。
+同一上下文追加一轮（`"只回复：OK"`）时首请求 usage 为 `prompt_tokens=845`、`prompt_cache_hit_tokens=640`、`prompt_cache_miss_tokens=205`（命中率 75.7%），证明历史前缀（含 `reasoning_content`/`tool_calls`）被原样回传并命中缓存。
 
 ### 已执行的验证
 
@@ -111,14 +101,14 @@ JSONL diff 摘要（运行前 1 行，运行后共 7 行）：
 ## 已知风险与边界
 
 - 模型可通过 shell 修改 JSONL 中的 system 消息；gish 在运行结束时比较 system 哈希，仅在 stderr 警告，**不阻止、不还原**。用户风险自担，下一次运行前请检查警告。
-- 轮数默认无限（`[gish] max_turns = 0`），需要防失控时可配置正整数上限（达到退出码 3）；`DEFAULT_TIMEOUT_S = 600`、`MAX_TIMEOUT_S = 3600`、`OUTPUT_MAX_CHARS = 100_000` 仍为代码常量。
+- 轮数默认无限（`[runtime] max_turns = 0`），需要防失控时可配置正整数上限（达到退出码 3）；`DEFAULT_TIMEOUT_S = 600`、`MAX_TIMEOUT_S = 3600`、`OUTPUT_MAX_CHARS = 100_000` 仍为代码常量。
 - v1 不支持并行工具调用：模型一次返回多个 `tool_calls` 时只执行第一个，其余忽略并在 stderr 警告。
 - v1 不做流式输出：长响应用户看不到中间进度。
 - 达到配置的 `max_turns` 上限时最后一条 tool result 已完整保存在 JSONL 中，不再重复追加摘要；摘要同时打印到 stderr。
-- 手工编辑 JSONL 会破坏 `assistant.tool_calls` 与 `tool` 配对时，gish 在加载时自动删除缺失的另一半并原子写回文件（stderr 逐条警告），详见 [docs/context.md](docs/context.md#工具调用配对的自动修复)；未改动仍成对的行保持原文本。
+- 手工编辑 JSONL 会破坏 `assistant.tool_calls` 与 `tool` 配对时，gish 在加载时自动删除缺失的另一半并原子写回文件（stderr 逐条警告），详见 [docs/context.md](docs/context.md#上下文自动修复删除优先)；未改动仍成对的行保持原文本。
 - 多个 agent 可并行使用，但必须各自使用独立的上下文文件与工作目录；同一上下文文件并发运行没有文件锁，结果不保证（实测见 [docs/experiments.md](docs/experiments.md)）。
 - agent 可以通过 shell 递归调用 gish 派发子 agent（实测两级递归成功）；子进程读取其工作目录向上找到的 `gish.toml`（或由命令显式 `-f` 指定配置），但 gish 没有递归深度限制或预算控制，递归会按层数放大 token 消耗。
 - API key 保存在配置文件中：请把含真实 key 的 `gish.toml` 加入 `.gitignore` 并限制文件权限；环境变量 `DEEPSEEK_API_KEY` 不再被读取。
-- shell 自动探测的绝对路径会写回 `gish.toml` 的 `[gish] shell`，之后不再探测；该路径同时写入 `shell` 工具 description（`Current shell: <path> (<type>).`），同一配置下请求前缀稳定，模型无需靠报错试错来识别 shell。
-- 诊断输出全部走 stderr、统一 `word=value` 风格：`-v/--verbose` 显示逐轮用量与汇总；`--show-tool-calls` 与 `--show-tool-results` 分别显示工具调用内容与返回（可独立开关，也可写入 `[gish]` 配置）。
+- shell 自动探测的绝对路径会写回 `gish.toml` 的 `[runtime] shell`，之后不再探测；该路径同时写入 `shell` 工具 description（`Current shell: <path> (<type>).`），同一配置下请求前缀稳定，模型无需靠报错试错来识别 shell。
+- 输出语义：stdout 只输出用户选择的内容（默认最终回答；`--show-thinking`/`--show-tools`/`--json` 按需扩展），stderr 只放警告/修复通知/错误；删除 `-v`，纯文本不输出 metadata，JSON 的 `usage` 仅在 `--show-metadata` 时输出。
 - Windows PowerShell 5.1 与 7+ 均按同一契约实现（`taskkill /T /F /PID` 杀进程树），本仓库在 Windows（Git Bash + PowerShell）上完成测试；Linux/macOS 路径（`$SHELL`、`process_group` + `kill -KILL -pgid`）已实现但未在本机实跑，需在对应平台执行 `cargo test` 验证。

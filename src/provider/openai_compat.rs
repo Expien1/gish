@@ -134,19 +134,13 @@ struct ApiMessage {
 
 /// Parse a chat-completions response body into a [`ChatResponse`].
 ///
-/// The complete parsed JSON object is retained in `ChatResponse::raw`; error
-/// diagnostics clip raw bodies for display while keeping the full body for
-/// machine-readable JSON output.
+/// Error bodies keep the full response text internally; display clips them to
+/// 500 characters.
 pub fn parse_response(body: &str) -> Result<ChatResponse, ProviderError> {
-    let raw: Value = serde_json::from_str(body).map_err(|e| ProviderError::Parse {
+    let parsed: ApiResponse = serde_json::from_str(body).map_err(|e| ProviderError::Parse {
         message: e.to_string(),
         body: body.to_string(),
     })?;
-    let parsed: ApiResponse =
-        serde_json::from_value(raw.clone()).map_err(|e| ProviderError::Parse {
-            message: e.to_string(),
-            body: body.to_string(),
-        })?;
     let choice = parsed
         .choices
         .into_iter()
@@ -161,7 +155,6 @@ pub fn parse_response(body: &str) -> Result<ChatResponse, ProviderError> {
         reasoning_content: msg.reasoning_content,
         tool_calls: msg.tool_calls.unwrap_or_default(),
         usage: parsed.usage,
-        raw,
     })
 }
 
@@ -239,8 +232,6 @@ mod tests {
         assert_eq!(resp.content.as_deref(), Some("hello"));
         assert_eq!(resp.reasoning_content.as_deref(), Some("thought"));
         assert!(resp.tool_calls.is_empty());
-        assert_eq!(resp.raw["choices"][0]["message"]["content"], "hello");
-        assert_eq!(resp.raw["usage"]["prompt_cache_hit_tokens"], 7);
         let usage = resp.usage.unwrap();
         assert_eq!(usage.cache_hit_tokens(), Some(7));
         assert_eq!(usage.cache_miss_tokens(), Some(3));

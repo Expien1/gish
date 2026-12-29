@@ -4,6 +4,8 @@
 **首要 Provider**：DeepSeek（OpenAI Chat Completions 兼容格式）
 **唯一持久状态**：上下文 JSONL 文件（默认 `gish.jsonl`，可用 `--context-jsonl` 指定）
 
+设计参考与取舍见 [design-notes.md](design-notes.md)。
+
 ## 1. 项目概述
 
 gish 是一个单命令终端 agent harness。持久状态是一个纯文本 JSONL 文件；用户（或外部工具）向文件追加一条 `role: "user"` 消息，执行 `gish`，模型通过**唯一的 shell 工具**观察或改变环境，gish 把 assistant 消息和 tool 结果**追加回同一个 JSONL**。最终文本打印到 stdout。用户保留对 JSONL 的完全编辑权。
@@ -29,7 +31,7 @@ gish.jsonl（唯一持久状态）
 [system 完整性检查] 哈希比对上次运行结束时的 system 内容
     │
     ▼
-[Agent 循环]（轮数上限由 [gish] max_turns 配置；默认 0 = 无限）
+[Agent 循环]（轮数上限由 [runtime] max_turns 配置；默认 0 = 无限）
     │  POST {base_url}/chat/completions
     │  tools = [shell]，tool_choice = "auto"
     │  若 tool_calls 非空 → 取第一个 → 执行 shell → 追加 assistant + tool 行 → 继续
@@ -129,7 +131,7 @@ shell 工具的 schema 由代码生成（`provider/openai_compat.rs`），用户
 
 ### 4.5 初始化模板
 
-`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[gish]` 两个表：`[gish]` 显式填入 gish 全部默认值（绝对 shell 路径、`verbose=false`、`show_tool_calls=false`、`show_tool_results=false`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。第一行是一个**极简 system prompt**，例如：
+`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[runtime]` / `[output]` 三个表：`[runtime]`、`[output]` 显式填入 gish 全部默认值（绝对 shell 路径、`max_turns=0`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。第一行是一个**极简 system prompt**，例如：
 
 ```json
 {"role":"system","content":"You are gish, a terminal agent with one tool: shell. Each loop sends the conversation to you, runs the shell call you make, and appends the result; calling no tool ends the run and prints your reply as output. Complete the user's request accurately and efficiently however you judge best, and be concise."}
@@ -152,14 +154,14 @@ gish --version
 | `--input <value>` | 无 | 否 | 一条 user 输入：值为已存在文件路径时读取文件全文，否则按字面文本 |
 | `--init` | `-i` | 否 | 生成上下文模板（未指定 `-c` 时 `gish.jsonl`；已存在退出 2）与 `gish.toml` 配置模板（`--config` 路径或默认 `gish.toml`；已存在保留原文件并提示）后退出 0 |
 | `--version` | `-V` | 否 | 打印版本号，退出 0 |
-| `--verbose` | `-v` | 否 | 在 stderr 输出统一 `word=value` 的逐轮用量（`turn`/`request=Ns`/`tokens=输入/输出`/`cache=命中/总数(比例%)`/`reasoning=Nch`/`tools=N`）与结尾 `summary`（`turns`/`wall=N s`/`tokens`/`cache`/`tools`/`tool_time=Ns`）；配置 `verbose = true` 等效 |
-| `--show-tool-calls` | 无 | 否 | 在 stderr 以 `gish> <command>` + 顶格 `timeout=<N>s`（上下空行分隔）输出模型每次工具调用；配置 `show_tool_calls = true` 等效 |
-| `--show-tool-results` | 无 | 否 | 在 stderr 直接输出结果 `output` + 顶格 `exitcode=... duration=...s chars=...`（上下空行分隔，最多 2000 字符预览）；配置 `show_tool_results = true` 等效 |
-| `--json` | `-j` | 否 | 完整执行 agent 流程，stdout 输出紧凑 JSON：`content`/`responses`/`messages`/`tool_results`/`error`；`messages` 仅本次运行新增；`tool_results[].output` 内嵌未截断完整输出；错误时 stdout 仍为合法 JSON 且退出码不变；与 `--init`/`--version` 互斥（退出 2） |
+| `--json` | `-j` | 否 | 输出格式设为 JSON（等价 `[output] format = "json"`）；正常结束时 stdout 输出 `{"messages":[...], "usage":{...}?}`；错误只写 stderr；与 `--init`/`--version` 互斥（退出 2） |
+| `--show-metadata` | 无 | 否 | 仅 JSON 有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
+| `--show-tools <mode>` | 无 | 否 | `off`（默认）/`call_only`（仅工具调用命令）/`all`（命令 + 模型可见结果）；显式给出时覆盖 `[output] tools` |
+| `--show-thinking` | 无 | 否 | 输出中包含模型 `reasoning_content`（默认不输出） |
 | `--help` | `-h` | 否 | 打印用法说明后退出 0 |
 | `MESSAGE...` | — | 否 | 位置输入，语义与 `--input` 完全相同（多个参数先以空格连接，若结果是已存在文件路径则读取文件） |
 
-`--input "hi"` 与位置参数 `"hi"` 等价；`--input prompt.txt` 与位置参数 `prompt.txt` 等价（文件存在时读取内容）。选项可写在消息前或后（`gish "hi" -v` 与 `gish -v "hi"` 等价）；消息以 `-` 开头时用 `--` 结束选项解析。`--model` 已移除，模型只由配置文件决定；需要不同模型时使用不同配置文件配合 `--config`。
+`--input "hi"` 与位置参数 `"hi"` 等价；`--input prompt.txt` 与位置参数 `prompt.txt` 等价（文件存在时读取内容）。选项可写在消息前或后；消息以 `-` 开头时用 `--` 结束选项解析。`--model` 已移除，模型只由配置文件决定；需要不同模型时使用不同配置文件配合 `--config`。
 
 **退出码**：
 
@@ -167,11 +169,11 @@ gish --version
 |---|---|
 | 0 | 成功（模型返回最终文本，或 `--init` 成功，`--version`，或无待处理输入） |
 | 1 | 运行时错误（I/O、JSON 解析失败、provider 解析/传输失败） |
-| 2 | 配置/使用错误（配置缺少 `api_key`、配置文件缺失或非法、上下文文件不存在且未 `--init`、多输入来源、参数错误、`--init` 目标已存在） |
+| 2 | 配置/使用错误（配置缺少 `api_key`、配置文件缺失或非法、上下文文件不存在且未 `--init`、多输入来源、参数错误、`--init` 目标已存在、`--show-metadata` 配纯文本、`--json` 与 `--init`/`--version` 冲突） |
 | 3 | 配置了正整数 `max_turns` 并达到上限仍未获得纯文本回答（默认无限不触发） |
 | 4 | Provider API 返回 HTTP 非 2xx |
 
-**stdout 只输出模型最终文本**（`--json` 时改为一份含 `content`/`responses`/`messages`/`tool_results`/`error` 的合法 JSON，见 [json.md](json.md)）。所有诊断、警告、进度写入 stderr，并统一采用 `word=value` 风格（时间带 `s` 单位，`tokens=输入/输出`，`cache=命中/总数(比例%)`，其中输出即 `completion_tokens` 模型生成 token）；`verbose` 以空行开头并输出运行头（`context` 在首位、其后 `model`/`shell` 类型，不输出 shell 路径与 `verbose=on`）、逐轮用量与上下带空行的结尾 `summary`，工具调用与工具返回分别由 `--show-tool-calls` / `--show-tool-results` 控制（工具调用以 `gish>` 开头，`timeout=`/`exitcode=` 状态行顶格并在上下各加空行分隔，结果不加前缀，默认关闭，预览 2000 字符）。
+**stdout 只输出用户选择的内容**：默认仅模型最终回答；`--show-thinking` 增加 reasoning；`--show-tools` 控制工具命令/模型可见结果（纯文本实时输出、无 `gish>`/`gish<` 等自造装饰，`all` 时结果内容为模型可见版本）；`--json` 时正常结束输出单个 JSON 对象（贴近 OpenAI 原生消息：`messages` 为本次运行模型生成的消息，按 tools/thinking 过滤；`--show-metadata` 时加汇总 `usage`；错误不写 stdout），详见 [json.md](json.md)。**错误、警告、修复通知等所有诊断只写 stderr**；删除 `-v`。
 
 ## 6. 配置
 
@@ -187,7 +189,7 @@ gish --version
 
 ### 6.2 配置文件内容（只允许以下字段）
 
-配置按归属分为两个表（顶层键必须位于表内）：
+配置按归属分为三个表（顶层键必须位于表内）：
 
 ```toml
 [provider]                  # 模型/端点/密钥
@@ -197,19 +199,22 @@ model = "deepseek-flash"
 reasoning_effort = "high"   # 可选；不填则不传，用厂商默认
 max_tokens = 4096           # 可选；正整数，不填不传
 
-[gish]                      # gish 自身运行设置
+[runtime]                   # 执行环境
 shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-verbose = false             # 可选；true 时打印逐轮用量与汇总（等效 -v）
-show_tool_calls = false     # 可选；true 时打印模型工具调用（等效 --show-tool-calls）
-show_tool_results = false   # 可选；true 时打印工具返回（等效 --show-tool-results）
 max_turns = 0               # 可选；单次运行最大模型请求轮数；0 = 无限（默认），正整数 = 硬上限
+
+[output]                    # 输出策略
+format = "text"             # text | json
+metadata = false            # 仅 json：输出汇总 usage
+tools = "off"               # off | call_only | all
+thinking = false            # 输出 reasoning_content
 ```
 
-`[gish] shell` 可填绝对/相对路径或 PATH 中的名称；支持 bash/zsh/sh/dash/ksh/fish/ash/pwsh/powershell/cmd，未知或不存在则退出 2。首次解析后把绝对路径写回当前生效配置文件（`--config` 文件 > 项目 `gish.toml` > 已存在用户配置），保留其余内容与注释；之后不再探测。
+`[runtime] shell` 可填绝对/相对路径或 PATH 中的名称；支持 bash/zsh/sh/dash/ksh/fish/ash/pwsh/powershell/cmd，未知或不存在则退出 2。首次解析后把绝对路径写回当前生效配置文件（`--config` 文件 > 项目 `gish.toml` > 已存在用户配置），保留其余内容与注释；之后不再探测。
 
 **`reasoning_effort` 的映射**（DeepSeek 事实）：请求传入的 effort 与实际推理 effort 的映射为 `minimal→low`、`low→low`、`medium→high`、`high→high`、`xhigh→high`、`max→max`、`ultra→max`。DeepSeek 思考模式默认开启，默认 effort 为 `high`。gish 不填该字段时不传 `reasoning_effort`，让厂商默认生效。
 
-**不进入配置文件的字段**：`DEFAULT_TIMEOUT_S`、`MAX_TIMEOUT_S`、`OUTPUT_MAX_CHARS`、工具 schema（均为代码常量）。轮数上限已作为 `[gish] max_turns` 开放，默认 `0` 表示无限。`temperature`/`top_p`/`presence_penalty`/`frequency_penalty` 在 DeepSeek 思考模式下不生效、`thinking` 不属于当前 API 格式，均不加入配置。
+**不进入配置文件的字段**：`DEFAULT_TIMEOUT_S`、`MAX_TIMEOUT_S`、`OUTPUT_MAX_CHARS`、工具 schema（均为代码常量）。轮数上限已作为 `[runtime] max_turns` 开放，默认 `0` 表示无限。`temperature`/`top_p`/`presence_penalty`/`frequency_penalty` 在 DeepSeek 思考模式下不生效、`thinking` 不属于当前 API 格式，均不加入配置。
 
 ### 6.3 模型名称
 
@@ -295,7 +300,7 @@ gish: no pending user input. Append a user message to the context file, or provi
 
 ### 8.4 Shell 解析
 
-- `[gish] shell` 指定路径或名称时按其解析为绝对可执行路径，按可执行文件名判断类型：
+- `[runtime] shell` 指定路径或名称时按其解析为绝对可执行路径，按可执行文件名判断类型：
   - bash/zsh/sh/dash/ksh/fish/ash：`<shell> -c <command>`
   - pwsh：`<shell> -NoLogo -NoProfile -NonInteractive -Command <command>`
   - powershell（5.1）：同参数 + UTF-8 输出与退出码兼容层
@@ -348,7 +353,7 @@ gish: no pending user input. Append a user message to the context file, or provi
 ## 10. Agent 循环
 
 ```text
-max_turns = cfg.gish.max_turns   # None (0) = 无限；Some(n) = 上限
+max_turns = cfg.runtime.max_turns   # None (0) = 无限；Some(n) = 上限
 
 messages = load_jsonl(context_file)
 system_hash = hash(messages[0])
@@ -410,7 +415,8 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 | 场景 | 行为 | 退出码 |
 |---|---|---|
 | 配置缺少 `api_key` | stderr `gish: api_key not set in config`，不写文件、不发起网络请求 | 2 |
-| `--json` 与 `--init`/`--version` 同用 | stderr 与 stdout JSON 错误说明用法错误 | 2 |
+| `--json` 与 `--init`/`--version` 同用 | stderr 说明用法错误（stdout 不输出） | 2 |
+| `--show-metadata` 与纯文本输出同时生效 | stderr `gish: --show-metadata requires JSON output (--json or [output] format = "json")` | 2 |
 | 上下文文件不存在且未 `--init` | stderr 提示，建议 `--init` | 2 |
 | `--config` 指定文件缺失或配置非法 | stderr 说明原因 | 2 |
 | HTTP 非 2xx | stderr status code + 响应体前 500 字符 | 4 |
@@ -418,9 +424,10 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 | `tool_calls[0].function.arguments` 非法 JSON 或缺少 `command` | 回注 tool result `exit_code: -1\nstderr: gish: invalid tool arguments`，继续循环 | 不中断 |
 | shell spawn 失败 | tool result 包含错误文本，模型可见 | 不中断 |
 | 达到配置的正整数 `max_turns` 上限 | stderr 提示，摘要 | 3 |
-| JSONL 某行非法 JSON | stderr 指出行号，**跳过该行**并警告（不整体失败） | 继续 |
+| 首行之后的 JSONL 行非法 JSON/无法解析为 message | 删除该行并原子写回文件，stderr 指出行号并警告（不整体失败） | 继续 |
+| 首行缺失/非法/不是 system | 报错，不修改文件 | 1 |
 | JSONL 非第一行出现 system | 忽略该行，stderr 警告 | 继续 |
-| assistant `tool_calls` 或对应 `tool` 消息缺失配对 | 自动删除缺失的另一半并原子写回文件，stderr 逐条警告 | 继续 |
+| assistant `tool_calls` 或对应 `tool` 消息缺失配对 | 删除缺失的另一半（仅确定不可用的内容）并原子写回文件，stderr 逐条警告；未知 role 等不确定项不删、交 API 报错 | 继续 |
 
 ## 13. 测试要求
 
@@ -519,7 +526,7 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 **已知风险（必须在 README 中明确记录）** ：
 
 - **模型可通过 shell 修改 JSONL 中的 system 消息**。system 哈希检查只提供 stderr 可见性，不阻止，不还原。这是“用户风险自担”边界的一部分，但用户在下一次运行前会收到警告。
-- **默认无限轮**：`[gish] max_turns` 默认 `0`（无限），模型陷入循环时只能终止进程或由用户配置正整数上限；gish 没有内置自动上下文压缩，超长会话需用户自行精简上下文。
+- **默认无限轮**：`[runtime] max_turns` 默认 `0`（无限），模型陷入循环时只能终止进程或由用户配置正整数上限；gish 没有内置自动上下文压缩，超长会话需用户自行精简上下文。
 - **v1 不支持并行工具调用**。模型返回多个 `tool_calls` 时只执行第一个，其余被忽略（stderr 警告）。
 - **v1 不做流式**。长响应期间用户看不到中间输出；`ureq` 的同步模型是原因之一，但不是不可克服的障碍。
 

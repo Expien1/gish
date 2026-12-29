@@ -33,8 +33,6 @@ pub struct ChatResponse {
     pub tool_calls: Vec<ToolCall>,
     /// Token usage, if reported.
     pub usage: Option<Usage>,
-    /// Complete raw provider response JSON object.
-    pub raw: serde_json::Value,
 }
 
 /// Anything that can answer a [`ChatRequest`].

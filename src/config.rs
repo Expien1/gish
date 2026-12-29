@@ -1,8 +1,9 @@
 //! Configuration loading.
 //!
-//! Config files group keys into two TOML tables:
-//! `[provider]` (`api_key`, `base_url`, `model`, `reasoning_effort`, `max_tokens`)
-//! and `[gish]` (`shell`, `verbose`).
+//! Config files group keys into three TOML tables:
+//! `[provider]` (`api_key`, `base_url`, `model`, `reasoning_effort`, `max_tokens`),
+//! `[runtime]` (`shell`, `max_turns`), and `[output]` (`format`, `metadata`,
+//! `tools`, `thinking`).
 //!
 //! Without `--config`: built-in defaults, overlaid by the user config
 //! (`$XDG_CONFIG_HOME/gish/config.toml` or `~/.config/gish/config.toml`), then
@@ -10,6 +11,7 @@
 //! or filesystem root. With `--config <path>`, only defaults + that file are used.
 
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 /// Default project config file name.
 pub const DEFAULT_CONFIG_FILE: &str = "gish.toml";
@@ -21,6 +23,57 @@ pub const DEFAULT_MODEL: &str = "deepseek-flash";
 
 /// Values accepted for `reasoning_effort` (all map to a real effort level on DeepSeek).
 const REASONING_EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+
+/// Output format for stdout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutputFormat {
+    /// Human-readable plain text (default).
+    #[default]
+    Text,
+    /// Single JSON object following OpenAI-native message shape.
+    Json,
+}
+
+impl FromStr for OutputFormat {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "text" => Ok(OutputFormat::Text),
+            "json" => Ok(OutputFormat::Json),
+            other => Err(format!(
+                "invalid output format `{other}` (expected `text` or `json`)"
+            )),
+        }
+    }
+}
+
+/// How much tool information to include in incremental output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToolOutputMode {
+    /// Do not output tool calls or tool results (default).
+    #[default]
+    Off,
+    /// Output only the tool call commands.
+    CallOnly,
+    /// Output tool call commands followed by model-visible tool results.
+    All,
+}
+
+impl FromStr for ToolOutputMode {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "off" => Ok(ToolOutputMode::Off),
+            "call_only" => Ok(ToolOutputMode::CallOnly),
+            "all" => Ok(ToolOutputMode::All),
+            other => Err(format!(
+                "invalid tools mode `{other}` (expected `off`, `call_only`, or `all`)"
+            )),
+        }
+    }
+}
 
 /// Provider settings (`[provider]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,19 +90,26 @@ pub struct ProviderConfig {
     pub max_tokens: Option<u32>,
 }
 
-/// gish runtime settings (`[gish]`).
+/// Runtime settings (`[runtime]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GishConfig {
+pub struct RuntimeConfig {
     /// Explicit shell path or executable name; `None` means auto-detect.
     pub shell: Option<PathBuf>,
-    /// Print per-turn token usage and summary to stderr (same as `-v`).
-    pub verbose: bool,
-    /// Print each model tool call to stderr.
-    pub show_tool_calls: bool,
-    /// Print each tool result to stderr.
-    pub show_tool_results: bool,
     /// Maximum provider turns per run; `None` means unlimited.
     pub max_turns: Option<u32>,
+}
+
+/// Output settings (`[output]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputConfig {
+    /// Output format (text or JSON).
+    pub format: OutputFormat,
+    /// Include aggregate `usage` in JSON output.
+    pub metadata: bool,
+    /// Tool output granularity.
+    pub tools: ToolOutputMode,
+    /// Include model reasoning in output.
+    pub thinking: bool,
 }
 
 /// Effective runtime configuration.
@@ -57,8 +117,10 @@ pub struct GishConfig {
 pub struct Config {
     /// Provider-related settings.
     pub provider: ProviderConfig,
-    /// gish runtime settings.
-    pub gish: GishConfig,
+    /// Runtime environment settings.
+    pub runtime: RuntimeConfig,
+    /// Output policy.
+    pub output: OutputConfig,
 }
 
 /// Effective config plus the file that provided the highest-priority layer
@@ -81,12 +143,15 @@ impl Config {
                 reasoning_effort: None,
                 max_tokens: None,
             },
-            gish: GishConfig {
+            runtime: RuntimeConfig {
                 shell: None,
-                verbose: false,
-                show_tool_calls: false,
-                show_tool_results: false,
                 max_turns: None,
+            },
+            output: OutputConfig {
+                format: OutputFormat::Text,
+                metadata: false,
+                tools: ToolOutputMode::Off,
+                thinking: false,
             },
         }
     }
@@ -97,8 +162,10 @@ impl Config {
 pub struct FileConfig {
     /// Fields from `[provider]`.
     pub provider: ProviderFile,
-    /// Fields from `[gish]`.
-    pub gish: GishFile,
+    /// Fields from `[runtime]`.
+    pub runtime: RuntimeFile,
+    /// Fields from `[output]`.
+    pub output: OutputFile,
 }
 
 /// One config file's `[provider]` fields.
@@ -116,19 +183,26 @@ pub struct ProviderFile {
     pub max_tokens: Option<u32>,
 }
 
-/// One config file's `[gish]` fields.
+/// One config file's `[runtime]` fields.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct GishFile {
+pub struct RuntimeFile {
     /// `shell` from the file, if present and non-empty.
     pub shell: Option<String>,
-    /// `verbose` from the file, if present.
-    pub verbose: Option<bool>,
-    /// `show_tool_calls` from the file, if present.
-    pub show_tool_calls: Option<bool>,
-    /// `show_tool_results` from the file, if present.
-    pub show_tool_results: Option<bool>,
     /// `max_turns` from the file: `None` = not specified, `Some(None)` = unlimited (0), `Some(Some(n))` = limit n.
     pub max_turns: Option<Option<u32>>,
+}
+
+/// One config file's `[output]` fields.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct OutputFile {
+    /// `format` from the file, if present.
+    pub format: Option<OutputFormat>,
+    /// `metadata` from the file, if present.
+    pub metadata: Option<bool>,
+    /// `tools` from the file, if present.
+    pub tools: Option<ToolOutputMode>,
+    /// `thinking` from the file, if present.
+    pub thinking: Option<bool>,
 }
 
 /// Resolve the effective config using the real process environment.
@@ -192,21 +266,25 @@ fn apply(config: &mut Config, layer: FileConfig) {
     if let Some(v) = p.max_tokens {
         config.provider.max_tokens = Some(v);
     }
-    let g = layer.gish;
-    if let Some(v) = g.shell {
-        config.gish.shell = Some(PathBuf::from(v));
+    let r = layer.runtime;
+    if let Some(v) = r.shell {
+        config.runtime.shell = Some(PathBuf::from(v));
     }
-    if let Some(v) = g.verbose {
-        config.gish.verbose = v;
+    if let Some(v) = r.max_turns {
+        config.runtime.max_turns = v;
     }
-    if let Some(v) = g.show_tool_calls {
-        config.gish.show_tool_calls = v;
+    let o = layer.output;
+    if let Some(v) = o.format {
+        config.output.format = v;
     }
-    if let Some(v) = g.show_tool_results {
-        config.gish.show_tool_results = v;
+    if let Some(v) = o.metadata {
+        config.output.metadata = v;
     }
-    if let Some(v) = g.max_turns {
-        config.gish.max_turns = v;
+    if let Some(v) = o.tools {
+        config.output.tools = v;
+    }
+    if let Some(v) = o.thinking {
+        config.output.thinking = v;
     }
 }
 
@@ -230,11 +308,12 @@ pub fn load_file_required(path: &Path) -> Result<FileConfig, String> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
     Provider,
-    Gish,
+    Runtime,
+    Output,
 }
 
-/// Parse the minimal TOML subset gish supports: `[provider]` / `[gish]` tables
-/// with `key = "string"` / `true|false` / positive integer values and `#` comments.
+/// Parse the minimal TOML subset gish supports: `[provider]`/`[runtime]`/`[output]`
+/// tables with `key = "string"` / `true|false` / non-negative integer values and `#` comments.
 pub fn parse(text: &str) -> Result<FileConfig, String> {
     let mut cfg = FileConfig::default();
     let mut section: Option<Section> = None;
@@ -252,10 +331,11 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                 .ok_or_else(|| format!("line {line_no}: malformed section header"))?;
             section = Some(match name {
                 "provider" => Section::Provider,
-                "gish" => Section::Gish,
+                "runtime" => Section::Runtime,
+                "output" => Section::Output,
                 other => {
                     return Err(format!(
-                        "line {line_no}: unknown section `[{other}]` (expected [provider] or [gish])"
+                        "line {line_no}: unknown section `[{other}]` (expected [provider], [runtime], or [output])"
                     ));
                 }
             });
@@ -268,7 +348,7 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
         let raw_value = raw_value.trim();
         let Some(section) = section else {
             return Err(format!(
-                "line {line_no}: key `{key}` must be inside [provider] or [gish]"
+                "line {line_no}: key `{key}` must be inside [provider], [runtime], or [output]"
             ));
         };
         match section {
@@ -299,8 +379,6 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                             cfg.provider.reasoning_effort = Some(value);
                         }
                         "api_key" => {
-                            // Empty string means "not configured" so the generated template
-                            // loads cleanly and reports `api_key not set in config`.
                             cfg.provider.api_key = if value.trim().is_empty() {
                                 None
                             } else {
@@ -325,11 +403,11 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                     ));
                 }
             },
-            Section::Gish => match key {
+            Section::Runtime => match key {
                 "shell" => {
                     let value = parse_string(raw_value)
                         .ok_or_else(|| format!("line {line_no}: value must be a quoted string"))?;
-                    cfg.gish.shell = if value.trim().is_empty() {
+                    cfg.runtime.shell = if value.trim().is_empty() {
                         None
                     } else {
                         Some(value)
@@ -341,30 +419,54 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                             "line {line_no}: max_turns must be 0 (unlimited) or a positive integer"
                         )
                     })?;
-                    cfg.gish.max_turns = Some(if value == 0 { None } else { Some(value) });
+                    cfg.runtime.max_turns = Some(if value == 0 { None } else { Some(value) });
                 }
-                "verbose" | "show_tool_calls" | "show_tool_results" => {
-                    let flag = match raw_value {
-                        "true" => true,
-                        "false" => false,
-                        other => {
-                            return Err(format!(
-                                "line {line_no}: {key} must be `true` or `false`, got `{other}`"
-                            ));
-                        }
-                    };
-                    match key {
-                        "verbose" => cfg.gish.verbose = Some(flag),
-                        "show_tool_calls" => cfg.gish.show_tool_calls = Some(flag),
-                        "show_tool_results" => cfg.gish.show_tool_results = Some(flag),
-                        _ => unreachable!(),
+                other => {
+                    return Err(format!(
+                        "line {line_no}: unknown key `{other}` in [runtime]"
+                    ));
+                }
+            },
+            Section::Output => match key {
+                "metadata" | "thinking" => {
+                    let flag = parse_bool(raw_value, key, line_no)?;
+                    if key == "metadata" {
+                        cfg.output.metadata = Some(flag);
+                    } else {
+                        cfg.output.thinking = Some(flag);
                     }
                 }
-                other => return Err(format!("line {line_no}: unknown key `{other}` in [gish]")),
+                "format" => {
+                    let value = parse_string(raw_value)
+                        .ok_or_else(|| format!("line {line_no}: value must be a quoted string"))?;
+                    cfg.output.format = Some(
+                        OutputFormat::from_str(&value)
+                            .map_err(|e| format!("line {line_no}: {e}"))?,
+                    );
+                }
+                "tools" => {
+                    let value = parse_string(raw_value)
+                        .ok_or_else(|| format!("line {line_no}: value must be a quoted string"))?;
+                    cfg.output.tools = Some(
+                        ToolOutputMode::from_str(&value)
+                            .map_err(|e| format!("line {line_no}: {e}"))?,
+                    );
+                }
+                other => return Err(format!("line {line_no}: unknown key `{other}` in [output]")),
             },
         }
     }
     Ok(cfg)
+}
+
+fn parse_bool(raw: &str, key: &str, line_no: usize) -> Result<bool, String> {
+    match raw {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(format!(
+            "line {line_no}: {key} must be `true` or `false`, got `{other}`"
+        )),
+    }
 }
 
 fn strip_comment(line: &str) -> &str {
@@ -418,26 +520,17 @@ pub fn escape_toml_string(value: &str) -> String {
 
 /// Config template written by `gish --init`.
 ///
-/// `[gish]` defaults are written out explicitly because they are gish's own
-/// runtime defaults. `[provider]` values are commented out to signal they are
-/// provider-side options (gish has built-in fallbacks when omitted).
+/// `[runtime]`/`[output]` defaults are written explicitly; `[provider]` options
+/// stay commented out because they are provider-side settings.
 pub fn init_template(shell_path: Option<&str>) -> String {
     let shell_line = match shell_path {
-        Some(path) => format!("shell = \"{}\"", escape_toml_string(path)),
-        None => "shell = \"\"".to_string(),
+        Some(path) => format!("\"{}\"", escape_toml_string(path)),
+        None => "\"\"".to_string(),
     };
     format!(
         r#"# gish configuration (created by `gish --init`)
 
-# gish runtime defaults (explicitly filled in).
-[gish]
-{shell_line}  # shell executable; auto-detected and pinned to an absolute path
-verbose = false                       # print per-turn usage and run summary to stderr
-show_tool_calls = false               # print each model tool call to stderr
-show_tool_results = false             # print each tool result to stderr
-max_turns = 0                         # max provider turns per run; 0 = unlimited
-
-# Provider options: these are provider-side settings, not gish runtime defaults.
+# Provider options: provider-side settings, not gish runtime defaults.
 # gish has built-in fallbacks for base_url/model when omitted; uncomment to override.
 [provider]
 # api_key = "sk-..."                  # required to run the agent; fill it in manually
@@ -445,6 +538,18 @@ max_turns = 0                         # max provider turns per run; 0 = unlimite
 # model = "{DEFAULT_MODEL}"
 # reasoning_effort = "high"           # minimal|low|medium|high|xhigh|max|ultra
 # max_tokens = 4096                   # optional completion token cap
+
+# gish runtime defaults (explicitly filled in).
+[runtime]
+shell = {shell_line}  # shell executable; auto-detected and pinned to an absolute path
+max_turns = 0                         # max provider turns per run; 0 = unlimited
+
+# Output policy defaults (explicitly filled in).
+[output]
+format = "text"                       # text | json
+metadata = false                      # JSON only: include aggregate usage
+tools = "off"                         # off | call_only | all
+thinking = false                      # include model reasoning_content
 "#
     )
 }
@@ -468,7 +573,7 @@ pub fn write_init_template(path: &Path, shell_path: Option<&str>) -> Result<bool
     Ok(true)
 }
 
-/// Persist `shell = "<path>"` under `[gish]` in an existing config file,
+/// Persist `shell = "<path>"` under `[runtime]` in an existing config file,
 /// preserving all other lines, comments and formatting.
 pub fn write_shell_setting(path: &Path, shell_path: &str) -> Result<(), String> {
     let text = std::fs::read_to_string(path)
@@ -476,18 +581,18 @@ pub fn write_shell_setting(path: &Path, shell_path: &str) -> Result<(), String> 
     let new_line = format!("shell = \"{}\"", escape_toml_string(shell_path));
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let mut section: Option<String> = None;
-    let mut gish_header: Option<usize> = None;
+    let mut runtime_header: Option<usize> = None;
     let mut replaced = false;
     for (i, line) in lines.iter_mut().enumerate() {
         let code = strip_comment(line).trim();
         if code.starts_with('[') && code.ends_with(']') {
             section = Some(code[1..code.len() - 1].trim().to_string());
-            if section.as_deref() == Some("gish") {
-                gish_header = Some(i);
+            if section.as_deref() == Some("runtime") {
+                runtime_header = Some(i);
             }
             continue;
         }
-        if section.as_deref() == Some("gish")
+        if section.as_deref() == Some("runtime")
             && let Some((key, _)) = code.split_once('=')
             && key.trim() == "shell"
         {
@@ -497,10 +602,10 @@ pub fn write_shell_setting(path: &Path, shell_path: &str) -> Result<(), String> 
         }
     }
     if !replaced {
-        match gish_header {
+        match runtime_header {
             Some(idx) => lines.insert(idx + 1, new_line),
             None => {
-                lines.push("[gish]".into());
+                lines.push("[runtime]".into());
                 lines.push(new_line);
             }
         }
@@ -581,11 +686,12 @@ mod tests {
         assert_eq!(cfg.provider.reasoning_effort, None);
         assert_eq!(cfg.provider.api_key, None);
         assert_eq!(cfg.provider.max_tokens, None);
-        assert!(!cfg.gish.verbose);
-        assert!(!cfg.gish.show_tool_calls);
-        assert!(!cfg.gish.show_tool_results);
-        assert_eq!(cfg.gish.max_turns, None);
-        assert_eq!(cfg.gish.shell, None);
+        assert_eq!(cfg.runtime.max_turns, None);
+        assert_eq!(cfg.runtime.shell, None);
+        assert_eq!(cfg.output.format, OutputFormat::Text);
+        assert!(!cfg.output.metadata);
+        assert_eq!(cfg.output.tools, ToolOutputMode::Off);
+        assert!(!cfg.output.thinking);
         assert_eq!(loaded.source_file, None);
     }
 
@@ -596,12 +702,12 @@ mod tests {
         let project = dir.join("project.toml");
         fs::write(
             &user,
-            "[provider]\nbase_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\napi_key = \"user-key\"\nmax_tokens = 512\n[gish]\nverbose = true\nshow_tool_calls = true\nmax_turns = 100\nshell = \"user-shell\"\n",
+            "[provider]\nbase_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\napi_key = \"user-key\"\nmax_tokens = 512\n[runtime]\nmax_turns = 100\nshell = \"user-shell\"\n[output]\nformat = \"json\"\nmetadata = true\ntools = \"all\"\nthinking = true\n",
         )
         .unwrap();
         fs::write(
             &project,
-            "[provider]\nmodel = \"project-model\"\napi_key = \"project-key\"\n[gish]\nmax_turns = 0\nshell = \"project-shell\"\n",
+            "[provider]\nmodel = \"project-model\"\napi_key = \"project-key\"\n[runtime]\nmax_turns = 0\nshell = \"project-shell\"\n[output]\ntools = \"call_only\"\n",
         )
         .unwrap();
 
@@ -612,14 +718,12 @@ mod tests {
         assert_eq!(cfg.provider.reasoning_effort.as_deref(), Some("medium"));
         assert_eq!(cfg.provider.api_key.as_deref(), Some("project-key"));
         assert_eq!(cfg.provider.max_tokens, Some(512));
-        assert!(cfg.gish.verbose);
-        assert!(cfg.gish.show_tool_calls);
-        assert!(!cfg.gish.show_tool_results);
-        assert_eq!(
-            cfg.gish.max_turns, None,
-            "project max_turns=0 overrides user limit to unlimited"
-        );
-        assert_eq!(cfg.gish.shell, Some(PathBuf::from("project-shell")));
+        assert_eq!(cfg.runtime.max_turns, None);
+        assert_eq!(cfg.runtime.shell, Some(PathBuf::from("project-shell")));
+        assert_eq!(cfg.output.format, OutputFormat::Json);
+        assert!(cfg.output.metadata);
+        assert_eq!(cfg.output.tools, ToolOutputMode::CallOnly);
+        assert!(cfg.output.thinking);
         assert_eq!(loaded.source_file, Some(project));
         fs::remove_dir_all(dir).unwrap();
     }
@@ -658,18 +762,21 @@ mod tests {
     #[test]
     fn invalid_values_and_keys_are_errors() {
         assert!(parse("[provider]\nmodel = \"ok\"\nunknown = \"x\"\n").is_err());
-        assert!(parse("[gish]\nunknown = \">\"\n").is_err());
+        assert!(parse("[runtime]\nunknown = 1\n").is_err());
+        assert!(parse("[output]\nunknown = true\n").is_err());
+        assert!(parse("[gish]\nshell = \"bash\"\n").is_err()); // legacy section removed
         assert!(parse("[other]\nmodel = \"ok\"\n").is_err());
-        assert!(parse("model = \"ok\"\n").is_err()); // must be inside a section
+        assert!(parse("model = \"ok\"\n").is_err());
         assert!(parse("[provider]\nreasoning_effort = \"extreme\"\n").is_err());
         assert!(parse("[provider]\nmodel = unquoted\n").is_err());
         assert!(parse("[provider]\nbase_url = \"\"\n").is_err());
-        assert!(parse("[gish]\nverbose = maybe\n").is_err());
-        assert!(parse("[gish]\nshell = bash\n").is_err());
+        assert!(parse("[runtime]\nmax_turns = -1\n").is_err());
+        assert!(parse("[runtime]\nmax_turns = \"10\"\n").is_err());
+        assert!(parse("[output]\nformat = \"xml\"\n").is_err());
+        assert!(parse("[output]\ntools = \"call\"\n").is_err());
+        assert!(parse("[output]\nthinking = maybe\n").is_err());
         assert!(parse("[provider]\nmax_tokens = 0\n").is_err());
         assert!(parse("[provider]\nmax_tokens = \"10\"\n").is_err());
-        assert!(parse("[gish]\nmax_turns = -1\n").is_err());
-        assert!(parse("[gish]\nmax_turns = \"10\"\n").is_err());
         assert!(parse("just garbage\n").is_err());
         assert!(parse("[provider\nmodel = \"x\"\n").is_err());
     }
@@ -684,26 +791,34 @@ mod tests {
 
     #[test]
     fn max_turns_parses_positive_and_zero_unlimited() {
-        let cfg = parse("[gish]\nmax_turns = 100\n").unwrap();
-        assert_eq!(cfg.gish.max_turns, Some(Some(100)));
-        let cfg = parse("[gish]\nmax_turns = 0\n").unwrap();
-        assert_eq!(cfg.gish.max_turns, Some(None));
-        let cfg = parse("[gish]\n").unwrap();
-        assert_eq!(cfg.gish.max_turns, None);
+        let cfg = parse("[runtime]\nmax_turns = 100\n").unwrap();
+        assert_eq!(cfg.runtime.max_turns, Some(Some(100)));
+        let cfg = parse("[runtime]\nmax_turns = 0\n").unwrap();
+        assert_eq!(cfg.runtime.max_turns, Some(None));
+        let cfg = parse("[runtime]\n").unwrap();
+        assert_eq!(cfg.runtime.max_turns, None);
     }
 
     #[test]
-    fn verbose_display_flags_and_max_tokens_parse() {
+    fn output_section_parses() {
         let cfg = parse(
-            "[gish]\nverbose = true\nshow_tool_calls = true\nshow_tool_results = false\n[provider]\nmax_tokens = 2048\n",
+            "[output]\nformat = \"json\"\nmetadata = true\ntools = \"call_only\"\nthinking = true\n",
         )
         .unwrap();
-        assert_eq!(cfg.gish.verbose, Some(true));
-        assert_eq!(cfg.gish.show_tool_calls, Some(true));
-        assert_eq!(cfg.gish.show_tool_results, Some(false));
-        assert_eq!(cfg.provider.max_tokens, Some(2048));
-        let cfg = parse("[gish]\nverbose = false\n").unwrap();
-        assert_eq!(cfg.gish.verbose, Some(false));
+        assert_eq!(cfg.output.format, Some(OutputFormat::Json));
+        assert_eq!(cfg.output.metadata, Some(true));
+        assert_eq!(cfg.output.tools, Some(ToolOutputMode::CallOnly));
+        assert_eq!(cfg.output.thinking, Some(true));
+        let cfg = parse(
+            "[output]\nformat = \"text\"\nmetadata = false\ntools = \"off\"\nthinking = false\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.output.format, Some(OutputFormat::Text));
+        assert_eq!(cfg.output.metadata, Some(false));
+        assert_eq!(cfg.output.tools, Some(ToolOutputMode::Off));
+        assert_eq!(cfg.output.thinking, Some(false));
+        let cfg = parse("[output]\ntools = \"all\"\n").unwrap();
+        assert_eq!(cfg.output.tools, Some(ToolOutputMode::All));
     }
 
     #[test]
@@ -716,16 +831,17 @@ mod tests {
     fn init_template_is_validation_safe() {
         let text = init_template(Some(r"C:\Program Files\PowerShell\7\pwsh.exe"));
         let cfg = parse(&text).unwrap();
-        // [gish] defaults are active and explicit.
-        assert_eq!(cfg.gish.verbose, Some(false));
-        assert_eq!(cfg.gish.show_tool_calls, Some(false));
-        assert_eq!(cfg.gish.show_tool_results, Some(false));
-        assert_eq!(cfg.gish.max_turns, Some(None));
+        // [runtime]/[output] defaults are active and explicit.
+        assert_eq!(cfg.runtime.max_turns, Some(None));
         assert_eq!(
-            cfg.gish.shell.as_deref(),
+            cfg.runtime.shell.as_deref(),
             Some(r"C:\Program Files\PowerShell\7\pwsh.exe")
         );
-        // [provider] defaults are commented out (except api_key only when supplied).
+        assert_eq!(cfg.output.format, Some(OutputFormat::Text));
+        assert_eq!(cfg.output.metadata, Some(false));
+        assert_eq!(cfg.output.tools, Some(ToolOutputMode::Off));
+        assert_eq!(cfg.output.thinking, Some(false));
+        // [provider] defaults are commented out.
         assert_eq!(cfg.provider.api_key, None);
         assert_eq!(cfg.provider.base_url, None);
         assert_eq!(cfg.provider.model, None);
@@ -733,7 +849,7 @@ mod tests {
         assert_eq!(cfg.provider.max_tokens, None);
 
         let cfg = parse(&init_template(None)).unwrap();
-        assert_eq!(cfg.gish.shell, None);
+        assert_eq!(cfg.runtime.shell, None);
     }
 
     #[test]
@@ -743,55 +859,58 @@ mod tests {
         assert!(write_init_template(&path, Some("/bin/sh")).unwrap());
         let content = fs::read_to_string(&path).unwrap();
         assert!(content.contains("[provider]"));
-        assert!(content.contains("[gish]"));
+        assert!(content.contains("[runtime]"));
+        assert!(content.contains("[output]"));
         assert!(content.contains("# api_key = \"sk-...\""));
         assert!(content.contains("shell = \"/bin/sh\""));
-        assert!(content.contains("verbose = false"));
-        assert!(content.contains("show_tool_calls = false"));
-        assert!(content.contains("show_tool_results = false"));
+        assert!(content.contains("max_turns = 0"));
+        assert!(content.contains("format = \"text\""));
+        assert!(content.contains("metadata = false"));
+        assert!(content.contains("tools = \"off\""));
+        assert!(content.contains("thinking = false"));
         assert!(!write_init_template(&path, Some("/bin/zsh")).unwrap());
         assert_eq!(fs::read_to_string(&path).unwrap(), content);
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn write_shell_setting_replaces_or_inserts_and_escapes() {
+    fn write_shell_setting_targets_runtime_and_escapes() {
         let dir = temp_dir("write-shell");
         let path = dir.join("gish.toml");
         fs::write(
             &path,
-            "# keep me\n[provider]\nmodel = \"m\"\n\n[gish]\nverbose = true\nshell = \"bash\"\n# tail\n",
+            "# keep me\n[provider]\nmodel = \"m\"\n\n[runtime]\nmax_turns = 100\nshell = \"bash\"\n# tail\n\n[output]\nformat = \"text\"\n",
         )
         .unwrap();
         write_shell_setting(&path, r"C:\Program Files\Git\bin\bash.exe").unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("# keep me"));
-        assert!(text.contains("verbose = true"));
+        assert!(text.contains("max_turns = 100"));
         assert!(text.contains("# tail"));
+        assert!(text.contains("[output]"));
         assert!(text.contains(r#"shell = "C:\\Program Files\\Git\\bin\\bash.exe""#));
         let cfg = parse(&text).unwrap();
         assert_eq!(
-            cfg.gish.shell.as_deref(),
+            cfg.runtime.shell.as_deref(),
             Some(r"C:\Program Files\Git\bin\bash.exe")
         );
 
-        // Insert when [gish] exists without shell.
+        // Insert when [runtime] exists without shell.
         fs::write(
             &path,
-            "[gish]\nverbose = false\n[provider]\nmodel = \"m\"\n",
+            "[runtime]\nmax_turns = 0\n[provider]\nmodel = \"m\"\n",
         )
         .unwrap();
         write_shell_setting(&path, "/bin/bash").unwrap();
-        let text = fs::read_to_string(&path).unwrap();
-        let cfg = parse(&text).unwrap();
-        assert_eq!(cfg.gish.shell.as_deref(), Some("/bin/bash"));
-        assert_eq!(cfg.gish.verbose, Some(false));
+        let cfg = parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(cfg.runtime.shell.as_deref(), Some("/bin/bash"));
+        assert_eq!(cfg.runtime.max_turns, Some(None));
 
-        // Append a [gish] section when missing.
+        // Append a [runtime] section when missing.
         fs::write(&path, "[provider]\nmodel = \"m\"\n").unwrap();
         write_shell_setting(&path, "/bin/bash").unwrap();
         let cfg = parse(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(cfg.gish.shell.as_deref(), Some("/bin/bash"));
+        assert_eq!(cfg.runtime.shell.as_deref(), Some("/bin/bash"));
         fs::remove_dir_all(dir).unwrap();
     }
 

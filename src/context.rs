@@ -67,6 +67,7 @@ fn parse_internal(text: &str) -> Result<Parsed, String> {
     let mut entries: Vec<Entry> = Vec::new();
     let mut warnings = Vec::new();
     let mut first_seen = false;
+    let mut removed_invalid = false;
 
     for (idx, raw) in text.lines().enumerate() {
         let line_no = idx + 1;
@@ -79,7 +80,8 @@ fn parse_internal(text: &str) -> Result<Parsed, String> {
                 if !first_seen {
                     return Err(format!("line {line_no}: invalid system message: {e}"));
                 }
-                warnings.push(format!("line {line_no}: invalid JSON ({e}); skipped"));
+                removed_invalid = true;
+                warnings.push(format!("line {line_no}: removed invalid JSON line ({e})"));
                 continue;
             }
         };
@@ -117,7 +119,8 @@ fn parse_internal(text: &str) -> Result<Parsed, String> {
         return Err("context file is empty; first line must be a system message".into());
     }
 
-    let (kept, repaired) = repair_tool_pairing(entries, &mut warnings);
+    let (kept, tool_repaired) = repair_tool_pairing(entries, &mut warnings);
+    let repaired = removed_invalid || tool_repaired;
     let messages = kept.iter().map(|e| e.msg.clone()).collect();
     let kept_lines = kept
         .iter()
@@ -419,7 +422,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_json_line_skipped_with_warning() {
+    fn invalid_json_line_removed_with_warning() {
         let text = format!(
             "{}\n{{broken\n{}\n",
             system_line(),
@@ -429,7 +432,30 @@ mod tests {
         assert_eq!(loaded.messages.len(), 2);
         assert_eq!(loaded.messages[1].role, "user");
         assert!(loaded.warnings[0].contains("line 2"));
-        assert!(loaded.warnings[0].contains("skipped"));
+        assert!(loaded.warnings[0].contains("removed invalid JSON"));
+
+        // File-backed load removes the invalid line and rewrites the file.
+        let path = temp_file("invalid-line-rewrite");
+        fs::write(&path, &text).unwrap();
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.warnings.len(), 1);
+        let repaired = fs::read_to_string(&path).unwrap();
+        assert_eq!(repaired.lines().count(), 2);
+        assert!(!repaired.contains("{broken"));
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn unknown_role_is_preserved_for_api_error() {
+        let text = format!(
+            "{}\n{}\n",
+            system_line(),
+            r#"{"role":"weird_role","content":"x"}"#
+        );
+        let loaded = parse(&text).unwrap();
+        assert_eq!(loaded.messages.len(), 2);
+        assert_eq!(loaded.messages[1].role, "weird_role");
+        assert!(loaded.warnings.is_empty());
     }
 
     #[test]

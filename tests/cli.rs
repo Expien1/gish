@@ -75,11 +75,15 @@ fn init_defaults_to_gish_jsonl_and_refuses_overwrite() {
     let cfg_path = dir.join("gish.toml");
     let cfg_text = fs::read_to_string(&cfg_path).unwrap();
     assert!(cfg_text.contains("[provider]"));
-    assert!(cfg_text.contains("[gish]"));
-    // gish's own defaults are active; provider options are commented out.
-    assert!(cfg_text.contains("verbose = false"));
-    assert!(cfg_text.contains("show_tool_calls = false"));
-    assert!(cfg_text.contains("show_tool_results = false"));
+    assert!(cfg_text.contains("[runtime]"));
+    assert!(cfg_text.contains("[output]"));
+    assert!(!cfg_text.contains("[gish]"));
+    // gish's own runtime/output defaults are active; provider options are commented out.
+    assert!(cfg_text.contains("max_turns = 0"));
+    assert!(cfg_text.contains("format = \"text\""));
+    assert!(cfg_text.contains("metadata = false"));
+    assert!(cfg_text.contains("tools = \"off\""));
+    assert!(cfg_text.contains("thinking = false"));
     assert!(cfg_text.contains("# api_key = \"sk-...\""));
     assert!(cfg_text.contains("# base_url = \"https://api.deepseek.com\""));
     assert!(cfg_text.contains("# model = \"deepseek-flash\""));
@@ -303,35 +307,63 @@ fn broken_tool_pairing_is_repaired_on_load() {
 #[test]
 fn json_mode_errors_no_pending_and_conflicts() {
     let dir = temp_dir("json-cli");
-    // --json with --version is rejected with JSON error on stdout.
+    // --json with --version is rejected; errors stay on stderr, stdout is empty.
     let out = gish(&["--json", "--version"], &dir);
     assert_eq!(out.status.code(), Some(2));
-    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["error"]["type"], "usage");
-    assert!(
-        report["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("--json")
-    );
+    assert!(stdout(&out).is_empty());
+    assert!(stderr(&out).contains("--json cannot be combined"));
 
-    // No pending input with --json still emits a JSON report and exits 0.
+    // No pending input with --json emits {"messages":[]} (no usage without metadata).
     assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
     let out = gish(&["-j"], &dir);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(report["content"].is_null());
-    assert!(report["error"].is_null());
-    for key in ["responses", "messages", "tool_results"] {
-        assert_eq!(report[key].as_array().unwrap().len(), 0);
-    }
+    let obj = report.as_object().unwrap();
+    assert_eq!(obj.len(), 1);
+    assert_eq!(report["messages"].as_array().unwrap().len(), 0);
 
-    // Missing api_key yields a JSON error envelope on stdout and exit 2.
+    // Missing api_key: stderr only, stdout stays empty, exit 2.
     let out = gish(&["--json", "hello"], &dir);
     assert_eq!(out.status.code(), Some(2));
-    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(report["error"]["type"], "config");
-    assert_eq!(report["error"]["message"], "api_key not set in config");
+    assert!(stdout(&out).is_empty());
     assert!(stderr(&out).contains("api_key not set in config"));
+
+    // --show-metadata without JSON format is a usage error.
+    let out = gish(&["--show-metadata"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stdout(&out).is_empty());
+    assert!(stderr(&out).contains("--show-metadata requires JSON output"));
+
+    // Invalid --show-tools value is rejected by CLI parsing.
+    let out = gish(&["--show-tools", "call"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stdout(&out).is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn config_output_format_and_metadata_validation() {
+    let dir = temp_dir("outcfg");
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    fs::write(
+        dir.join("gish.toml"),
+        "[output]\nformat = \"json\"\nmetadata = true\n",
+    )
+    .unwrap();
+    let out = gish(&[], &dir);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["messages"].as_array().unwrap().len(), 0);
+    assert!(report["usage"].is_null());
+
+    // metadata=true with text format is rejected before running.
+    fs::write(
+        dir.join("gish.toml"),
+        "[output]\nformat = \"text\"\nmetadata = true\n",
+    )
+    .unwrap();
+    let out = gish(&[], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("--show-metadata requires JSON output"));
     fs::remove_dir_all(dir).unwrap();
 }

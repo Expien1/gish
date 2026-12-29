@@ -14,11 +14,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use argh::FromArgs;
-use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::agent_loop::{RunData, ToolRecord};
-use crate::config::Config;
+use crate::agent_loop::{JsonCollector, OutputOptions};
+use crate::config::{Config, OutputFormat, ToolOutputMode};
 use crate::provider::ProviderError;
 use crate::provider::openai_compat::OpenAiCompat;
 use crate::shell::ShellKind;
@@ -45,87 +44,41 @@ struct Args {
     /// print version and exit
     #[argh(switch, short = 'V')]
     version: bool,
-    /// print per-turn usage and run summary to stderr
-    #[argh(switch, short = 'v')]
-    verbose: bool,
-    /// print each model tool call to stderr
-    #[argh(switch)]
-    show_tool_calls: bool,
-    /// print each tool result to stderr
-    #[argh(switch)]
-    show_tool_results: bool,
-    /// output one complete JSON object to stdout instead of plain final text
+    /// output JSON (equivalent to [output] format = "json")
     #[argh(switch, short = 'j')]
     json: bool,
+    /// JSON only: include aggregate usage (tokens/cache)
+    #[argh(switch)]
+    show_metadata: bool,
+    /// tool output: off, call_only, or all
+    #[argh(option)]
+    show_tools: Option<ToolOutputMode>,
+    /// include model reasoning_content in output
+    #[argh(switch)]
+    show_thinking: bool,
     /// user input: literal text or path to an existing file (joined with spaces)
     #[argh(positional)]
     message: Vec<String>,
 }
 
-/// Error carrying the exit code and JSON error kind while keeping the exact
-/// stderr message used by the CLI.
+/// Error carrying an exit code while keeping the exact CLI stderr message.
 #[derive(Debug)]
 struct UiError {
     exit: u8,
-    kind: &'static str,
     message: String,
 }
 
 impl UiError {
-    fn new(exit: u8, kind: &'static str, message: impl Into<String>) -> Self {
+    fn new(exit: u8, message: impl Into<String>) -> Self {
         Self {
             exit,
-            kind,
             message: message.into(),
         }
     }
 }
 
-#[derive(Serialize)]
-struct JsonReport<'a> {
-    content: Option<&'a str>,
-    responses: &'a [Value],
-    messages: &'a [Message],
-    tool_results: &'a [ToolRecord],
-    error: Option<Value>,
-}
-
-fn json_error(kind: &str, message: &str, status: Option<u16>, body: Option<&str>) -> Value {
-    let mut map = serde_json::Map::new();
-    map.insert("type".into(), Value::String(kind.into()));
-    map.insert("message".into(), Value::String(message.into()));
-    if let Some(status) = status {
-        map.insert("status".into(), Value::from(status));
-    }
-    if let Some(body) = body {
-        map.insert("body".into(), Value::String(body.into()));
-    }
-    Value::Object(map)
-}
-
-fn print_json_report(content: Option<&str>, data: &RunData, error: Option<Value>) {
-    let report = JsonReport {
-        content,
-        responses: &data.responses,
-        messages: &data.messages,
-        tool_results: &data.tool_results,
-        error,
-    };
-    match serde_json::to_string(&report) {
-        Ok(text) => println!("{text}"),
-        Err(e) => eprintln!("gish: cannot serialize JSON output: {e}"),
-    }
-}
-
-fn fail(json: bool, err: UiError) -> ExitCode {
+fn fail(err: UiError) -> ExitCode {
     eprintln!("gish: {}", err.message);
-    if json {
-        print_json_report(
-            None,
-            &RunData::default(),
-            Some(json_error(err.kind, &err.message, None, None)),
-        );
-    }
     ExitCode::from(err.exit)
 }
 
@@ -154,14 +107,10 @@ fn main() -> ExitCode {
     };
 
     if args.json && (args.init || args.version) {
-        return fail(
-            true,
-            UiError::new(
-                2,
-                "usage",
-                "--json cannot be combined with --init or --version",
-            ),
-        );
+        return fail(UiError::new(
+            2,
+            "--json cannot be combined with --init or --version",
+        ));
     }
 
     if args.version {
@@ -212,37 +161,38 @@ fn main() -> ExitCode {
     let loaded_cfg = match config::resolve(args.config.as_deref()) {
         Ok(c) => c,
         Err(e) => {
-            return fail(
-                args.json,
-                UiError::new(2, "config", format!("invalid configuration: {e}")),
-            );
+            return fail(UiError::new(2, format!("invalid configuration: {e}")));
         }
     };
     let cfg = &loaded_cfg.config;
 
     if !context_path.is_file() {
-        return fail(
-            args.json,
-            UiError::new(
-                2,
-                "config",
-                format!(
-                    "context file not found: {}; run `gish --init` (or `gish --init --context-jsonl <path>`) first",
-                    context_path.display()
-                ),
+        return fail(UiError::new(
+            2,
+            format!(
+                "context file not found: {}; run `gish --init` (or `gish --init --context-jsonl <path>`) first",
+                context_path.display()
             ),
-        );
+        ));
     }
 
-    let display = agent_loop::DisplayOptions {
-        verbose: args.verbose || cfg.gish.verbose,
-        show_tool_calls: args.show_tool_calls || cfg.gish.show_tool_calls,
-        show_tool_results: args.show_tool_results || cfg.gish.show_tool_results,
+    let output = OutputOptions {
+        json: args.json || cfg.output.format == OutputFormat::Json,
+        tools: args.show_tools.unwrap_or(cfg.output.tools),
+        thinking: args.show_thinking || cfg.output.thinking,
     };
+    let metadata = args.show_metadata || cfg.output.metadata;
+    if metadata && !output.json {
+        return fail(UiError::new(
+            2,
+            "--show-metadata requires JSON output (--json or [output] format = \"json\")",
+        ));
+    }
+
     match gather_input(&args) {
-        Ok(Some(text)) => run_with_new_input(&context_path, &loaded_cfg, &text, display, args.json),
-        Ok(None) => run_with_pending_input(&context_path, &loaded_cfg, display, args.json),
-        Err(err) => fail(args.json, err),
+        Ok(Some(text)) => run_with_new_input(&context_path, &loaded_cfg, &text, output, metadata),
+        Ok(None) => run_with_pending_input(&context_path, &loaded_cfg, output, metadata),
+        Err(err) => fail(err),
     }
 }
 
@@ -252,16 +202,13 @@ fn resolve_input_arg(raw: &str) -> Result<String, UiError> {
     let path = Path::new(raw);
     if path.is_file() {
         std::fs::read_to_string(path)
-            .map_err(|e| UiError::new(1, "runtime", format!("cannot read {}: {e}", path.display())))
+            .map_err(|e| UiError::new(1, format!("cannot read {}: {e}", path.display())))
     } else {
         Ok(raw.to_string())
     }
 }
 
 /// Collect text from `--input`, positional args, or piped stdin.
-///
-/// Returns `Ok(None)` when none was provided, or an error when more than one
-/// source is present or a file cannot be read.
 fn gather_input(args: &Args) -> Result<Option<String>, UiError> {
     let mut sources: Vec<String> = Vec::new();
 
@@ -276,7 +223,7 @@ fn gather_input(args: &Args) -> Result<Option<String>, UiError> {
         let mut text = String::new();
         std::io::stdin()
             .read_to_string(&mut text)
-            .map_err(|e| UiError::new(1, "runtime", format!("cannot read stdin: {e}")))?;
+            .map_err(|e| UiError::new(1, format!("cannot read stdin: {e}")))?;
         if !text.is_empty() {
             sources.push(text);
         }
@@ -287,7 +234,6 @@ fn gather_input(args: &Args) -> Result<Option<String>, UiError> {
         1 => Ok(sources.pop()),
         _ => Err(UiError::new(
             2,
-            "input",
             "multiple input sources provided; provide exactly one of --input, positional argument, or stdin",
         )),
     }
@@ -296,14 +242,14 @@ fn gather_input(args: &Args) -> Result<Option<String>, UiError> {
 fn resolve_shell_and_persist(loaded: &config::LoadedConfig) -> Result<ShellKind, UiError> {
     let configured = loaded
         .config
-        .gish
+        .runtime
         .shell
         .as_deref()
         .map(|p| p.to_string_lossy().into_owned());
     let shell = shell::resolve(configured.as_deref())
-        .map_err(|e| UiError::new(2, "config", format!("invalid configuration: {e}")))?;
+        .map_err(|e| UiError::new(2, format!("invalid configuration: {e}")))?;
     let resolved_str = shell.path.to_string_lossy().into_owned();
-    let needs_write = match &loaded.config.gish.shell {
+    let needs_write = match &loaded.config.runtime.shell {
         Some(existing) => existing.as_path() != shell.path.as_path(),
         None => true,
     };
@@ -323,41 +269,33 @@ fn run_with_new_input(
     context_path: &Path,
     loaded: &config::LoadedConfig,
     text: &str,
-    display: agent_loop::DisplayOptions,
-    json: bool,
+    output: OutputOptions,
+    metadata: bool,
 ) -> ExitCode {
     let cfg = &loaded.config;
     let Some(api_key) = require_api_key(cfg) else {
-        return fail(json, UiError::new(2, "config", "api_key not set in config"));
+        return fail(UiError::new(2, "api_key not set in config"));
     };
     let shell = match resolve_shell_and_persist(loaded) {
         Ok(s) => s,
-        Err(err) => return fail(json, err),
+        Err(err) => return fail(err),
     };
     if let Err(e) = context::append(context_path, &Message::user(text)) {
-        return fail(json, UiError::new(1, "runtime", e));
+        return fail(UiError::new(1, e));
     }
-    run_agent(
-        context_path,
-        cfg,
-        &shell,
-        api_key,
-        display,
-        json,
-        Some(text),
-    )
+    run_agent(context_path, cfg, &shell, api_key, output, metadata)
 }
 
 fn run_with_pending_input(
     context_path: &Path,
     loaded: &config::LoadedConfig,
-    display: agent_loop::DisplayOptions,
-    json: bool,
+    output: OutputOptions,
+    metadata: bool,
 ) -> ExitCode {
     let cfg = &loaded.config;
     let loaded_ctx = match context::load(context_path) {
         Ok(l) => l,
-        Err(e) => return fail(json, UiError::new(1, "runtime", e)),
+        Err(e) => return fail(UiError::new(1, e)),
     };
     for warning in &loaded_ctx.warnings {
         eprintln!("gish: {warning}");
@@ -371,19 +309,19 @@ fn run_with_pending_input(
         eprintln!(
             "gish: no pending user input. Append a user message to the context file, or provide input via --input, positional argument, or stdin."
         );
-        if json {
-            print_json_report(None, &RunData::default(), None);
+        if output.json {
+            print_json_output(&JsonCollector::default(), metadata);
         }
         return ExitCode::SUCCESS;
     }
     let Some(api_key) = require_api_key(cfg) else {
-        return fail(json, UiError::new(2, "config", "api_key not set in config"));
+        return fail(UiError::new(2, "api_key not set in config"));
     };
     let shell = match resolve_shell_and_persist(loaded) {
         Ok(s) => s,
-        Err(err) => return fail(json, err),
+        Err(err) => return fail(err),
     };
-    run_agent(context_path, cfg, &shell, api_key, display, json, None)
+    run_agent(context_path, cfg, &shell, api_key, output, metadata)
 }
 
 fn require_api_key(cfg: &Config) -> Option<String> {
@@ -395,25 +333,57 @@ fn require_api_key(cfg: &Config) -> Option<String> {
         .map(str::to_string)
 }
 
+fn usage_value(c: &JsonCollector) -> Value {
+    let mut map = Map::new();
+    if let Some(v) = c.prompt_tokens {
+        map.insert("prompt_tokens".into(), Value::from(v));
+    }
+    if let Some(v) = c.completion_tokens {
+        map.insert("completion_tokens".into(), Value::from(v));
+    }
+    if let Some(v) = c.cache_hit_tokens {
+        map.insert("prompt_cache_hit_tokens".into(), Value::from(v));
+    }
+    if let Some(v) = c.cache_miss_tokens {
+        map.insert("prompt_cache_miss_tokens".into(), Value::from(v));
+    }
+    if map.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(map)
+    }
+}
+
+fn print_json_output(collector: &JsonCollector, metadata: bool) {
+    let mut map = Map::new();
+    let messages =
+        serde_json::to_value(&collector.messages).unwrap_or_else(|_| Value::Array(vec![]));
+    map.insert("messages".into(), messages);
+    if metadata {
+        map.insert("usage".into(), usage_value(collector));
+    }
+    println!("{}", Value::Object(map));
+}
+
 fn run_agent(
     context_path: &Path,
     cfg: &Config,
     shell: &ShellKind,
     api_key: String,
-    display: agent_loop::DisplayOptions,
-    json: bool,
-    new_user: Option<&str>,
+    output: OutputOptions,
+    metadata: bool,
 ) -> ExitCode {
     let provider = OpenAiCompat::new(cfg.provider.base_url.clone(), api_key);
-    let mut data = RunData::default();
-    if let Some(text) = new_user {
-        data.messages.push(Message::user(text));
-    }
-    let collector = if json { Some(&mut data) } else { None };
-    match agent_loop::run(&provider, context_path, cfg, shell, display, collector) {
+    let mut collector = JsonCollector::default();
+    let collector_opt = if output.json {
+        Some(&mut collector)
+    } else {
+        None
+    };
+    match agent_loop::run(&provider, context_path, cfg, shell, output, collector_opt) {
         Ok(agent_loop::Outcome::Final(text)) => {
-            if json {
-                print_json_report(Some(&text), &data, None);
+            if output.json {
+                print_json_output(&collector, metadata);
             } else {
                 print!("{text}");
                 if !text.ends_with('\n') {
@@ -423,59 +393,20 @@ fn run_agent(
             ExitCode::SUCCESS
         }
         Ok(agent_loop::Outcome::MaxTurns) => {
-            if json {
-                print_json_report(
-                    None,
-                    &data,
-                    Some(json_error(
-                        "max_turns",
-                        "MAX_TURNS reached without final answer",
-                        None,
-                        None,
-                    )),
-                );
+            if output.json {
+                print_json_output(&collector, metadata);
             }
             ExitCode::from(3)
         }
         Err(e) => {
             if let Some(provider_error) = e.downcast_ref::<ProviderError>() {
                 eprintln!("gish: {provider_error}");
-                let (exit, err) = match provider_error {
-                    ProviderError::Http { status, body } => (
-                        4u8,
-                        json_error(
-                            "http",
-                            &format!("provider returned HTTP {status}"),
-                            Some(*status),
-                            Some(body),
-                        ),
-                    ),
-                    ProviderError::Parse { message, body } => (
-                        1u8,
-                        json_error(
-                            "parse",
-                            &format!("invalid provider response: {message}"),
-                            None,
-                            Some(body),
-                        ),
-                    ),
-                    ProviderError::Transport(message) => {
-                        (1u8, json_error("transport", message, None, None))
-                    }
-                };
-                if json {
-                    print_json_report(None, &data, Some(err));
+                match provider_error {
+                    ProviderError::Http { .. } => ExitCode::from(4),
+                    ProviderError::Parse { .. } | ProviderError::Transport(_) => ExitCode::from(1),
                 }
-                ExitCode::from(exit)
             } else {
                 eprintln!("gish: {e}");
-                if json {
-                    print_json_report(
-                        None,
-                        &data,
-                        Some(json_error("runtime", &e.to_string(), None, None)),
-                    );
-                }
                 ExitCode::from(1)
             }
         }

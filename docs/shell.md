@@ -41,7 +41,7 @@ stdout:
 
 ## Shell 解析与配置
 
-- `[gish] shell`（见 [config.md](config.md)）可指定 shell 路径或 PATH 中的名称；不填时自动探测：Unix 读取 `$SHELL`（失败则 PATH 中 `bash`），Windows 查找 `pwsh` → `powershell.exe` → 系统目录 PowerShell。
+- `[runtime] shell`（见 [config.md](config.md)）可指定 shell 路径或 PATH 中的名称；不填时自动探测：Unix 读取 `$SHELL`（失败则 PATH 中 `bash`），Windows 查找 `pwsh` → `powershell.exe` → 系统目录 PowerShell。
 - 解析结果统一为**绝对路径 + 类型**，按类型构造命令：
   - `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash`：`<path> -c <command>`
   - `pwsh`：`<path> -NoLogo -NoProfile -NonInteractive -Command <command>`

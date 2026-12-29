@@ -7,7 +7,7 @@
 - 第 1 行必须是 `role: "system"` 的 JSON 对象；`gish --init` 写入极简模板，用户可自由编辑。
 - 第 2..N 行按时间顺序追加 `user` / `assistant` / `tool` 消息，gish 按行序原样作为 `messages` 发送。
 - 非第一行的 `system` 消息在加载时被忽略，stderr 警告：`gish: system message at line N ignored; system must be first line`。
-- 非首行非法 JSON 会跳过该行并警告；首行缺失、首行非法或首行不是 system 则报错退出（退出码 1）。
+- 首行之后的非法 JSON 行会被删除并原子写回文件，stderr 通知行号与原因；首行缺失、首行非法或首行不是 system 则报错退出（退出码 1，不修改文件）。
 - 空行被忽略。
 
 ## 消息字段
@@ -28,18 +28,22 @@
 - 追加时若原文件末尾缺少换行会先补换行，然后写入一行紧凑 JSON 并 `sync_all`。
 - 工具 schema 硬编码在 [openai_compat.rs](../src/provider/openai_compat.rs)，不进入 JSONL，用户无法通过编辑上下文扩大模型能力。
 
-## 工具调用配对的自动修复
+## 上下文自动修复（删除优先）
 
-加载 context（每次运行开始及循环内每轮重载）时，gish 会校验 `assistant.tool_calls` 与 `tool` 消息的配对；只要任意一半缺失，就自动删除另一半并把修复后的文件原子写回磁盘，同时在 stderr 逐条警告：
+加载 context（每次运行开始及循环内每轮重载）时，gish 只删除**确定不可用**的内容，并把修复后的文件原子写回（保留未改动行的原始文本与格式），在 stderr 逐条通知删除了什么。无法通过删减修复的问题直接报错，不做猜测性删除。
 
-| 情况 | 修复行为 | 警告示例 |
+| 情况 | 处理 | 警告/结果示例 |
 |---|---|---|
+| 首行缺失、首行非法 JSON、首行不是 `system` | **报错退出**，不修改文件 | `line 1: first line must be a system message...` |
+| 第 1 行之后的非法 JSON / 无法解析为 message 的行 | 删除该行并写回 | `line 4: removed invalid JSON line (...)` |
 | `tool` 消息前没有包含其 `tool_call_id` 的 assistant `tool_calls` | 删除该 `tool` 行 | `line 3: dropped orphan tool message (tool_call_id \`call_x\`)` |
 | assistant 某个 `tool_call` 之后没有对应的 `tool` 响应 | 删除该 `tool_call`；若 assistant 因此没有任何 `tool_calls`：有非空 `content` 则保留为纯文本 assistant，否则删除该 assistant 行 | `line 3: dropped tool_call \`call_x\` (no matching tool message)` / `line 3: dropped assistant tool-call message (no matching tool responses)` |
 | assistant 有多个 `tool_calls`，只匹配到一部分 | 保留匹配成功的 `tool_call` 及其 `tool` 消息，其余 `tool_call` 与孤儿 `tool` 一并删除 | 同上 |
-| 配对完整 | 不改动文件（保留原始行文本与格式） | 无 |
+| 非第一行的 `system` 消息 | 保持忽略该行并警告（不发送、不删文件行） | `line N: system message at line N ignored; system must be first line` |
+| **未知 `role`** 或其他不确定 API 是否接受的语义问题 | **不修复、不删除**，原样发送给 API，由 API 报错（退出码 4） | provider 返回的错误写 stderr |
+| 配对完整 / 正常行 | 不改动文件（保留原始行文本与格式） | 无 |
 
-修复是幂等的：修复后文件再加载不会产生新的警告。被跳过但仍留在文件中的非法 JSON 行不会被此机制改写。
+修复是幂等的：修复后文件再加载不会产生新的警告。空行会被忽略（不写回）。
 
 ## System 哈希检查
 

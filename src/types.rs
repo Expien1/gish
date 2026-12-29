@@ -162,8 +162,6 @@ pub struct ShellOutput {
     pub duration_s: f64,
     /// Path to the full, untruncated output if truncation occurred.
     pub full_output_path: Option<PathBuf>,
-    /// Full, untruncated output when truncation occurred (for JSON output).
-    pub full_output: Option<String>,
 }
 
 impl ShellOutput {

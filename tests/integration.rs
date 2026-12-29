@@ -59,9 +59,9 @@ fn full_shell_tool_loop() {
     text.push_str("{\"role\":\"user\",\"content\":\"列出当前目录的 .rs 文件\"}\n");
     fs::write(&ctx, text).unwrap();
 
-    // No CLI context path: default gish.jsonl is read.
+    // No CLI context path: default gish.jsonl is read. Use JSON + metadata.
     let out = Command::new(env!("CARGO_BIN_EXE_gish"))
-        .args(["--verbose"])
+        .args(["--json", "--show-metadata", "--show-tools", "all"])
         .current_dir(&dir)
         .env_remove("DEEPSEEK_API_KEY")
         .env("XDG_CONFIG_HOME", dir.join("xdg-empty"))

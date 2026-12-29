@@ -1,66 +1,60 @@
-# `--json` 输出
+# JSON 输出格式
 
-`-j/--json` 让 gish 完整执行正常流程（输入、配置、shell、agent loop、JSONL 追加、自动修复、轮数上限、退出码全部不变），但 stdout 只输出**一份紧凑 JSON 对象**（末尾换行），而不是最终文本。诊断、警告、进度、人类可读错误仍写 stderr。与 `--init`/`--version` 同时使用会以退出码 2 报错。
+`-j/--json`（或 `[output] format = "json"`）让 gish 完整执行正常流程（输入、配置、shell、agent loop、JSONL 追加、自动修复、轮数上限、退出码都不变），但 **stdout 在运行正常结束（得到最终回答，或达到配置的 `max_turns`）时输出一份紧凑 JSON 对象**，而不是纯文本。错误一律写 stderr，stdout 不输出错误对象；`--json` 与 `--init`/`--version` 互斥（退出 2）。
 
-## 结构
+## 结构（尽量贴近 OpenAI 原生消息格式）
 
 ```json
 {
-  "content": "最终回答文本，或 null",
-  "responses": [ /* 每轮 /chat/completions 返回的完整原始响应对象 */ ],
-  "messages": [ /* 本次运行新增到上下文的 OpenAI 格式消息 */ ],
-  "tool_results": [ /* 每次工具执行的完整记录，含未截断输出 */ ],
-  "error": null
+  "messages": [
+    {
+      "role": "assistant",
+      "content": null,
+      "reasoning_content": "仅 --show-thinking 时出现",
+      "tool_calls": [
+        {
+          "id": "call_1",
+          "type": "function",
+          "function": { "name": "shell", "arguments": "{\"command\":\"Get-ChildItem -Filter *.rs\"}" }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "call_1",
+      "content": "exit_code: 0\nstdout:\n...\n[exit 0, 0.18s]"
+    },
+    {
+      "role": "assistant",
+      "content": "最终回答"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1020,
+    "completion_tokens": 167,
+    "prompt_cache_hit_tokens": 640,
+    "prompt_cache_miss_tokens": 380
+  }
 }
 ```
-
-### `content`
-等价于普通模式下 stdout 打印的文本；达到配置的 `max_turns` 上限、出错或没有待处理输入时为 `null`。
-
-### `responses`
-每轮 API 调用返回的完整响应 JSON（保留 `id`、`object`、`model`、`choices`、`usage` 等全部字段），按发生顺序排列。直接按 OpenAI 格式访问即可，例如 `jq '.responses[-1].usage'`。
 
 ### `messages`
-**仅本次运行新增并已追加到上下文 JSONL 的消息**（与文件中的格式一致），按顺序包含：本次新追加的 user（若通过 `--input`/位置参数/管道提供）、每轮 assistant 与 tool 消息、最终 assistant。上下文里已有的历史不在其中（外部读取 JSONL 拼接即可）。tool 消息的 `content` 是模型实际看到的版本；当输出超限时其中含截断标记。
+- 只包含**本次运行中模型生成的消息**（不包含 user/system/历史上下文——它们已在 `gish.jsonl` 里）；每条都是 OpenAI Chat 原生 message 对象。
+- 过滤规则：
+  - 最终 assistant 消息总是包含；`reasoning_content` 仅在 `--show-thinking`/`[output] thinking = true` 时保留，否则省略；
+  - `tools = "off"`：只输出最终 assistant 消息；
+  - `tools = "call_only"`：额外输出带 `tool_calls` 的 assistant 消息，但不输出 `tool` 消息；
+  - `tools = "all"`：额外输出带 `tool_calls` 的 assistant 消息 + 对应的 `tool` 消息；`tool.content` 为**模型可见的结果内容**（与 JSONL/模型一致，超 100k 时是截断版，不附加完整输出字段）；
+  - 多个 `tool_calls` 只执行第一个，因此只把实际执行的调用写入上下文与输出。
+- 最终回答即最后一条 assistant 的 `content`（不再额外包 `content` 顶层字段）；没有最终回答（达到配置的 `max_turns`）时 `messages` 里只有已产生的 assistant/tool 消息。
 
-### `tool_results`
-每次模型发起的工具调用一条记录，与 `messages` 中的 tool 消息通过 `tool_call_id` 对应：
+### `usage`
+- **仅 `--show-metadata`（或 `[output] metadata = true`）时出现**；未开启时顶层只有 `messages` 一个字段。
+- 汇总所有已返回 usage 的轮次：`prompt_tokens`、`completion_tokens`、`prompt_cache_hit_tokens`、`prompt_cache_miss_tokens`（DeepSeek 顶层字段；OpenAI 嵌套缓存字段由 gish 映射为 hit/miss）；从未收到 usage 时为 `null`；某一字段从未出现则省略该键。
 
-```json
-{
-  "tool_call_id": "call_1",
-  "name": "shell",
-  "arguments": "{\"command\":\"Get-ChildItem -Filter *.rs\"}",
-  "command": "Get-ChildItem -Filter *.rs",
-  "timeout_s": null,
-  "exit_code": 0,
-  "timed_out": false,
-  "duration_s": 0.18,
-  "output": "完整合并输出（不截断）",
-  "output_truncated": false
-}
-```
+## 行为说明
 
-- `arguments`：模型发送的原始 JSON 字符串；`command` / `timeout_s`：解析后的便捷字段（解析失败时为 `null`）。
-- `output`：**完整 stdout+stderr 合并输出，不截断、全部内嵌**；`messages` 中的 tool 消息保留模型看到的（可能已被 100,000 字符中间截断的）版本。
-- `output_truncated`：模型可见输出是否被截断；`true` 时可用 `messages` 对照模型可见内容、用 `output` 取完整内容。
-- 参数非法、`timeout_s` 越界或 shell 无法启动时：`exit_code` 为 `-1`、`duration_s` 为 `null`、`output` 为错误文本。
-- 超时时 `exit_code` 为 `null`、`timed_out` 为 `true`。
-
-### `error`
-成功为 `null`；失败时为对象：
-
-```json
-{"type":"http","status":400,"message":"provider returned HTTP 400","body":"原始错误响应体"}
-```
-
-- `type` 取值：`config`（配置/密钥/上下文文件不存在）、`input`（多输入来源等）、`http`（附 `status`、`body`）、`parse`（附 `body`）、`transport`、`max_turns`（达到配置的正整数 `[gish] max_turns` 上限；默认无限不会触发）、`runtime`（I/O/解析等）、`usage`（`--json` 与 `--init`/`--version` 冲突）；
-- stdout 始终是合法 JSON，退出码保持原有语义（0/1/2/3/4）；
-- 运行中途失败时，已完成的 `responses`/`messages`/`tool_results` 仍保留。
-
-## 说明
-
-- 不输出 `summary`/`cache_rate`/`schema` 等派生或 gish 专属包装字段；统计从 `responses[].usage` 自行汇总。
-- `-v`、`--show-tool-calls`、`--show-tool-results` 只影响 stderr，可与 `--json` 共存。
-- 内嵌完整工具输出可能使 JSON 很大（工具执行本身的输出不设上限），这是 raw 数据的预期行为。
-- 退出码与上下文文件行为见 [cli.md](cli.md) 与 [context.md](context.md)；shell 截断规则见 [shell.md](shell.md)。
+- stdout 在正常结束时才输出单个 JSON 对象（最后带换行），不提供实时事件流；需要过程观察可用纯文本模式，或将来另加事件流模式。
+- 错误（配置/输入/HTTP/解析/传输等）只写 stderr，stdout 保持为空（纯文本模式下错误前已实时打印的内容可能保留）；退出码保持 0/1/2/3/4。
+- `--show-metadata` 与纯文本输出同时生效时报错退出 2（`gish: --show-metadata requires JSON output (--json or [output] format = "json")`）。
+- 完整上下文始终保存在 `gish.jsonl`；JSON 只输出本次运行的新增量。shell 输出截断规则见 [shell.md](shell.md)。

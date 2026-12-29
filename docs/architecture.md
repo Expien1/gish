@@ -7,13 +7,13 @@
 ```text
 src/
   main.rs                  CLI 解析、输入来源合并、退出码映射、配置错误处理
-  config.rs                配置文件加载与逐级覆盖（[provider]/[gish] 表）、shell 路径写回、模板生成
+  config.rs                配置文件加载与逐级覆盖（[provider]/[runtime]/[output] 表）、shell 路径写回、模板生成
   context.rs               上下文 JSONL 解析/追加/初始化、工具配对自动修复、system 哈希
   shell.rs                 shell 解析（配置/探测 -> 绝对路径 + 类型）、命令执行、超时杀进程树、输出截断、模型可见 shell 描述
   provider/
     mod.rs                 Provider trait 与 ChatRequest/ChatResponse/ProviderError
     openai_compat.rs       OpenAI 兼容请求构造、响应解析、shell 工具 schema
-  loop.rs                  Agent 循环；唯一同时调用 provider 与 shell 的模块；统计与 stderr 诊断格式化（DisplayOptions）
+  loop.rs                  Agent 循环；唯一同时调用 provider 与 shell 的模块；按 OutputOptions 实时输出纯文本或收集 JSON 消息/usage
   types.rs                 Message、ToolCall、ShellOutput、Usage
 ```
 
@@ -35,7 +35,7 @@ config  无内部依赖
 gish.jsonl（或 -c 指定文件）
   │ context::load（第 1 行必须是 system；其余 system 行忽略；坏行跳过并警告；tool 配对缺失自动删除另一半并写回）
   ▼
-main: 收集输入来源（--input / 位置参数 / 管道 stdin；已有文件路径读取全文）；解析 shell 并将绝对路径写回配置；合并 CLI 与 [gish] 的显示开关
+main: 收集输入来源（--input / 位置参数 / 管道 stdin；已有文件路径读取全文）；解析 shell 并将绝对路径写回 [runtime]；合并 CLI 与 [output] 的输出选项
   │ 有输入 -> 追加一条 user 行；无输入 -> 末尾 role 为 user 则视为待处理，否则退出 0
   ▼
 要求配置中的 api_key（缺失则退出 2，不写文件、不发请求；不读环境变量）
