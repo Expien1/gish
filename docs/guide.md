@@ -69,6 +69,7 @@ color = "auto"              # auto | always | never
 
 ```bash
 # 1. 初始化：未指定路径时创建 gish.jsonl，同时生成 gish.toml 配置模板（均不覆盖已有文件）
+#    stderr 会提示下一步：填写 [provider] api_key，然后运行 gish "your task"
 gish --init
 # 或指定自定义上下文/配置路径
 gish --init -c work.jsonl -f my.toml

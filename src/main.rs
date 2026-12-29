@@ -202,6 +202,7 @@ fn main() -> ExitCode {
             eprintln!("{}", style.paint_stderr(BOLD_RED, &format!("gish: {e}")));
             return ExitCode::from(1);
         }
+        eprintln!("gish: created {}", context_path.display());
         let config_path = args
             .config
             .clone()
@@ -210,7 +211,14 @@ fn main() -> ExitCode {
             .ok()
             .map(|s| s.path.to_string_lossy().into_owned());
         return match config::write_init_template(&config_path, detected.as_deref()) {
-            Ok(true) => ExitCode::SUCCESS,
+            Ok(true) => {
+                eprintln!(
+                    "gish: created {} (template; uncomment and set [provider] api_key)",
+                    config_path.display()
+                );
+                eprintln!("gish: next: gish \"your task\"    (see `gish --help`)");
+                ExitCode::SUCCESS
+            }
             Ok(false) => {
                 eprintln!(
                     "{}",
@@ -221,6 +229,10 @@ fn main() -> ExitCode {
                             config_path.display()
                         )
                     )
+                );
+                eprintln!(
+                    "gish: next: ensure [provider] api_key is set in {}, then run: gish \"your task\" (see `gish --help`)",
+                    config_path.display()
                 );
                 ExitCode::SUCCESS
             }

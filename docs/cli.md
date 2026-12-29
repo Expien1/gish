@@ -17,7 +17,7 @@ gish --version
 | `--context-jsonl <path>` | `-c` | JSONL 上下文文件；默认 `gish.jsonl` |
 | `--config <path>` | `-f` | 指定 TOML 配置文件；给出后不再自动查找 `gish.toml`/用户配置，仅使用默认值 + 该文件；缺失/非法退出 2 |
 | `--input <value>` | 无 | 一条 user 输入：值为已存在文件路径时读取全文，否则按字面文本 |
-| `--init` | `-i` | 生成上下文模板（默认 `gish.jsonl`；已存在退出 2）与 `gish.toml` 模板（已存在保留并在 stderr 提示）后退出 0 |
+| `--init` | `-i` | 生成上下文模板（默认 `gish.jsonl`；已存在退出 2）与 `gish.toml` 模板（已存在保留并在 stderr 提示）；stderr 同时给出下一步提示（填写 `[provider] api_key`、运行 `gish "your task"`、查看 `--help`），stdout 为空，退出 0 |
 | `--version` | `-v` | 打印 `gish <version>` 后退出 0 |
 | `--json` | `-j` | 输出格式设为 JSON（等价 `[output] format = "json"`）；不能与 `--init`/`--version` 同用 |
 | `--show-metadata` | 无 | 仅 JSON 格式有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
