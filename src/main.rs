@@ -4,6 +4,7 @@ mod config;
 mod context;
 mod provider;
 mod shell;
+mod style;
 mod types;
 
 #[path = "loop.rs"]
@@ -21,6 +22,7 @@ use crate::config::{Config, OutputFormat, ToolOutputMode};
 use crate::provider::ProviderError;
 use crate::provider::openai_compat::OpenAiCompat;
 use crate::shell::ShellKind;
+use crate::style::{BOLD_RED, ColorChoice, DIM, Styler, YELLOW};
 use crate::types::Message;
 
 /// Default context file name when `--context-jsonl` is not given.
@@ -56,6 +58,9 @@ struct Args {
     /// include model reasoning_content in output
     #[argh(switch)]
     show_thinking: bool,
+    /// color output: auto (default), always, never
+    #[argh(option)]
+    color: Option<ColorChoice>,
     /// input text or existing file path (joined with spaces)
     #[argh(positional)]
     message: Vec<String>,
@@ -98,6 +103,7 @@ Core options:
   --show-tools <MODE>        Tool output: off (default), call_only, all
   --show-thinking            Include model reasoning_content
   --show-metadata            Include aggregate usage in JSON output only
+  --color <MODE>             Color: auto (default), always, never
 
 Other options:
   -i, --init                 Create gish.jsonl and gish.toml templates; exit
@@ -114,8 +120,11 @@ Examples:
     );
 }
 
-fn fail(err: UiError) -> ExitCode {
-    eprintln!("gish: {}", err.message);
+fn fail(err: UiError, style: &Styler) -> ExitCode {
+    eprintln!(
+        "{}",
+        style.paint_stderr(BOLD_RED, &format!("gish: {}", err.message))
+    );
     ExitCode::from(err.exit)
 }
 
@@ -143,18 +152,26 @@ fn main() -> ExitCode {
                 print!("{}", exit.output);
                 return ExitCode::SUCCESS;
             }
+            let style = Styler::new(ColorChoice::Auto);
             let first = exit.output.lines().next().unwrap_or("invalid arguments");
-            eprintln!("gish: {first}");
-            eprintln!("Try 'gish --help' for usage.");
+            eprintln!(
+                "{}",
+                style.paint_stderr(BOLD_RED, &format!("gish: {first}"))
+            );
+            eprintln!(
+                "{}",
+                style.paint_stderr(DIM, "Try 'gish --help' for usage.")
+            );
             return ExitCode::from(2);
         }
     };
+    let mut style = Styler::new(args.color.unwrap_or(ColorChoice::Auto));
 
     if args.json && (args.init || args.version) {
-        return fail(UiError::new(
-            2,
-            "--json cannot be combined with --init or --version",
-        ));
+        return fail(
+            UiError::new(2, "--json cannot be combined with --init or --version"),
+            &style,
+        );
     }
 
     if args.version {
@@ -170,13 +187,19 @@ fn main() -> ExitCode {
     if args.init {
         if context_path.exists() {
             eprintln!(
-                "gish: {} already exists; not overwriting",
-                context_path.display()
+                "{}",
+                style.paint_stderr(
+                    BOLD_RED,
+                    &format!(
+                        "gish: {} already exists; not overwriting",
+                        context_path.display()
+                    )
+                )
             );
             return ExitCode::from(2);
         }
         if let Err(e) = context::init(&context_path) {
-            eprintln!("gish: {e}");
+            eprintln!("{}", style.paint_stderr(BOLD_RED, &format!("gish: {e}")));
             return ExitCode::from(1);
         }
         let config_path = args
@@ -190,13 +213,19 @@ fn main() -> ExitCode {
             Ok(true) => ExitCode::SUCCESS,
             Ok(false) => {
                 eprintln!(
-                    "gish: {} already exists; left unchanged",
-                    config_path.display()
+                    "{}",
+                    style.paint_stderr(
+                        YELLOW,
+                        &format!(
+                            "gish: {} already exists; left unchanged",
+                            config_path.display()
+                        )
+                    )
                 );
                 ExitCode::SUCCESS
             }
             Err(e) => {
-                eprintln!("gish: {e}");
+                eprintln!("{}", style.paint_stderr(BOLD_RED, &format!("gish: {e}")));
                 ExitCode::from(1)
             }
         };
@@ -205,38 +234,49 @@ fn main() -> ExitCode {
     let loaded_cfg = match config::resolve(args.config.as_deref()) {
         Ok(c) => c,
         Err(e) => {
-            return fail(UiError::new(2, format!("invalid configuration: {e}")));
+            return fail(
+                UiError::new(2, format!("invalid configuration: {e}")),
+                &style,
+            );
         }
     };
     let cfg = &loaded_cfg.config;
+    style = Styler::new(args.color.unwrap_or(cfg.output.color));
 
     if !context_path.is_file() {
-        return fail(UiError::new(
-            2,
-            format!(
-                "context file not found: {}; run `gish --init` (or `gish --init --context-jsonl <path>`) first",
-                context_path.display()
+        return fail(
+            UiError::new(
+                2,
+                format!(
+                    "context file not found: {}; run `gish --init` (or `gish --init --context-jsonl <path>`) first",
+                    context_path.display()
+                ),
             ),
-        ));
+            &style,
+        );
     }
 
     let output = OutputOptions {
         json: args.json || cfg.output.format == OutputFormat::Json,
         tools: args.show_tools.unwrap_or(cfg.output.tools),
         thinking: args.show_thinking || cfg.output.thinking,
+        style,
     };
     let metadata = args.show_metadata || cfg.output.metadata;
     if metadata && !output.json {
-        return fail(UiError::new(
-            2,
-            "--show-metadata requires JSON output (--json or [output] format = \"json\")",
-        ));
+        return fail(
+            UiError::new(
+                2,
+                "--show-metadata requires JSON output (--json or [output] format = \"json\")",
+            ),
+            &style,
+        );
     }
 
     match gather_input(&args) {
         Ok(Some(text)) => run_with_new_input(&context_path, &loaded_cfg, &text, output, metadata),
         Ok(None) => run_with_pending_input(&context_path, &loaded_cfg, output, metadata),
-        Err(err) => fail(err),
+        Err(err) => fail(err, &style),
     }
 }
 
@@ -283,7 +323,10 @@ fn gather_input(args: &Args) -> Result<Option<String>, UiError> {
     }
 }
 
-fn resolve_shell_and_persist(loaded: &config::LoadedConfig) -> Result<ShellKind, UiError> {
+fn resolve_shell_and_persist(
+    loaded: &config::LoadedConfig,
+    style: &Styler,
+) -> Result<ShellKind, UiError> {
     let configured = loaded
         .config
         .runtime
@@ -302,8 +345,14 @@ fn resolve_shell_and_persist(loaded: &config::LoadedConfig) -> Result<ShellKind,
         && let Err(e) = config::write_shell_setting(path, &resolved_str)
     {
         eprintln!(
-            "gish: could not persist shell path to {}: {e}",
-            path.display()
+            "{}",
+            style.paint_stderr(
+                YELLOW,
+                &format!(
+                    "gish: could not persist shell path to {}: {e}",
+                    path.display()
+                )
+            )
         );
     }
     Ok(shell)
@@ -318,14 +367,14 @@ fn run_with_new_input(
 ) -> ExitCode {
     let cfg = &loaded.config;
     let Some(api_key) = require_api_key(cfg) else {
-        return fail(UiError::new(2, "api_key not set in config"));
+        return fail(UiError::new(2, "api_key not set in config"), &output.style);
     };
-    let shell = match resolve_shell_and_persist(loaded) {
+    let shell = match resolve_shell_and_persist(loaded, &output.style) {
         Ok(s) => s,
-        Err(err) => return fail(err),
+        Err(err) => return fail(err, &output.style),
     };
     if let Err(e) = context::append(context_path, &Message::user(text)) {
-        return fail(UiError::new(1, e));
+        return fail(UiError::new(1, e), &output.style);
     }
     run_agent(context_path, cfg, &shell, api_key, output, metadata)
 }
@@ -339,10 +388,15 @@ fn run_with_pending_input(
     let cfg = &loaded.config;
     let loaded_ctx = match context::load(context_path) {
         Ok(l) => l,
-        Err(e) => return fail(UiError::new(1, e)),
+        Err(e) => return fail(UiError::new(1, e), &output.style),
     };
     for warning in &loaded_ctx.warnings {
-        eprintln!("gish: {warning}");
+        eprintln!(
+            "{}",
+            output
+                .style
+                .paint_stderr(YELLOW, &format!("gish: {warning}"))
+        );
     }
     let pending = loaded_ctx
         .messages
@@ -351,7 +405,11 @@ fn run_with_pending_input(
         .unwrap_or(false);
     if !pending {
         eprintln!(
-            "gish: no pending user input. Append a user message to the context file, or provide input via --input, positional argument, or stdin."
+            "{}",
+            output.style.paint_stderr(
+                DIM,
+                "gish: no pending user input. Append a user message to the context file, or provide input via --input, positional argument, or stdin."
+            )
         );
         if output.json {
             print_json_output(&JsonCollector::default(), metadata);
@@ -359,11 +417,11 @@ fn run_with_pending_input(
         return ExitCode::SUCCESS;
     }
     let Some(api_key) = require_api_key(cfg) else {
-        return fail(UiError::new(2, "api_key not set in config"));
+        return fail(UiError::new(2, "api_key not set in config"), &output.style);
     };
-    let shell = match resolve_shell_and_persist(loaded) {
+    let shell = match resolve_shell_and_persist(loaded, &output.style) {
         Ok(s) => s,
-        Err(err) => return fail(err),
+        Err(err) => return fail(err, &output.style),
     };
     run_agent(context_path, cfg, &shell, api_key, output, metadata)
 }
@@ -444,13 +502,21 @@ fn run_agent(
         }
         Err(e) => {
             if let Some(provider_error) = e.downcast_ref::<ProviderError>() {
-                eprintln!("gish: {provider_error}");
+                eprintln!(
+                    "{}",
+                    output
+                        .style
+                        .paint_stderr(BOLD_RED, &format!("gish: {provider_error}"))
+                );
                 match provider_error {
                     ProviderError::Http { .. } => ExitCode::from(4),
                     ProviderError::Parse { .. } | ProviderError::Transport(_) => ExitCode::from(1),
                 }
             } else {
-                eprintln!("gish: {e}");
+                eprintln!(
+                    "{}",
+                    output.style.paint_stderr(BOLD_RED, &format!("gish: {e}"))
+                );
                 ExitCode::from(1)
             }
         }

@@ -13,6 +13,8 @@
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use crate::style::ColorChoice;
+
 /// Default project config file name.
 pub const DEFAULT_CONFIG_FILE: &str = "gish.toml";
 
@@ -110,6 +112,8 @@ pub struct OutputConfig {
     pub tools: ToolOutputMode,
     /// Include model reasoning in output.
     pub thinking: bool,
+    /// When to emit ANSI colors for text output.
+    pub color: ColorChoice,
 }
 
 /// Effective runtime configuration.
@@ -152,6 +156,7 @@ impl Config {
                 metadata: false,
                 tools: ToolOutputMode::Off,
                 thinking: false,
+                color: ColorChoice::Auto,
             },
         }
     }
@@ -203,6 +208,8 @@ pub struct OutputFile {
     pub tools: Option<ToolOutputMode>,
     /// `thinking` from the file, if present.
     pub thinking: Option<bool>,
+    /// `color` from the file, if present.
+    pub color: Option<ColorChoice>,
 }
 
 /// Resolve the effective config using the real process environment.
@@ -285,6 +292,9 @@ fn apply(config: &mut Config, layer: FileConfig) {
     }
     if let Some(v) = o.thinking {
         config.output.thinking = v;
+    }
+    if let Some(v) = o.color {
+        config.output.color = v;
     }
 }
 
@@ -452,6 +462,14 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                             .map_err(|e| format!("line {line_no}: {e}"))?,
                     );
                 }
+                "color" => {
+                    let value = parse_string(raw_value)
+                        .ok_or_else(|| format!("line {line_no}: value must be a quoted string"))?;
+                    cfg.output.color = Some(
+                        ColorChoice::from_str(&value)
+                            .map_err(|e| format!("line {line_no}: {e}"))?,
+                    );
+                }
                 other => return Err(format!("line {line_no}: unknown key `{other}` in [output]")),
             },
         }
@@ -550,6 +568,7 @@ format = "text"                       # text | json
 metadata = false                      # JSON only: include aggregate usage
 tools = "off"                         # off | call_only | all
 thinking = false                      # include model reasoning_content
+color = "auto"                        # auto | always | never
 "#
     )
 }
@@ -692,6 +711,7 @@ mod tests {
         assert!(!cfg.output.metadata);
         assert_eq!(cfg.output.tools, ToolOutputMode::Off);
         assert!(!cfg.output.thinking);
+        assert_eq!(cfg.output.color, ColorChoice::Auto);
         assert_eq!(loaded.source_file, None);
     }
 
@@ -702,7 +722,7 @@ mod tests {
         let project = dir.join("project.toml");
         fs::write(
             &user,
-            "[provider]\nbase_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\napi_key = \"user-key\"\nmax_tokens = 512\n[runtime]\nmax_turns = 100\nshell = \"user-shell\"\n[output]\nformat = \"json\"\nmetadata = true\ntools = \"all\"\nthinking = true\n",
+            "[provider]\nbase_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\napi_key = \"user-key\"\nmax_tokens = 512\n[runtime]\nmax_turns = 100\nshell = \"user-shell\"\n[output]\nformat = \"json\"\nmetadata = true\ntools = \"all\"\nthinking = true\ncolor = \"always\"\n",
         )
         .unwrap();
         fs::write(
@@ -724,6 +744,7 @@ mod tests {
         assert!(cfg.output.metadata);
         assert_eq!(cfg.output.tools, ToolOutputMode::CallOnly);
         assert!(cfg.output.thinking);
+        assert_eq!(cfg.output.color, ColorChoice::Always);
         assert_eq!(loaded.source_file, Some(project));
         fs::remove_dir_all(dir).unwrap();
     }
@@ -775,6 +796,7 @@ mod tests {
         assert!(parse("[output]\nformat = \"xml\"\n").is_err());
         assert!(parse("[output]\ntools = \"call\"\n").is_err());
         assert!(parse("[output]\nthinking = maybe\n").is_err());
+        assert!(parse("[output]\ncolor = \"sometimes\"\n").is_err());
         assert!(parse("[provider]\nmax_tokens = 0\n").is_err());
         assert!(parse("[provider]\nmax_tokens = \"10\"\n").is_err());
         assert!(parse("just garbage\n").is_err());
@@ -819,6 +841,8 @@ mod tests {
         assert_eq!(cfg.output.thinking, Some(false));
         let cfg = parse("[output]\ntools = \"all\"\n").unwrap();
         assert_eq!(cfg.output.tools, Some(ToolOutputMode::All));
+        let cfg = parse("[output]\ncolor = \"never\"\n").unwrap();
+        assert_eq!(cfg.output.color, Some(ColorChoice::Never));
     }
 
     #[test]
@@ -841,6 +865,7 @@ mod tests {
         assert_eq!(cfg.output.metadata, Some(false));
         assert_eq!(cfg.output.tools, Some(ToolOutputMode::Off));
         assert_eq!(cfg.output.thinking, Some(false));
+        assert_eq!(cfg.output.color, Some(ColorChoice::Auto));
         // [provider] defaults are commented out.
         assert_eq!(cfg.provider.api_key, None);
         assert_eq!(cfg.provider.base_url, None);
@@ -868,6 +893,7 @@ mod tests {
         assert!(content.contains("metadata = false"));
         assert!(content.contains("tools = \"off\""));
         assert!(content.contains("thinking = false"));
+        assert!(content.contains("color = \"auto\""));
         assert!(!write_init_template(&path, Some("/bin/zsh")).unwrap());
         assert_eq!(fs::read_to_string(&path).unwrap(), content);
         fs::remove_dir_all(dir).unwrap();

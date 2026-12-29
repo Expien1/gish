@@ -7,6 +7,7 @@ use crate::context;
 use crate::provider::openai_compat::parse_shell_args;
 use crate::provider::{ChatRequest, Provider};
 use crate::shell::{self, ShellKind};
+use crate::style::{BOLD_CYAN, DIM, Styler, YELLOW};
 use crate::types::{Message, Usage};
 
 /// Effective stdout output behavior (CLI merged with `[output]` config).
@@ -18,6 +19,8 @@ pub struct OutputOptions {
     pub tools: ToolOutputMode,
     /// Include model reasoning in output.
     pub thinking: bool,
+    /// Resolved ANSI styling for stdout/stderr.
+    pub style: Styler,
 }
 
 /// Data collected for JSON output: model-generated messages of this run and
@@ -73,7 +76,7 @@ pub fn run(
     mut collector: Option<&mut JsonCollector>,
 ) -> anyhow::Result<Outcome> {
     let initial = context::load(context_path).map_err(anyhow::Error::msg)?;
-    print_warnings(&initial.warnings);
+    print_warnings(&initial.warnings, &output.style);
     let system_hash = context::context_system_hash(&initial);
 
     let mut last_tool_output = String::new();
@@ -111,7 +114,7 @@ pub fn run(
             && output.thinking
             && let Some(reasoning) = response.reasoning_content.as_deref()
         {
-            emit_text_block(reasoning);
+            emit_stdout(&output.style, Some(DIM), reasoning);
         }
 
         if response.tool_calls.is_empty() {
@@ -132,7 +135,13 @@ pub fn run(
         }
 
         if response.tool_calls.len() > 1 {
-            eprintln!("gish: multiple tool_calls returned; only the first is executed");
+            eprintln!(
+                "{}",
+                output.style.paint_stderr(
+                    YELLOW,
+                    "gish: multiple tool_calls returned; only the first is executed"
+                )
+            );
         }
         let tool_call = response
             .tool_calls
@@ -155,8 +164,12 @@ pub fn run(
         let parsed = parse_shell_args(&tool_call.function.arguments);
         if !output.json && output.tools != ToolOutputMode::Off {
             match &parsed {
-                Ok(args) => emit_text_block(&args.command),
-                Err(_) => emit_text_block(&tool_call.function.arguments),
+                Ok(args) => emit_stdout(&output.style, Some(BOLD_CYAN), &args.command),
+                Err(_) => emit_stdout(
+                    &output.style,
+                    Some(BOLD_CYAN),
+                    &tool_call.function.arguments,
+                ),
             }
         }
 
@@ -168,7 +181,7 @@ pub fn run(
             Err(_) => "exit_code: -1\nstderr: gish: invalid tool arguments".to_string(),
         };
         if !output.json && output.tools == ToolOutputMode::All {
-            emit_text_block(&result_content);
+            emit_stdout(&output.style, None, &result_content);
         }
         let tool_message = Message::tool(tool_call.id.clone(), result_content.clone());
         context::append(context_path, &tool_message).map_err(anyhow::Error::msg)?;
@@ -185,34 +198,57 @@ pub fn run(
         None => {
             let summary: String = last_tool_output.chars().take(500).collect();
             if !summary.is_empty() {
-                eprintln!("gish: last tool result: {summary}");
+                eprintln!(
+                    "{}",
+                    output
+                        .style
+                        .paint_stderr(DIM, &format!("gish: last tool result: {summary}"))
+                );
             }
-            eprintln!("gish: MAX_TURNS reached without final answer");
+            eprintln!(
+                "{}",
+                output
+                    .style
+                    .paint_stderr(YELLOW, "gish: MAX_TURNS reached without final answer")
+            );
             Outcome::MaxTurns
         }
     };
 
     let after = context::load(context_path).map_err(anyhow::Error::msg)?;
     if context::context_system_hash(&after) != system_hash {
-        eprintln!("gish: system message was modified during this run; review the context file");
+        eprintln!(
+            "{}",
+            output.style.paint_stderr(
+                YELLOW,
+                "gish: system message was modified during this run; review the context file"
+            )
+        );
     }
 
     Ok(outcome)
 }
 
-/// Print a plain-text output block followed by a newline when needed.
-fn emit_text_block(text: &str) {
+/// Print a plain-text stdout block (optionally styled) with a trailing newline.
+fn emit_stdout(style: &Styler, code: Option<&str>, text: &str) {
     if text.is_empty() {
         return;
     }
-    print!("{text}");
+    let rendered = match code {
+        Some(code) => style.paint_stdout(code, text),
+        None => text.to_string(),
+    };
+    print!("{rendered}");
     if !text.ends_with('\n') {
         println!();
     }
 }
 
-fn print_warnings(warnings: &[String]) {
+fn print_warnings(warnings: &[String], style: &Styler) {
     for warning in warnings {
-        eprintln!("gish: {warning}");
+        eprintln!(
+            "{}",
+            style.paint_stderr(YELLOW, &format!("gish: {warning}"))
+        );
     }
 }

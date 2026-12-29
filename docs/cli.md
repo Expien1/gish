@@ -23,10 +23,11 @@ gish --version
 | `--show-metadata` | 无 | 仅 JSON 格式有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
 | `--show-tools <mode>` | 无 | 工具输出粒度：`off`（默认）/ `call_only`（仅命令）/ `all`（命令 + 模型可见结果）；显式给出时覆盖 `[output] tools` |
 | `--show-thinking` | 无 | 输出中包含模型 `reasoning_content`（默认不输出） |
+| `--color <mode>` | 无 | 终端颜色：`auto`（默认，按 TTY/NO_COLOR/TERM 自动）、`always`、`never`；JSON stdout 永不着色 |
 | `--help` | `-h` | 打印用法说明后退出 0 |
 | `MESSAGE...` | — | 位置输入，与 `--input` 语义相同 |
 
-短选项只提供常用/重要参数：`-c`、`-f`、`-j`、`-i`、`-v`、`-h`；`--input` 与三个 `--show-*` 开关不设短选项。`--help` 输出按“输入 → 核心选项 → 其他选项 → 示例”分组排序；参数解析错误只输出首行错误与 `Try 'gish --help' for usage.`。
+短选项只提供常用/重要参数：`-c`、`-f`、`-j`、`-i`、`-v`、`-h`；`--input`、三个 `--show-*` 开关与 `--color` 不设短选项。`--help` 输出按“输入 → 核心选项 → 其他选项 → 示例”分组排序；参数解析错误只输出首行错误与 `Try 'gish --help' for usage.`。
 
 `--input "hi"` 与 `"hi"` 等价；位置参数作为文件路径存在时读取文件内容。选项可写在消息前或后（消息以 `-` 开头时用 `--` 结束选项解析）。
 
@@ -42,6 +43,7 @@ gish --version
 - **stderr** 输出所有诊断：警告、上下文修复通知、错误；**JSON 模式下错误也只写 stderr**，不污染 stdout。
 - 纯文本可实时输出（工具调用/结果/思考按发生顺序写入）；JSON 在运行结束时输出单个对象（配置的 `max_turns` 达到时也会输出已收集的 messages/usage）。
 - 纯文本不输出 metadata；`--show-metadata` 仅在 JSON 下可用。
+- 文本输出在 `color=auto` 且对应流为终端时着色：reasoning 暗色、工具命令青色、stderr 错误红色、警告/修复通知黄色；最终回答与工具结果保持默认色；重定向/管道自动无色，`--color=always` 强制（JSON stdout 始终无色）。
 
 ## 退出码
 

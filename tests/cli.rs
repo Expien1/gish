@@ -66,6 +66,7 @@ fn help_via_h_and_long_flag() {
         assert!(text.contains("--show-tools"), "{text}");
         assert!(text.contains("--show-thinking"), "{text}");
         assert!(text.contains("--show-metadata"), "{text}");
+        assert!(text.contains("--color"), "{text}");
         assert!(!text.contains("-t, --show-tools"), "{text}");
         assert!(!text.contains("-T, --show-thinking"), "{text}");
         assert!(!text.contains("-m, --show-metadata"), "{text}");
@@ -391,5 +392,20 @@ fn config_output_format_and_metadata_validation() {
     let out = gish(&[], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("--show-metadata requires JSON output"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn color_always_colors_stderr_errors() {
+    let dir = temp_dir("color-err");
+    let out = gish(&["--color", "always", "-c", "missing.jsonl"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stdout(&out).is_empty());
+    assert!(stderr(&out).contains("\x1b[1;31m"), "{}", stderr(&out));
+
+    // Invalid color value rejected by CLI parsing.
+    let out = gish(&["--color", "sometimes"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("invalid color mode"));
     fs::remove_dir_all(dir).unwrap();
 }

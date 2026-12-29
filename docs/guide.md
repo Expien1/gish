@@ -52,6 +52,7 @@ format = "text"             # text | json
 metadata = false            # 仅 json：输出汇总 usage（token/cache）
 tools = "off"               # off | call_only | all
 thinking = false            # 是否输出 reasoning_content
+color = "auto"              # auto | always | never
 ```
 
 字段分成三个表：`[provider]` 放模型/端点/密钥，`[runtime]` 放执行环境（shell、轮数上限），`[output]` 集中输出策略。`shell` 可填可执行文件路径或 PATH 中的名称，首次解析后会以绝对路径写回 `[runtime] shell`，之后不再探测；它同时决定 `shell` 工具 description 中向模型展示的 `Current shell: <路径> (<类型>).`，让模型第一轮就知道该用什么语法。
@@ -127,6 +128,7 @@ gish -c work.jsonl "继续上一步"
 | `--show-tools` | 无（取值 off/call_only/all） |
 | `--show-thinking` | 无 |
 | `--show-metadata` | 无（仅 JSON） |
+| `--color` | 无（取值 auto/always/never） |
 | `--input` | 无（可选参数，默认不填） |
 | `--help` | `-h` |
 
@@ -179,6 +181,7 @@ stdout 只输出用户选择的内容，stderr 只输出诊断（警告、修复
 - JSON 模式错误只写 stderr，stdout 保持纯净（错误前未输出任何 JSON）；退出码 0/1/2/3/4 不变。
 - 模型思考 `reasoning_content` 无论是否显示都会原样保存到上下文并回传；默认输出不包含它。
 - 默认不输出任何 progress/metadata；需要 usage/cache 统计时用 JSON + `--show-metadata` 自行读取/计算。
+- **颜色**：`--color auto`（默认）只对终端着色（重定向/管道自动关闭；`NO_COLOR` 非空或 `TERM=dumb` 时关闭）；`always` 强制、`never` 关闭。reasoning 暗色、工具命令青色、stderr 错误红色、警告/修复通知黄色、最终回答与工具结果保持默认色；JSON stdout 永不着色（stderr 仍按设置着色）。
 
 ## 9. 退出码与排错
 

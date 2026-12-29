@@ -158,6 +158,7 @@ gish --version
 | `--show-metadata` | 无 | 否 | 仅 JSON 有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
 | `--show-tools <mode>` | 无 | 否 | `off`（默认）/`call_only`（仅工具调用命令）/`all`（命令 + 模型可见结果）；显式给出时覆盖 `[output] tools` |
 | `--show-thinking` | 无 | 否 | 输出中包含模型 `reasoning_content`（默认不输出） |
+| `--color <mode>` | 无 | 否 | 文本输出颜色：`auto`（默认，按流判断 TTY/NO_COLOR/TERM=dumb）、`always`、`never`；JSON stdout 永不着色 |
 | `--help` | `-h` | 否 | 打印用法说明后退出 0 |
 | `MESSAGE...` | — | 否 | 位置输入，语义与 `--input` 完全相同（多个参数先以空格连接，若结果是已存在文件路径则读取文件） |
 
@@ -208,6 +209,7 @@ format = "text"             # text | json
 metadata = false            # 仅 json：输出汇总 usage
 tools = "off"               # off | call_only | all
 thinking = false            # 输出 reasoning_content
+color = "auto"              # auto | always | never
 ```
 
 `[runtime] shell` 可填绝对/相对路径或 PATH 中的名称；支持 bash/zsh/sh/dash/ksh/fish/ash/pwsh/powershell/cmd，未知或不存在则退出 2。首次解析后把绝对路径写回当前生效配置文件（`--config` 文件 > 项目 `gish.toml` > 已存在用户配置），保留其余内容与注释；之后不再探测。

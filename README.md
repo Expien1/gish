@@ -22,7 +22,7 @@ gish "列出当前目录的 .rs 文件"
 # 或 echo "解释这个项目" | gish
 ```
 
-`gish --input "hi"` 与 `gish "hi"` 等价；选项可写在消息前或后（消息以 `-` 开头时用 `--`）。常用简写：`-c/--context-jsonl`（默认 `gish.jsonl`）、`-f/--config`（指定 TOML 配置，替代默认 `gish.toml` 查找）、`-i/--init`、`-v/--version`、`-j/--json`。输出粒度由 `--show-tools off|call_only|all`、`--show-thinking`、`--show-metadata`（仅 JSON）控制；仅常用参数提供短选项（`-c/-f/-j/-i/-v/-h`），`--input` 与 `--show-*` 无短选项。详见 [docs/json.md](docs/json.md) 与 [docs/guide.md](docs/guide.md)。
+`gish --input "hi"` 与 `gish "hi"` 等价；选项可写在消息前或后（消息以 `-` 开头时用 `--`）。常用简写：`-c/--context-jsonl`（默认 `gish.jsonl`）、`-f/--config`（指定 TOML 配置，替代默认 `gish.toml` 查找）、`-i/--init`、`-v/--version`、`-j/--json`。输出粒度由 `--show-tools off|call_only|all`、`--show-thinking`、`--show-metadata`（仅 JSON）控制；`--color auto|always|never` 控制终端着色（默认 auto；JSON stdout 永不着色）。仅常用参数提供短选项（`-c/-f/-j/-i/-v/-h`），`--input`、`--show-*` 与 `--color` 无短选项。详见 [docs/json.md](docs/json.md) 与 [docs/guide.md](docs/guide.md)。
 
 stdout 只输出用户选择的内容：默认是模型最终文本，可直接管道消费；`--show-tools`/`--show-thinking`/`--json` 按需扩展模型相关输出；所有警告、修复通知、错误写入 stderr。模型可多轮调用 `shell`（默认无限轮，可用 `[runtime] max_turns` 设正整数上限），每次 assistant 与 tool 消息都会追加回同一个 JSONL。
 
@@ -48,7 +48,7 @@ stdout 只输出用户选择的内容：默认是模型最终文本，可直接�
 - `cargo tree -e normal --prefix none | sed 's/ v[0-9].*//' | sort -u` 实测：**35** 个唯一 crate（含 `gish` 自身与 6 个 proc-macro/derive：`argh_derive`、`serde_derive`、`syn`、`proc-macro2`、`quote`、`unicode-ident`）；剥离 proc-macro 后为 **28** 个运行时 crate。
 - `cargo tree` 实测说明：ureq 3.6.1 的 `rustls` feature 实际拉入 `aws-lc-rs`/`aws-lc-sys` 而非 `ring`，且 `rustls` + `webpki-roots` 本身带约 20 个传递 crate，因此 SPEC 中“传递依赖个位数 / 去重后 ≤ 10”的目标在当前允许依赖集合内无法达成；未引入任何禁止依赖，按允许列表实现并在此记录偏差。
 - release 二进制（Windows x86_64 MSVC，`lto=true, strip=true, codegen-units=1`）：`ls -lh target/release/gish.exe` = **3.2M**（连同 `gish.pdb` 2.4M；Unix 平台请以当地 `ls -lh target/release/gish` 为准）。
-- 测试：`cargo test` 全部通过（45 个单元测试 + 17 个 CLI 测试 + 15 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
+- 测试：`cargo test` 全部通过（48 个单元测试 + 18 个 CLI 测试 + 16 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
 
 ## 真实运行示例
 
@@ -95,7 +95,7 @@ JSONL diff 摘要（运行前 1 行，运行后共 7 行）：
 ### 已执行的验证
 
 - 实测 live（DeepSeek `deepseek-flash`）：位置参数、`--input`、管道 stdin、JSONL 末尾待处理 user 四种输入方式；多轮工具调用闭环且第二轮请求成功；`--config` 选择不同配置、`reasoning_effort` 透传；无效模型名返回 HTTP 400 -> 退出码 4 且 stderr 打印状态码与响应体前 500 字符。
-- 本地 mock（0 token；仓库内 `tests/mock_e2e.rs` 15 个测试 + 独立脚本 33 项断言全部通过）：配置 `max_turns=3` -> 退出码 3、默认无限轮可完成 17+ 轮；多 `tool_calls` 仅执行首个并警告；非法 arguments 与 `timeout_s=0` 回注错误；HTTP 400 -> 4、非法 JSON -> 1；运行中修改 system 触发警告且下一轮重新加载可见；`reasoning_content`/`tool_call_id` 回传校验；DeepSeek 顶层与 OpenAI 嵌套缓存字段解析；请求体不含 `temperature`/`thinking`/默认 `reasoning_effort`；工具配对自动修复；API key 未写入任何 JSONL/输出产物。
+- 本地 mock（0 token；仓库内 `tests/mock_e2e.rs` 16 个测试 + 独立脚本 33 项断言全部通过）：配置 `max_turns=3` -> 退出码 3、默认无限轮可完成 17+ 轮；多 `tool_calls` 仅执行首个并警告；非法 arguments 与 `timeout_s=0` 回注错误；HTTP 400 -> 4、非法 JSON -> 1；运行中修改 system 触发警告且下一轮重新加载可见；`reasoning_content`/`tool_call_id` 回传校验；DeepSeek 顶层与 OpenAI 嵌套缓存字段解析；请求体不含 `temperature`/`thinking`/默认 `reasoning_effort`；工具配对自动修复；API key 未写入任何 JSONL/输出产物。
 - 实测缓存命中率（DeepSeek 自动前缀缓存）：同一任务多轮请求依次为 58.4%、74.1%、79.8%；续聊命中 640/845（75.7%）；多个独立会话相同 system 前缀也可命中（256 tokens）。
 
 ## 已知风险与边界

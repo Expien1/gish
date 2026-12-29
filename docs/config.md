@@ -34,6 +34,7 @@ format = "text"               # text | json（text 为默认；-j/--json 可强�
 metadata = false              # 仅 json 格式有效：true 时输出汇总 usage（token/cache）
 tools = "off"                 # off | call_only | all；见下方
 thinking = false              # true 时在输出中包含模型 reasoning_content
+color = "auto"                # auto | always | never（仅文本输出；JSON stdout 永不着色）
 ```
 
 - `api_key`：仅从配置文件读取，**不使用环境变量**；不会写入 stdout、JSONL 或日志。
@@ -44,6 +45,7 @@ thinking = false              # true 时在输出中包含模型 reasoning_conte
 - `metadata`：仅 json 生效；若有效输出格式为 text 且 `--show-metadata`/`metadata = true`，启动前报配置/用法错误（退出 2）。
 - `tools`：`off`（默认，不输出工具信息）、`call_only`（只输出工具调用命令）、`all`（调用命令 + 模型可见的工具结果）；不存在只输出结果。纯文本/JSON 输出都遵循此过滤。
 - `thinking`：是否输出模型返回的 `reasoning_content`；最终回复始终输出。
+- `color`：`auto` 按流判断 TTY（非终端、`NO_COLOR` 非空或 `TERM=dumb` 时关闭）；`always` 强制着色（JSON stdout 除外）；`never` 关闭。无需额外依赖（直接 ANSI，Windows 终端会尝试开启 VT 模式）。
 - CLI 的 `--show-metadata` / `--show-tools` / `--show-thinking` 与 `[output]` 对应字段合并：`--show-tools` 显式给出时覆盖配置；bool 开关为逻辑或。
 - 解析器支持 `[provider]`/`[runtime]`/`[output]` 表、`#` 注释、字符串（`\"` `\\` `\n` `\t` 转义）、`true|false`、非负整数；旧表名 `[gish]` 不再识别。
 
@@ -51,7 +53,7 @@ thinking = false              # true 时在输出中包含模型 reasoning_conte
 
 `gish --init` 在配置不存在时生成模板（已存在不覆盖并在 stderr 提示；`-f` 可指定模板路径）：
 
-- `[runtime]`、`[output]` 显式写出 gish 自身的全部默认值（探测到的绝对 `shell` 路径、`max_turns=0`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`）；
+- `[runtime]`、`[output]` 显式写出 gish 自身的全部默认值（探测到的绝对 `shell` 路径、`max_turns=0`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`）；
 - `[provider]` 字段默认全部注释掉（含 `# api_key`），表示 provider 侧选项而非 gish 运行默认值，用户手动取消注释填写。
 
 ## 自动探测 shell 并写回
@@ -76,7 +78,7 @@ thinking = false              # true 时在输出中包含模型 reasoning_conte
 | `provider.reasoning_effort` | DeepSeek 思考模式推理强度，影响质量/延迟/token 成本；留空用厂商默认 |
 | `provider.max_tokens` | 限制单次输出 token，防止成本失控 |
 | `runtime.shell` / `max_turns` | 固定实际 shell（并写入工具描述）、控制单次运行最大轮数 |
-| `output.format` / `metadata` / `tools` / `thinking` | 选择纯文本/JSON 与输出粒度，详见 [guide.md](guide.md#8-输出与过程观察) 与 [json.md](json.md) |
+| `output.format` / `metadata` / `tools` / `thinking` / `color` | 选择纯文本/JSON、输出粒度与终端着色，详见 [guide.md](guide.md#8-输出与过程观察) 与 [json.md](json.md) |
 
 暂不支持：`temperature`/`top_p`/`presence_penalty`/`frequency_penalty`（DeepSeek 思考模式不生效）、`thinking`（非当前协议字段）、`tools`/`tool_choice`/并行 `n`（工具 schema 硬编码、v1 不并行）、`stream`（v1 不做流式）。
 

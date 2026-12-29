@@ -920,3 +920,102 @@ fn input_forms_default_context_and_config_selection() {
     assert_eq!(body["model"], "alt-model");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn color_modes_apply_only_to_text_output() {
+    let make_server = || {
+        MockServer::start(|_, n, _| {
+            if n == 0 {
+                let msg = json!({
+                    "role": "assistant",
+                    "content": null,
+                    "reasoning_content": "think-1",
+                    "tool_calls": [
+                        {"id": "c1", "type": "function", "function": {"name": "shell", "arguments": json!({"command": "echo hi"}).to_string()}},
+                        {"id": "c2", "type": "function", "function": {"name": "shell", "arguments": json!({"command": "echo no"}).to_string()}}
+                    ]
+                });
+                chat_response(msg, None)
+            } else {
+                chat_response(text_message("done"), None)
+            }
+        })
+    };
+
+    let server = make_server();
+    let (dir, ctx) = setup(&server, "coloralways", "");
+    let out = run_gish(
+        &dir,
+        &[
+            "-c",
+            ctx.to_str().unwrap(),
+            "--show-tools",
+            "all",
+            "--show-thinking",
+            "--color",
+            "always",
+            "go",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("\x1b[2mthink-1\x1b[0m"), "{stdout:?}");
+    assert!(stdout.contains("\x1b[1;36mecho hi\x1b[0m"), "{stdout:?}");
+    assert!(stdout.ends_with("done\n"), "{stdout:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("\x1b[33m"), "{stderr:?}");
+    fs::remove_dir_all(dir).unwrap();
+
+    let server = make_server();
+    let (dir, ctx) = setup(&server, "colornever", "");
+    let out = run_gish(
+        &dir,
+        &[
+            "-c",
+            ctx.to_str().unwrap(),
+            "--show-tools",
+            "all",
+            "--show-thinking",
+            "--color",
+            "never",
+            "go",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("\x1b["));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("\x1b["));
+    fs::remove_dir_all(dir).unwrap();
+
+    // JSON stdout is never colored, even with --color always.
+    let server = make_server();
+    let (dir, ctx) = setup(&server, "colorjson", "");
+    let out = run_gish(
+        &dir,
+        &[
+            "-c",
+            ctx.to_str().unwrap(),
+            "-j",
+            "--show-tools",
+            "all",
+            "--color",
+            "always",
+            "go",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("\x1b["), "{stdout:?}");
+    let report: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["messages"].as_array().unwrap().len(), 3);
+    fs::remove_dir_all(dir).unwrap();
+}
