@@ -22,7 +22,7 @@ gish "列出当前目录的 .rs 文件"
 # 或 echo "解释这个项目" | gish
 ```
 
-`gish --input "hi"` 与 `gish "hi"` 等价；选项可写在消息前或后（消息以 `-` 开头时用 `--`）。常用简写：`-c/--context-jsonl`（默认 `gish.jsonl`）、`-f/--config`（指定 TOML 配置，替代默认 `gish.toml` 查找）、`-i/--init`、`-V/--version`、`-j/--json`。输出粒度由 `--show-tools off|call_only|all`、`--show-thinking`、`--show-metadata`（仅 JSON）控制；`--input` 无简写。详见 [docs/json.md](docs/json.md) 与 [docs/guide.md](docs/guide.md)。
+`gish --input "hi"` 与 `gish "hi"` 等价；选项可写在消息前或后（消息以 `-` 开头时用 `--`）。常用简写：`-c/--context-jsonl`（默认 `gish.jsonl`）、`-f/--config`（指定 TOML 配置，替代默认 `gish.toml` 查找）、`-i/--init`、`-v/--version`、`-j/--json`。输出粒度由 `--show-tools off|call_only|all`、`--show-thinking`、`--show-metadata`（仅 JSON）控制；仅常用参数提供短选项（`-c/-f/-j/-i/-v/-h`），`--input` 与 `--show-*` 无短选项。详见 [docs/json.md](docs/json.md) 与 [docs/guide.md](docs/guide.md)。
 
 stdout 只输出用户选择的内容：默认是模型最终文本，可直接管道消费；`--show-tools`/`--show-thinking`/`--json` 按需扩展模型相关输出；所有警告、修复通知、错误写入 stderr。模型可多轮调用 `shell`（默认无限轮，可用 `[runtime] max_turns` 设正整数上限），每次 assistant 与 tool 消息都会追加回同一个 JSONL。
 
@@ -110,5 +110,5 @@ JSONL diff 摘要（运行前 1 行，运行后共 7 行）：
 - agent 可以通过 shell 递归调用 gish 派发子 agent（实测两级递归成功）；子进程读取其工作目录向上找到的 `gish.toml`（或由命令显式 `-f` 指定配置），但 gish 没有递归深度限制或预算控制，递归会按层数放大 token 消耗。
 - API key 保存在配置文件中：请把含真实 key 的 `gish.toml` 加入 `.gitignore` 并限制文件权限；环境变量 `DEEPSEEK_API_KEY` 不再被读取。
 - shell 自动探测的绝对路径会写回 `gish.toml` 的 `[runtime] shell`，之后不再探测；该路径同时写入 `shell` 工具 description（`Current shell: <path> (<type>).`），同一配置下请求前缀稳定，模型无需靠报错试错来识别 shell。
-- 输出语义：stdout 只输出用户选择的内容（默认最终回答；`--show-thinking`/`--show-tools`/`--json` 按需扩展），stderr 只放警告/修复通知/错误；删除 `-v`，纯文本不输出 metadata，JSON 的 `usage` 仅在 `--show-metadata` 时输出。
+- 输出语义：stdout 只输出用户选择的内容（默认最终回答；`--show-thinking`/`--show-tools`/`--json` 按需扩展），stderr 只放警告/修复通知/错误；不再有 verbose/进度输出，纯文本不输出 metadata，JSON 的 `usage` 仅在 `--show-metadata` 时输出。
 - Windows PowerShell 5.1 与 7+ 均按同一契约实现（`taskkill /T /F /PID` 杀进程树），本仓库在 Windows（Git Bash + PowerShell）上完成测试；Linux/macOS 路径（`$SHELL`、`process_group` + `kill -KILL -pgid`）已实现但未在本机实跑，需在对应平台执行 `cargo test` 验证。

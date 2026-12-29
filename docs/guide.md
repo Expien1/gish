@@ -29,7 +29,7 @@ cargo build --release
 # Windows:     target\release\gish.exe
 ```
 
-把二进制所在目录加入 `PATH`，或直接用完整路径调用。检查安装：`gish --version`（或 `gish -V`）。构建度量见 [README](../README.md#构建与度量)。
+把二进制所在目录加入 `PATH`，或直接用完整路径调用。检查安装：`gish --version`（或 `gish -v`）。构建度量见 [README](../README.md#构建与度量)。
 
 ## 3. 配置与 API Key
 
@@ -122,7 +122,7 @@ gish -c work.jsonl "继续上一步"
 | `--context-jsonl` | `-c` |
 | `--config` | `-f` |
 | `--init` | `-i` |
-| `--version` | `-V` |
+| `--version` | `-v` |
 | `--json` | `-j` |
 | `--show-tools` | 无（取值 off/call_only/all） |
 | `--show-thinking` | 无 |
@@ -178,7 +178,7 @@ stdout 只输出用户选择的内容，stderr 只输出诊断（警告、修复
 - JSON 在正常结束时（得到最终回答，或达到配置的 `max_turns`）输出**单个紧凑 JSON 对象**；未启用 `--show-metadata` 时顶层只有 `messages`。schema、过滤规则与示例见 [json.md](json.md)。
 - JSON 模式错误只写 stderr，stdout 保持纯净（错误前未输出任何 JSON）；退出码 0/1/2/3/4 不变。
 - 模型思考 `reasoning_content` 无论是否显示都会原样保存到上下文并回传；默认输出不包含它。
-- 默认没有 `-v` 信息输出；需要 usage/cache 统计时用 JSON + `--show-metadata` 自行读取/计算。
+- 默认不输出任何 progress/metadata；需要 usage/cache 统计时用 JSON + `--show-metadata` 自行读取/计算。
 
 ## 9. 退出码与排错
 

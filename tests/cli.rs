@@ -43,7 +43,7 @@ fn stdout(out: &Output) -> String {
 #[test]
 fn version_prints_version_with_long_and_short_flags() {
     let dir = temp_dir("version");
-    for flag in ["--version", "-V"] {
+    for flag in ["--version", "-v"] {
         let out = gish(&[flag], &dir);
         assert_eq!(out.status.code(), Some(0));
         assert!(stdout(&out).starts_with("gish "));
@@ -57,7 +57,19 @@ fn help_via_h_and_long_flag() {
     for flag in ["-h", "--help"] {
         let out = gish(&[flag], &dir);
         assert_eq!(out.status.code(), Some(0));
-        assert!(stdout(&out).contains("--context-jsonl"));
+        let text = stdout(&out);
+        assert!(text.contains("Usage:"), "{text}");
+        assert!(text.contains("-c, --context-jsonl"), "{text}");
+        assert!(text.contains("-f, --config"), "{text}");
+        assert!(text.contains("-j, --json"), "{text}");
+        assert!(text.contains("-v, --version"), "{text}");
+        assert!(text.contains("--show-tools"), "{text}");
+        assert!(text.contains("--show-thinking"), "{text}");
+        assert!(text.contains("--show-metadata"), "{text}");
+        assert!(!text.contains("-t, --show-tools"), "{text}");
+        assert!(!text.contains("-T, --show-thinking"), "{text}");
+        assert!(!text.contains("-m, --show-metadata"), "{text}");
+        assert!(text.contains("Examples:"), "{text}");
     }
     fs::remove_dir_all(dir).unwrap();
 }
@@ -334,10 +346,24 @@ fn json_mode_errors_no_pending_and_conflicts() {
     assert!(stdout(&out).is_empty());
     assert!(stderr(&out).contains("--show-metadata requires JSON output"));
 
-    // Invalid --show-tools value is rejected by CLI parsing.
+    // Invalid --show-tools value is rejected by CLI parsing with concise help hint.
     let out = gish(&["--show-tools", "call"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stdout(&out).is_empty());
+    assert!(stderr(&out).contains("Try 'gish --help' for usage."));
+
+    // Show flags (no short forms) and -j parse correctly (no pending input => exit 0).
+    let out = gish(
+        &[
+            "-j",
+            "--show-tools",
+            "call_only",
+            "--show-thinking",
+            "--show-metadata",
+        ],
+        &dir,
+    );
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
     fs::remove_dir_all(dir).unwrap();
 }
 

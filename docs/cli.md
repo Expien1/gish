@@ -18,13 +18,15 @@ gish --version
 | `--config <path>` | `-f` | 指定 TOML 配置文件；给出后不再自动查找 `gish.toml`/用户配置，仅使用默认值 + 该文件；缺失/非法退出 2 |
 | `--input <value>` | 无 | 一条 user 输入：值为已存在文件路径时读取全文，否则按字面文本 |
 | `--init` | `-i` | 生成上下文模板（默认 `gish.jsonl`；已存在退出 2）与 `gish.toml` 模板（已存在保留并在 stderr 提示）后退出 0 |
-| `--version` | `-V` | 打印 `gish <version>` 后退出 0 |
+| `--version` | `-v` | 打印 `gish <version>` 后退出 0 |
 | `--json` | `-j` | 输出格式设为 JSON（等价 `[output] format = "json"`）；不能与 `--init`/`--version` 同用 |
 | `--show-metadata` | 无 | 仅 JSON 格式有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
 | `--show-tools <mode>` | 无 | 工具输出粒度：`off`（默认）/ `call_only`（仅命令）/ `all`（命令 + 模型可见结果）；显式给出时覆盖 `[output] tools` |
 | `--show-thinking` | 无 | 输出中包含模型 `reasoning_content`（默认不输出） |
 | `--help` | `-h` | 打印用法说明后退出 0 |
 | `MESSAGE...` | — | 位置输入，与 `--input` 语义相同 |
+
+短选项只提供常用/重要参数：`-c`、`-f`、`-j`、`-i`、`-v`、`-h`；`--input` 与三个 `--show-*` 开关不设短选项。`--help` 输出按“输入 → 核心选项 → 其他选项 → 示例”分组排序；参数解析错误只输出首行错误与 `Try 'gish --help' for usage.`。
 
 `--input "hi"` 与 `"hi"` 等价；位置参数作为文件路径存在时读取文件内容。选项可写在消息前或后（消息以 `-` 开头时用 `--` 结束选项解析）。
 
@@ -39,7 +41,7 @@ gish --version
 - **stdout** 只输出用户选择的内容：默认是模型最终回答（纯文本）；开启 `--show-tools`/`--show-thinking` 时按事件顺序追加命令/模型可见结果/reasoning；`--json` 时输出一份 JSON（详见 [json.md](json.md)）。
 - **stderr** 输出所有诊断：警告、上下文修复通知、错误；**JSON 模式下错误也只写 stderr**，不污染 stdout。
 - 纯文本可实时输出（工具调用/结果/思考按发生顺序写入）；JSON 在运行结束时输出单个对象（配置的 `max_turns` 达到时也会输出已收集的 messages/usage）。
-- 纯文本无 `-v`/metadata；`--show-metadata` 仅在 JSON 下可用。
+- 纯文本不输出 metadata；`--show-metadata` 仅在 JSON 下可用。
 
 ## 退出码
 

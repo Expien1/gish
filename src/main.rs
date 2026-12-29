@@ -29,34 +29,34 @@ const DEFAULT_CONTEXT_FILE: &str = "gish.jsonl";
 /// gish - single-command terminal agent harness
 #[derive(FromArgs)]
 struct Args {
-    /// JSONL context file path (default: gish.jsonl)
+    /// context JSONL file (default: gish.jsonl)
     #[argh(option, short = 'c')]
     context_jsonl: Option<PathBuf>,
-    /// config TOML file path (default: nearest gish.toml, then user config)
+    /// config TOML file (default: nearest gish.toml, then user config)
     #[argh(option, short = 'f')]
     config: Option<PathBuf>,
-    /// user input: literal text or path to an existing file (same as positional input)
+    /// input text or existing file path (same as MESSAGE; no short form)
     #[argh(option)]
     input: Option<String>,
-    /// create the initial context template and exit
+    /// create gish.jsonl and gish.toml templates; exit
     #[argh(switch, short = 'i')]
     init: bool,
-    /// print version and exit
-    #[argh(switch, short = 'V')]
+    /// print version; exit
+    #[argh(switch, short = 'v')]
     version: bool,
-    /// output JSON (equivalent to [output] format = "json")
+    /// output one JSON object instead of text
     #[argh(switch, short = 'j')]
     json: bool,
-    /// JSON only: include aggregate usage (tokens/cache)
+    /// include aggregate usage in JSON output only
     #[argh(switch)]
     show_metadata: bool,
-    /// tool output: off, call_only, or all
+    /// tool output: off (default), call_only, all
     #[argh(option)]
     show_tools: Option<ToolOutputMode>,
     /// include model reasoning_content in output
     #[argh(switch)]
     show_thinking: bool,
-    /// user input: literal text or path to an existing file (joined with spaces)
+    /// input text or existing file path (joined with spaces)
     #[argh(positional)]
     message: Vec<String>,
 }
@@ -77,6 +77,43 @@ impl UiError {
     }
 }
 
+fn print_help() {
+    print!(
+        "gish - single-command terminal agent harness
+
+Usage:
+  gish [OPTIONS] [MESSAGE...]
+  gish --init [OPTIONS]
+  gish --version
+
+Input:
+  MESSAGE...                 Text, or path to an existing file (joined with spaces)
+  --input <VALUE>            Same as MESSAGE... (no short form)
+  stdin                      Piped input when MESSAGE and --input are absent
+
+Core options:
+  -c, --context-jsonl <PATH> Context JSONL file (default: gish.jsonl)
+  -f, --config <PATH>        Config TOML (default: nearest gish.toml, then user config)
+  -j, --json                 Output one JSON object instead of text
+  --show-tools <MODE>        Tool output: off (default), call_only, all
+  --show-thinking            Include model reasoning_content
+  --show-metadata            Include aggregate usage in JSON output only
+
+Other options:
+  -i, --init                 Create gish.jsonl and gish.toml templates; exit
+  -v, --version              Print version; exit
+  -h, --help                 Print this help; exit
+
+Options may appear before or after MESSAGE; use -- to end option parsing.
+
+Examples:
+  gish --init                                    create starter context and config
+  gish \"fix the failing test\"                    run a task (final answer on stdout)
+  gish --json --show-tools all --show-metadata \"summarize this repo\" > out.json
+"
+    );
+}
+
 fn fail(err: UiError) -> ExitCode {
     eprintln!("gish: {}", err.message);
     ExitCode::from(err.exit)
@@ -89,11 +126,16 @@ fn main() -> ExitCode {
     } else {
         argv.remove(0)
     };
-    // argh always provides `--help`; accept the common `-h` alias too.
-    let arg_refs: Vec<&str> = argv
+    let wants_help = argv
         .iter()
-        .map(|arg| if arg == "-h" { "--help" } else { arg.as_str() })
-        .collect();
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "-h" || arg == "--help")
+        || (argv.len() == 1 && argv[0] == "help");
+    if wants_help {
+        print_help();
+        return ExitCode::SUCCESS;
+    }
+    let arg_refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     let args = match Args::from_args(&[program.as_str()], &arg_refs) {
         Ok(a) => a,
         Err(exit) => {
@@ -101,7 +143,9 @@ fn main() -> ExitCode {
                 print!("{}", exit.output);
                 return ExitCode::SUCCESS;
             }
-            eprint!("{}", exit.output);
+            let first = exit.output.lines().next().unwrap_or("invalid arguments");
+            eprintln!("gish: {first}");
+            eprintln!("Try 'gish --help' for usage.");
             return ExitCode::from(2);
         }
     };
