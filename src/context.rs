@@ -18,15 +18,6 @@ pub struct Repair {
     pub tool_pairing: bool,
 }
 
-impl From<&crate::config::RepairConfig> for Repair {
-    fn from(cfg: &crate::config::RepairConfig) -> Self {
-        Self {
-            invalid_lines: cfg.invalid_lines,
-            tool_pairing: cfg.tool_pairing,
-        }
-    }
-}
-
 impl Default for Repair {
     fn default() -> Self {
         Self {

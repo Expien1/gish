@@ -75,7 +75,10 @@ pub fn run(
     output: OutputOptions,
     mut collector: Option<&mut JsonCollector>,
 ) -> anyhow::Result<Outcome> {
-    let repair = context::Repair::from(&config.repair);
+    let repair = context::Repair {
+        invalid_lines: config.repair.invalid_lines,
+        tool_pairing: config.repair.tool_pairing,
+    };
     let initial = context::load(context_path, &repair).map_err(anyhow::Error::msg)?;
     print_warnings(&initial.warnings, &output.style);
     let system_hash = context::context_system_hash(&initial);
