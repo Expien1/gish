@@ -59,6 +59,8 @@ gish --version
 ## 错误信息要点
 
 - `gish: api_key not set in config`
+- `gish: line N: invalid JSON line (...); repair.invalid_lines is false`（退出 1，不改文件）
+- `gish: broken tool pairing (...); repair.tool_pairing is false`（退出 1，不改文件）
 - `gish: malformed obfuscated api_key ...`（`api_key` 带 `gish-enc:` 前缀但格式非法，退出 2）
 - `gish: api_key cannot be decrypted on this machine (machine_id changed or config edited); replace it with the plaintext key`（退出 2）
 - `gish: invalid configuration: <原因>`

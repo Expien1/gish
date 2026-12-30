@@ -2,8 +2,9 @@
 //!
 //! Config files group keys into three TOML tables:
 //! `[provider]` (`api_key`, `base_url`, `model`, `reasoning_effort`, `max_tokens`),
-//! `[runtime]` (`shell`, `max_turns`, `obfuscate_api_key`, `enable_tools`), and `[output]`
-//! (`format`, `metadata`, `tools`, `thinking`, `color`).
+//! `[runtime]` (`shell`, `max_turns`, `obfuscate_api_key`, `enable_tools`),
+//! `[output]` (`format`, `metadata`, `tools`, `thinking`, `color`), and
+//! `[repair]` (`invalid_lines`, `tool_pairing`).
 //!
 //! Without `--config`: built-in defaults, overlaid by the user config
 //! (`$XDG_CONFIG_HOME/gish/config.toml` or `~/.config/gish/config.toml`), then
@@ -120,6 +121,15 @@ pub struct OutputConfig {
     pub color: ColorChoice,
 }
 
+/// Context auto-repair switches (`[repair]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepairConfig {
+    /// Delete invalid JSON lines after line 1 and write the file back.
+    pub invalid_lines: bool,
+    /// Drop unpaired `tool` / `tool_calls` messages and write the file back.
+    pub tool_pairing: bool,
+}
+
 /// Effective runtime configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -129,6 +139,8 @@ pub struct Config {
     pub runtime: RuntimeConfig,
     /// Output policy.
     pub output: OutputConfig,
+    /// Context auto-repair switches.
+    pub repair: RepairConfig,
 }
 
 /// Effective config plus the file that provided the highest-priority layer
@@ -166,6 +178,10 @@ impl Config {
                 thinking: false,
                 color: ColorChoice::Auto,
             },
+            repair: RepairConfig {
+                invalid_lines: true,
+                tool_pairing: true,
+            },
         }
     }
 }
@@ -179,6 +195,8 @@ pub struct FileConfig {
     pub runtime: RuntimeFile,
     /// Fields from `[output]`.
     pub output: OutputFile,
+    /// Fields from `[repair]`.
+    pub repair: RepairFile,
 }
 
 /// One config file's `[provider]` fields.
@@ -222,6 +240,15 @@ pub struct OutputFile {
     pub thinking: Option<bool>,
     /// `color` from the file, if present.
     pub color: Option<ColorChoice>,
+}
+
+/// One config file's `[repair]` fields.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RepairFile {
+    /// `invalid_lines` from the file, if present.
+    pub invalid_lines: Option<bool>,
+    /// `tool_pairing` from the file, if present.
+    pub tool_pairing: Option<bool>,
 }
 
 /// Resolve the effective config using the real process environment.
@@ -321,6 +348,13 @@ fn apply(config: &mut Config, layer: FileConfig) {
     if let Some(v) = o.color {
         config.output.color = v;
     }
+    let rp = layer.repair;
+    if let Some(v) = rp.invalid_lines {
+        config.repair.invalid_lines = v;
+    }
+    if let Some(v) = rp.tool_pairing {
+        config.repair.tool_pairing = v;
+    }
 }
 
 /// Load one config file. Returns `Ok(None)` when the file does not exist.
@@ -345,9 +379,10 @@ enum Section {
     Provider,
     Runtime,
     Output,
+    Repair,
 }
 
-/// Parse the minimal TOML subset gish supports: `[provider]`/`[runtime]`/`[output]`
+/// Parse the minimal TOML subset gish supports: `[provider]`/`[runtime]`/`[output]`/`[repair]`
 /// tables with `key = "string"` / `true|false` / non-negative integer values and `#` comments.
 pub fn parse(text: &str) -> Result<FileConfig, String> {
     let mut cfg = FileConfig::default();
@@ -368,9 +403,10 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                 "provider" => Section::Provider,
                 "runtime" => Section::Runtime,
                 "output" => Section::Output,
+                "repair" => Section::Repair,
                 other => {
                     return Err(format!(
-                        "line {line_no}: unknown section `[{other}]` (expected [provider], [runtime], or [output])"
+                        "line {line_no}: unknown section `[{other}]` (expected [provider], [runtime], [output], or [repair])"
                     ));
                 }
             });
@@ -383,7 +419,7 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
         let raw_value = raw_value.trim();
         let Some(section) = section else {
             return Err(format!(
-                "line {line_no}: key `{key}` must be inside [provider], [runtime], or [output]"
+                "line {line_no}: key `{key}` must be inside [provider], [runtime], [output], or [repair]"
             ));
         };
         match section {
@@ -503,6 +539,17 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                 }
                 other => return Err(format!("line {line_no}: unknown key `{other}` in [output]")),
             },
+            Section::Repair => match key {
+                "invalid_lines" => {
+                    cfg.repair.invalid_lines = Some(parse_bool(raw_value, key, line_no)?);
+                }
+                "tool_pairing" => {
+                    cfg.repair.tool_pairing = Some(parse_bool(raw_value, key, line_no)?);
+                }
+                other => {
+                    return Err(format!("line {line_no}: unknown key `{other}` in [repair]"));
+                }
+            },
         }
     }
     Ok(cfg)
@@ -602,6 +649,11 @@ metadata = false                      # JSON only: include aggregate usage
 tools = "off"                         # off | call_only | all
 thinking = false                      # include model reasoning_content
 color = "auto"                        # auto | always | never
+
+# Context auto-repair (explicitly filled in).
+[repair]
+invalid_lines = true                  # delete malformed JSON lines after line 1
+tool_pairing = true                   # drop unpaired tool / tool_calls messages
 "#
     )
 }
@@ -1104,5 +1156,42 @@ mod tests {
                 .contains("enable_tools")
         );
         assert!(init_template(Some("/bin/sh")).contains("enable_tools = true"));
+    }
+
+    #[test]
+    fn repair_defaults_true_and_parses_switches() {
+        let defaults = Config::defaults().repair;
+        assert!(defaults.invalid_lines);
+        assert!(defaults.tool_pairing);
+        let cfg = parse("[repair]\ninvalid_lines = false\ntool_pairing = false\n").unwrap();
+        assert_eq!(cfg.repair.invalid_lines, Some(false));
+        assert_eq!(cfg.repair.tool_pairing, Some(false));
+        assert!(
+            parse("[repair]\nbogus = true\n")
+                .unwrap_err()
+                .contains("[repair]")
+        );
+        assert!(
+            parse("[repair]\ninvalid_lines = maybe\n")
+                .unwrap_err()
+                .contains("invalid_lines")
+        );
+        let template = init_template(Some("/bin/sh"));
+        assert!(template.contains("[repair]"));
+        assert!(template.contains("invalid_lines = true"));
+        assert!(template.contains("tool_pairing = true"));
+    }
+
+    #[test]
+    fn repair_switches_follow_layer_precedence() {
+        let dir = temp_dir("repair-layers");
+        let user = dir.join("user.toml");
+        let project = dir.join("project.toml");
+        fs::write(&user, "[repair]\ntool_pairing = false\n").unwrap();
+        fs::write(&project, "[repair]\ninvalid_lines = false\n").unwrap();
+        let loaded = resolve_layered(Some(&project), Some(&user)).unwrap();
+        assert!(!loaded.config.repair.invalid_lines);
+        assert!(!loaded.config.repair.tool_pairing);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

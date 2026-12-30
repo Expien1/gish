@@ -75,7 +75,8 @@ pub fn run(
     output: OutputOptions,
     mut collector: Option<&mut JsonCollector>,
 ) -> anyhow::Result<Outcome> {
-    let initial = context::load(context_path).map_err(anyhow::Error::msg)?;
+    let repair = context::Repair::from(&config.repair);
+    let initial = context::load(context_path, &repair).map_err(anyhow::Error::msg)?;
     print_warnings(&initial.warnings, &output.style);
     let system_hash = context::context_system_hash(&initial);
     if !config.runtime.enable_tools
@@ -106,7 +107,7 @@ pub fn run(
         }
         turn_index += 1;
 
-        let loaded = context::load(context_path).map_err(anyhow::Error::msg)?;
+        let loaded = context::load(context_path, &repair).map_err(anyhow::Error::msg)?;
         let request = ChatRequest {
             model: &config.provider.model,
             messages: &loaded.messages,
@@ -237,7 +238,7 @@ pub fn run(
         }
     };
 
-    let after = context::load(context_path).map_err(anyhow::Error::msg)?;
+    let after = context::load(context_path, &repair).map_err(anyhow::Error::msg)?;
     if context::context_system_hash(&after) != system_hash {
         eprintln!(
             "{}",

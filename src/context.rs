@@ -9,6 +9,33 @@ use crate::types::Message;
 /// System prompt written by `gish --init`; users are free to edit it.
 pub const INIT_SYSTEM_PROMPT: &str = "You are gish, a terminal assistant. Complete the user's request accurately and efficiently however you judge best, and be concise.";
 
+/// Which automatic repairs are enabled while loading a context file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Repair {
+    /// Delete invalid JSON lines after line 1 and write the file back.
+    pub invalid_lines: bool,
+    /// Drop unpaired `tool` / `tool_calls` messages and write the file back.
+    pub tool_pairing: bool,
+}
+
+impl From<&crate::config::RepairConfig> for Repair {
+    fn from(cfg: &crate::config::RepairConfig) -> Self {
+        Self {
+            invalid_lines: cfg.invalid_lines,
+            tool_pairing: cfg.tool_pairing,
+        }
+    }
+}
+
+impl Default for Repair {
+    fn default() -> Self {
+        Self {
+            invalid_lines: true,
+            tool_pairing: true,
+        }
+    }
+}
+
 /// Outcome of loading a context file.
 #[derive(Debug, Clone)]
 pub struct Loaded {
@@ -25,10 +52,10 @@ pub struct Loaded {
 /// If an assistant `tool_calls` message or one of its `tool` responses is
 /// missing its counterpart, the orphaned half is removed and the repaired file
 /// is written back atomically (with warnings describing every change).
-pub fn load(path: &Path) -> Result<Loaded, String> {
+pub fn load(path: &Path, repair: &Repair) -> Result<Loaded, String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let parsed = parse_internal(&text)?;
+    let parsed = parse_internal(&text, repair)?;
     if parsed.repaired {
         write_repaired(path, &parsed.kept_lines)?;
     }
@@ -41,7 +68,7 @@ pub fn load(path: &Path) -> Result<Loaded, String> {
 /// Parse JSONL text in memory, applying the same repair rules as [`load`].
 #[cfg(test)]
 pub fn parse(text: &str) -> Result<Loaded, String> {
-    let parsed = parse_internal(text)?;
+    let parsed = parse_internal(text, &Repair::default())?;
     Ok(Loaded {
         messages: parsed.messages,
         warnings: parsed.warnings,
@@ -63,7 +90,7 @@ struct Parsed {
     repaired: bool,
 }
 
-fn parse_internal(text: &str) -> Result<Parsed, String> {
+fn parse_internal(text: &str, repair: &Repair) -> Result<Parsed, String> {
     let mut entries: Vec<Entry> = Vec::new();
     let mut warnings = Vec::new();
     let mut first_seen = false;
@@ -79,6 +106,11 @@ fn parse_internal(text: &str) -> Result<Parsed, String> {
             Err(e) => {
                 if !first_seen {
                     return Err(format!("line {line_no}: invalid system message: {e}"));
+                }
+                if !repair.invalid_lines {
+                    return Err(format!(
+                        "line {line_no}: invalid JSON line ({e}); repair.invalid_lines is false"
+                    ));
                 }
                 removed_invalid = true;
                 warnings.push(format!("line {line_no}: removed invalid JSON line ({e})"));
@@ -119,7 +151,14 @@ fn parse_internal(text: &str) -> Result<Parsed, String> {
         return Err("context file is empty; first line must be a system message".into());
     }
 
+    let warnings_before = warnings.len();
     let (kept, tool_repaired) = repair_tool_pairing(entries, &mut warnings);
+    if tool_repaired && !repair.tool_pairing {
+        return Err(format!(
+            "broken tool pairing ({}); repair.tool_pairing is false",
+            warnings[warnings_before..].join("; ")
+        ));
+    }
     let repaired = removed_invalid || tool_repaired;
     let messages = kept.iter().map(|e| e.msg.clone()).collect();
     let kept_lines = kept
@@ -382,7 +421,7 @@ mod tests {
         append(&path, &assistant).unwrap();
         append(&path, &Message::tool("call_1", "exit_code: 0\nstdout:\n")).unwrap();
 
-        let loaded = load(&path).unwrap();
+        let loaded = load(&path, &Repair::default()).unwrap();
         assert_eq!(loaded.messages.len(), 3);
         assert_eq!(loaded.messages[1], assistant);
         assert_eq!(loaded.messages[2].tool_call_id.as_deref(), Some("call_1"));
@@ -437,7 +476,7 @@ mod tests {
         // File-backed load removes the invalid line and rewrites the file.
         let path = temp_file("invalid-line-rewrite");
         fs::write(&path, &text).unwrap();
-        let loaded = load(&path).unwrap();
+        let loaded = load(&path, &Repair::default()).unwrap();
         assert_eq!(loaded.warnings.len(), 1);
         let repaired = fs::read_to_string(&path).unwrap();
         assert_eq!(repaired.lines().count(), 2);
@@ -467,7 +506,7 @@ mod tests {
         let content = fs::read_to_string(&path).unwrap();
         assert_eq!(content.lines().count(), 3);
         assert!(content.ends_with('\n'));
-        let loaded = load(&path).unwrap();
+        let loaded = load(&path, &Repair::default()).unwrap();
         assert_eq!(loaded.messages.len(), 3);
         assert_eq!(loaded.messages[2].content.as_deref(), Some("hi"));
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -479,7 +518,7 @@ mod tests {
         init(&path, INIT_SYSTEM_PROMPT).unwrap();
         let err = init(&path, INIT_SYSTEM_PROMPT).unwrap_err();
         assert!(err.contains("already exists"));
-        let loaded = load(&path).unwrap();
+        let loaded = load(&path, &Repair::default()).unwrap();
         assert_eq!(loaded.messages.len(), 1);
         assert_eq!(loaded.messages[0].role, "system");
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -489,10 +528,10 @@ mod tests {
     fn system_hash_detects_changes() {
         let path = temp_file("hash");
         init(&path, INIT_SYSTEM_PROMPT).unwrap();
-        let before = context_system_hash(&load(&path).unwrap());
+        let before = context_system_hash(&load(&path, &Repair::default()).unwrap());
 
         append(&path, &Message::user("hi")).unwrap();
-        let after_append = context_system_hash(&load(&path).unwrap());
+        let after_append = context_system_hash(&load(&path, &Repair::default()).unwrap());
         assert_eq!(before, after_append);
 
         let edited = format!(
@@ -500,7 +539,7 @@ mod tests {
             serde_json::to_string(&Message::system("changed")).unwrap()
         );
         fs::write(&path, edited).unwrap();
-        let after_edit = context_system_hash(&load(&path).unwrap());
+        let after_edit = context_system_hash(&load(&path, &Repair::default()).unwrap());
         assert_ne!(before, after_edit);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
@@ -535,7 +574,7 @@ mod tests {
         ];
         write_lines(&path, &lines);
 
-        let loaded = load(&path).unwrap();
+        let loaded = load(&path, &Repair::default()).unwrap();
         assert_eq!(loaded.messages.len(), 2);
         assert_eq!(loaded.messages[1].role, "user");
         assert!(
@@ -560,7 +599,7 @@ mod tests {
         ];
         write_lines(&path, &lines);
 
-        let loaded = load(&path).unwrap();
+        let loaded = load(&path, &Repair::default()).unwrap();
         assert_eq!(loaded.messages.len(), 2);
         assert_eq!(loaded.messages[1].role, "user");
         assert!(
@@ -591,7 +630,7 @@ mod tests {
         ];
         write_lines(&path, &lines);
 
-        let loaded = load(&path).unwrap();
+        let loaded = load(&path, &Repair::default()).unwrap();
         assert_eq!(loaded.messages.len(), 3);
         let kept = &loaded.messages[1];
         assert_eq!(kept.role, "assistant");
@@ -634,7 +673,7 @@ mod tests {
         ];
         write_lines(&path, &lines);
 
-        let loaded = load(&path).unwrap();
+        let loaded = load(&path, &Repair::default()).unwrap();
         assert_eq!(loaded.messages.len(), 4); // system, assistant(call_a), tool(call_a), user
         let kept_assistant = &loaded.messages[1];
         let calls = kept_assistant.tool_calls.as_ref().unwrap();
@@ -680,10 +719,59 @@ mod tests {
         append(&path, &Message::tool("call_1", "out")).unwrap();
         let before = fs::read_to_string(&path).unwrap();
 
-        let loaded = load(&path).unwrap();
+        let loaded = load(&path, &Repair::default()).unwrap();
         assert_eq!(loaded.messages.len(), 4);
         assert!(loaded.warnings.is_empty());
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn disabled_invalid_lines_repair_errors_without_modifying_file() {
+        let path = temp_file("no-invalid-repair");
+        let text = format!(
+            "{}\n{{broken\n{}\n",
+            system_line(),
+            r#"{"role":"user","content":"hi"}"#
+        );
+        fs::write(&path, &text).unwrap();
+        let repair = Repair {
+            invalid_lines: false,
+            tool_pairing: true,
+        };
+        let err = load(&path, &repair).unwrap_err();
+        assert!(err.contains("line 2"), "{err}");
+        assert!(err.contains("repair.invalid_lines is false"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn disabled_tool_pairing_repair_errors_without_modifying_file() {
+        let repair = Repair {
+            invalid_lines: true,
+            tool_pairing: false,
+        };
+        for lines in [
+            vec![
+                system_line(),
+                serde_json::to_string(&Message::tool("call_x", "out")).unwrap(),
+                serde_json::to_string(&Message::user("hi")).unwrap(),
+            ],
+            vec![
+                system_line(),
+                assistant_call_line("call_x", None),
+                serde_json::to_string(&Message::user("next")).unwrap(),
+            ],
+        ] {
+            let path = temp_file("no-tool-repair");
+            write_lines(&path, &lines);
+            let before = fs::read_to_string(&path).unwrap();
+            let err = load(&path, &repair).unwrap_err();
+            assert!(err.contains("repair.tool_pairing is false"), "{err}");
+            assert!(err.contains("line 2"), "{err}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), before);
+            fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
     }
 }

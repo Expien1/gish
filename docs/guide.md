@@ -54,9 +54,13 @@ metadata = false            # 仅 json：输出汇总 usage（token/cache）
 tools = "off"               # off | call_only | all
 thinking = false            # 是否输出 reasoning_content
 color = "auto"              # auto | always | never
+
+[repair]
+invalid_lines = true        # 可选：删除首行后的非法 JSON 行并写回；false = 报错退出 1
+tool_pairing = true         # 可选：删除不配对的 tool / tool_calls 并写回；false = 报错退出 1
 ```
 
-字段分成三个表：`[provider]` 放模型/端点/密钥，`[runtime]` 放执行环境（shell、轮数上限、工具开关），`[output]` 集中输出策略。`shell` 可填可执行文件路径或 PATH 中的名称，首次解析后会以绝对路径写回 `[runtime] shell`，之后不再探测；它同时决定 `shell` 工具 description 中向模型展示的 `Current shell: <路径> (<类型>).`，让模型第一轮就知道该用什么语法。
+字段分成四个表：`[provider]` 放模型/端点/密钥，`[runtime]` 放执行环境（shell、轮数上限、工具开关），`[output]` 集中输出策略，`[repair]` 放上下文自动修复开关。`shell` 可填可执行文件路径或 PATH 中的名称，首次解析后会以绝对路径写回 `[runtime] shell`，之后不再探测；它同时决定 `shell` 工具 description 中向模型展示的 `Current shell: <路径> (<类型>).`，让模型第一轮就知道该用什么语法。
 
 - 默认查找顺序：用户级 `~/.config/gish/config.toml`（或 `$XDG_CONFIG_HOME/gish/config.toml`）→ 最近的 `gish.toml`（优先级更高）；字段逐级覆盖。
 - 用 `-f/--config <path>` 指定配置文件时，只使用内置默认值 + 该文件，不再读默认 `gish.toml`/用户配置。想用不同模型就准备多个文件：`gish -f pro.toml "任务"`。
@@ -64,7 +68,7 @@ color = "auto"              # auto | always | never
 - 配置里没有 `api_key`（或为空串）时，在写文件、发请求之前以退出码 2 退出并提示 `gish: api_key not set in config`。
 - 哪些模型字段值得配置、为什么暂不加入 `temperature`/`thinking` 等，见 [config.md](config.md#模型相关配置为什么加这些为什么不加那些)。
 - 配置文件包含密钥：请把它加入 `.gitignore`，不要提交；gish 不会把 key 写进 stdout、JSONL 或日志。明文 `api_key` 首次运行后默认会被混淆写回为 `gish-enc:...`（绑定当前机器，`[runtime] obfuscate_api_key = false` 可关闭写回），换机后需重新填入明文 key，详见 [config.md](config.md#api_key-混淆)。
-- `gish --init` 生成配置模板（已有 `gish.toml` 不覆盖）：`[runtime]`、`[output]` 显式填入 gish 自己的全部默认值（探测到的 shell 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`）；`[provider]` 字段默认全部注释掉，表示它们是 provider 侧设置而非 gish 运行默认值（省略时 gish 内置回退 `base_url`/`model`），需要手动取消注释填入 `api_key` 等。不提供 `--api-key`，避免密钥留在 shell 历史/进程列表。设计意图与字段说明见 [config.md](config.md#设计意图)。
+- `gish --init` 生成配置模板（已有 `gish.toml` 不覆盖）：`[runtime]`、`[output]`、`[repair]` 显式填入 gish 自己的全部默认值（探测到的 shell 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`invalid_lines=true`、`tool_pairing=true`）；`[provider]` 字段默认全部注释掉，表示它们是 provider 侧设置而非 gish 运行默认值（省略时 gish 内置回退 `base_url`/`model`），需要手动取消注释填入 `api_key` 等。不提供 `--api-key`，避免密钥留在 shell 历史/进程列表。设计意图与字段说明见 [config.md](config.md#设计意图)。
 
 ## 4. 第一次运行
 

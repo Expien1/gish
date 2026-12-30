@@ -1,6 +1,6 @@
 # 配置
 
-需求依据见 [SPEC.md](./SPEC.md) §6。配置分为三个表：`[provider]`（模型/端点/密钥）、`[runtime]`（执行环境）、`[output]`（输出策略）。
+需求依据见 [SPEC.md](./SPEC.md) §6。配置分为四个表：`[provider]`（模型/端点/密钥）、`[runtime]`（执行环境）、`[output]`（输出策略）、`[repair]`（上下文自动修复开关）。
 
 ## 配置文件来源
 
@@ -38,6 +38,11 @@ metadata = false              # 仅 json 格式有效：true 时输出汇总 usa
 tools = "off"                 # off | call_only | all；见下方
 thinking = false              # true 时在输出中包含模型 reasoning_content
 color = "auto"                # auto | always | never（仅文本输出；JSON stdout 永不着色）
+
+# 上下文自动修复（默认均 true；false 时遇到对应问题直接报错退出 1，不修改文件）
+[repair]
+invalid_lines = true          # 删除首行之后的非法 JSON 行并写回
+tool_pairing = true           # 删除不配对的 tool / tool_calls 并写回
 ```
 
 - `api_key`：仅从配置文件读取，**不使用环境变量**；不会写入 stdout、JSONL 或日志。明文值在首次运行时会按 `[runtime] obfuscate_api_key` 混淆写回，见下方「api_key 混淆」。
@@ -45,6 +50,7 @@ color = "auto"                # auto | always | never（仅文本输出；JSON s
 - `shell`：可写绝对/相对路径（推荐）或 PATH 中的名称（如 `bash`）；支持 `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash`（`-c`）、`pwsh`、`powershell.exe`（PowerShell 5.1 UTF-8 兼容层）、`cmd.exe`（`/D /C`）。未知/缺失在启动前以退出码 2 报错。
 - `max_turns`：`0`（或省略）= 无限轮（默认）；正整数 = 单次运行最多模型请求轮数（含最终回答轮）。达到上限退出码 3。
 - `enable_tools`：默认 `true`。为 `false` 时请求体省略 `tools`/`tool_choice`，模型只做纯文本回复，agent 循环一轮结束；`-nt/--no-tools` 可单次覆盖为 `false`。
+- `[repair] invalid_lines` / `tool_pairing`：默认均 `true`。`invalid_lines` 控制首行后非法 JSON 行的删除写回；`tool_pairing` 控制孤儿 `tool`、缺失 `tool` 响应的 `tool_calls`、部分配对等的删除写回。关闭对应项时加载阶段直接报错退出 1（信息含行号与 `repair.<name> is false`），文件保持原样、不请求 API。非第一行 `system` 的忽略警告不属于修复，始终生效。详见 [context.md](context.md#上下文自动修复删除优先)。
 - `obfuscate_api_key`：默认 `true`。为 `true` 时明文 `api_key` 会在发起请求前混淆并写回提供该 key 的配置文件；已混淆的 key 无论开关如何都会解密使用。为 `false` 时不主动写回。
 - `format`：`text` 或 `json`；与 CLI `-j/--json` 同时存在时取 json。
 - `metadata`：仅 json 生效；若有效输出格式为 text 且 `--show-metadata`/`metadata = true`，启动前报配置/用法错误（退出 2）。
@@ -52,13 +58,13 @@ color = "auto"                # auto | always | never（仅文本输出；JSON s
 - `thinking`：是否输出模型返回的 `reasoning_content`；最终回复始终输出。
 - `color`：`auto` 按流判断 TTY（非终端、`NO_COLOR` 非空或 `TERM=dumb` 时关闭）；`always` 强制着色（JSON stdout 除外）；`never` 关闭。无需额外依赖（直接 ANSI，Windows 终端会尝试开启 VT 模式）。
 - CLI 的 `--show-metadata` / `--show-tools` / `--show-thinking` 与 `[output]` 对应字段合并：`--show-tools` 显式给出时覆盖配置；bool 开关为逻辑或。
-- 解析器支持 `[provider]`/`[runtime]`/`[output]` 表、`#` 注释、字符串（`\"` `\\` `\n` `\t` 转义）、`true|false`、非负整数；旧表名 `[gish]` 不再识别。
+- 解析器支持 `[provider]`/`[runtime]`/`[output]`/`[repair]` 表、`#` 注释、字符串（`\"` `\\` `\n` `\t` 转义）、`true|false`、非负整数；旧表名 `[gish]` 不再识别。
 
 ## 模板与初始化
 
 `gish --init` 在配置不存在时生成模板（已存在不覆盖并在 stderr 提示；`-f` 可指定模板路径）：
 
-- `[runtime]`、`[output]` 显式写出 gish 自身的全部默认值（探测到的绝对 `shell` 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`）；
+- `[runtime]`、`[output]`、`[repair]` 显式写出 gish 自身的全部默认值（探测到的绝对 `shell` 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`、`invalid_lines=true`、`tool_pairing=true`）；
 - `[provider]` 字段默认全部注释掉（含 `# api_key`），表示 provider 侧选项而非 gish 运行默认值，用户手动取消注释填写。
 
 ## 自动探测 shell 并写回
@@ -82,7 +88,7 @@ color = "auto"                # auto | always | never（仅文本输出；JSON s
 
 ## 设计意图
 
-- **三表拆分**：`[provider]` 属模型/协议层，`[runtime]` 属执行环境，`[output]` 集中输出控制；输出配置有独立清晰的名字，换模型只需改 provider 或换配置文件。
+- **四表拆分**：`[provider]` 属模型/协议层，`[runtime]` 属执行环境，`[output]` 集中输出控制，`[repair]` 集中用户数据自动修复开关；输出配置有独立清晰的名字，换模型只需改 provider 或换配置文件。
 - **模板默认值显式、provider 注释**：`[runtime]`/`[output]` 是 gish 自身默认行为，显式写出便于发现修改；`[provider]` 是厂商侧设置，gish 仅提供内置回退，注释表示不是 gish 运行默认值。
 - **默认无限轮 + 可选 `max_turns`**：固定小上限会截断复杂任务；参考 FreeHand/pi，默认不限制，用户可按无人值守需要设正整数上限（详见 [design-notes.md](design-notes.md)）。
 - **不提供 `--api-key`**：避免密钥留在 shell 历史/进程列表；模板注释占位提示手动填写。

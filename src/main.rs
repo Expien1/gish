@@ -433,7 +433,7 @@ fn run_with_pending_input(
     metadata: bool,
 ) -> ExitCode {
     let cfg = &loaded.config;
-    let loaded_ctx = match context::load(context_path) {
+    let loaded_ctx = match context::load(context_path, &context::Repair::from(&cfg.repair)) {
         Ok(l) => l,
         Err(e) => return fail(UiError::new(1, e), &output.style),
     };

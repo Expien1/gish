@@ -135,7 +135,7 @@ shell 工具的 schema 由代码生成（`provider/openai_compat.rs`），用户
 
 ### 4.5 初始化模板
 
-`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[runtime]` / `[output]` 三个表：`[runtime]`、`[output]` 显式填入 gish 全部默认值（绝对 shell 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。`gish --init <file>` 可额外传入一个位置参数：读取该文件全文（去掉可能的 UTF-8 BOM）作为 system prompt；不提供时使用下面的默认**极简 system prompt**；文件不可读时报错退出 2 且不创建任何文件。默认模板例如：
+`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[runtime]` / `[output]` / `[repair]` 四个表：`[runtime]`、`[output]`、`[repair]` 显式填入 gish 全部默认值（绝对 shell 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`、`invalid_lines=true`、`tool_pairing=true`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。`gish --init <file>` 可额外传入一个位置参数：读取该文件全文（去掉可能的 UTF-8 BOM）作为 system prompt；不提供时使用下面的默认**极简 system prompt**；文件不可读时报错退出 2 且不创建任何文件。默认模板例如：
 
 ```json
 {"role":"system","content":"You are gish, a terminal assistant. Complete the user's request accurately and efficiently however you judge best, and be concise."}
@@ -195,7 +195,7 @@ gish --version
 
 ### 6.2 配置文件内容（只允许以下字段）
 
-配置按归属分为三个表（顶层键必须位于表内）：
+配置按归属分为四个表（顶层键必须位于表内）：
 
 ```toml
 [provider]                  # 模型/端点/密钥
@@ -217,7 +217,13 @@ metadata = false            # 仅 json：输出汇总 usage
 tools = "off"               # off | call_only | all
 thinking = false            # 输出 reasoning_content
 color = "auto"              # auto | always | never
+
+[repair]                    # 上下文自动修复开关（默认均 true）
+invalid_lines = true        # 删除首行后的非法 JSON 行并写回
+tool_pairing = true         # 删除不配对的 tool / tool_calls 并写回
 ```
+
+关闭某项修复时，加载阶段遇到对应问题直接以退出码 1 报错（带行号与原因），不修改文件、不发起请求。
 
 `[runtime] shell` 可填绝对/相对路径或 PATH 中的名称；支持 bash/zsh/sh/dash/ksh/fish/ash/pwsh/powershell/cmd，未知或不存在则退出 2。首次解析后把绝对路径写回当前生效配置文件（`--config` 文件 > 项目 `gish.toml` > 已存在用户配置），保留其余内容与注释；之后不再探测。
 
@@ -432,6 +438,7 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 
 | 场景 | 行为 | 退出码 |
 |---|---|---|
+| 自动修复关闭且上下文含非法行/坏配对 | 列出问题行并以退出 1 失败，不修改文件、不请求 API | 1 |
 | 工具禁用时服务端仍返回 `tool_calls` | stderr 警告并忽略，按普通回复结束（不执行） | 0 |
 | 工具禁用但上下文含旧 `tool`/`tool_calls` 消息 | 启动时 stderr 警告（不改文件；部分服务端可能拒绝） | 继续 |
 | `api_key` 混淆串格式非法或无法在本机解密 | stderr 说明，不发起请求、不改写文件 | 2 |

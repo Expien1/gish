@@ -13,8 +13,9 @@ cargo build --release
 gish --init
 # 可选：用文件作为 system 提示词（未指定时使用内置默认提示词）
 gish --init prompt.txt
-# gish.toml 分为 [provider]（模型/端点/密钥）、[runtime]（shell、max_turns）、[output]（输出策略）；
-# 模板已显式填入 [runtime]/[output] 默认值与自动探测到的绝对 shell 路径；[provider] 字段默认注释，
+# gish.toml 分为 [provider]（模型/端点/密钥）、[runtime]（shell、max_turns、obfuscate_api_key、enable_tools）、
+# [output]（输出策略）、[repair]（上下文自动修复开关）；模板已显式填入 [runtime]/[output]/[repair] 默认值
+# 与自动探测到的绝对 shell 路径；[provider] 字段默认注释，
 # 手动取消注释并填入 api_key 即可（首次运行会按 [runtime] obfuscate_api_key=true 混淆写回）
 
 # 2. 发起一次任务（--input / 位置参数 / 管道 stdin 三选一，默认读 gish.jsonl）
@@ -35,7 +36,7 @@ stdout 只输出用户选择的内容：默认是模型最终文本，可直接�
 | [docs/guide.md](docs/guide.md) | 详细使用指南：安装、输入、编辑上下文、配置、排错、多 agent 与递归用法 |
 | [docs/cli.md](docs/cli.md) | 命令行参数与简写、输入来源、退出码 |
 | [docs/config.md](docs/config.md) | 配置文件查找与层级、字段、`api_key`、`--config` |
-| [docs/context.md](docs/context.md) | JSONL 格式、追加语义、工具配对自动修复、system 哈希检查 |
+| [docs/context.md](docs/context.md) | JSONL 格式、追加语义、自动修复及 `[repair]` 开关、system 哈希检查 |
 | [docs/json.md](docs/json.md) | `-j/--json` 输出结构：messages 过滤规则、汇总 usage、模型可见工具结果、错误只写 stderr |
 | [docs/design-notes.md](docs/design-notes.md) | 参考 FreeHand/pi/研究的设计来源、采用与未采用原因 |
 | [docs/shell.md](docs/shell.md) | shell 工具契约、超时、截断、跨平台检测与 PowerShell UTF-8 兼容层 |
@@ -50,7 +51,7 @@ stdout 只输出用户选择的内容：默认是模型最终文本，可直接�
 - `cargo tree -e normal --prefix none | sed 's/ v[0-9].*//' | sort -u` 实测：**49** 个唯一 crate（含 `gish` 自身与 6 个 proc-macro/derive：`argh_derive`、`serde_derive`、`syn`、`proc-macro2`、`quote`、`unicode-ident`）；剥离 proc-macro 后为 **43** 个运行时 crate（新增的 `machine-uid` 在 Windows 上引入 `windows-registry` 等传递 crate）。
 - `cargo tree` 实测说明：ureq 3.6.1 的 `rustls` feature 实际拉入 `aws-lc-rs`/`aws-lc-sys` 而非 `ring`，且 `rustls` + `webpki-roots` 本身带约 20 个传递 crate，因此 SPEC 中“传递依赖个位数 / 去重后 ≤ 10”的目标在当前允许依赖集合内无法达成；未引入任何禁止依赖，按允许列表实现并在此记录偏差。
 - release 二进制（Windows x86_64 MSVC，`lto=true, strip=true, codegen-units=1`）：`ls -lh target/release/gish.exe` = **3.3M**（连同 `gish.pdb` 2.4M；Unix 平台请以当地 `ls -lh target/release/gish` 为准）。
-- 测试：`cargo test` 全部通过（56 个单元测试 + 21 个 CLI 测试 + 21 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
+- 测试：`cargo test` 全部通过（60 个单元测试 + 22 个 CLI 测试 + 21 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
 
 ## 真实运行示例
 

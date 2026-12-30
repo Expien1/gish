@@ -121,6 +121,39 @@ fn init_defaults_to_gish_jsonl_and_refuses_overwrite() {
 }
 
 #[test]
+fn disabled_repair_reports_errors_without_modifying_context() {
+    let dir = temp_dir("repair-off");
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    let ctx = dir.join("gish.jsonl");
+
+    // invalid_lines = false: malformed trailing line is an error, file untouched.
+    let original = format!("{}{{broken\n", fs::read_to_string(&ctx).unwrap());
+    fs::write(&ctx, &original).unwrap();
+    fs::write(dir.join("gish.toml"), "[repair]\ninvalid_lines = false\n").unwrap();
+    let out = gish(&[], &dir);
+    assert_eq!(out.status.code(), Some(1), "stderr: {}", stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("repair.invalid_lines is false"), "{err}");
+    assert_eq!(fs::read_to_string(&ctx).unwrap(), original);
+
+    // tool_pairing = false: orphan tool message is an error, file untouched.
+    let orphan = format!(
+        "{}\n{}\n",
+        fs::read_to_string(&ctx).unwrap().lines().next().unwrap(),
+        "{\"role\":\"tool\",\"tool_call_id\":\"call_x\",\"content\":\"out\"}"
+    );
+    fs::write(&ctx, format!("{orphan}\n")).unwrap();
+    fs::write(dir.join("gish.toml"), "[repair]\ntool_pairing = false\n").unwrap();
+    let out = gish(&[], &dir);
+    assert_eq!(out.status.code(), Some(1), "stderr: {}", stderr(&out));
+    let err = stderr(&out);
+    assert!(err.contains("repair.tool_pairing is false"), "{err}");
+    assert!(err.contains("line 2"), "{err}");
+    assert_eq!(fs::read_to_string(&ctx).unwrap(), format!("{orphan}\n"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn init_keeps_existing_config_and_supports_custom_config_path() {
     let dir = temp_dir("init-cfg");
     fs::write(dir.join("gish.toml"), "[provider]\nmodel = \"custom\"\n").unwrap();
