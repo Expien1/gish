@@ -59,6 +59,9 @@ struct Args {
     /// include model reasoning_content in output
     #[argh(switch)]
     show_thinking: bool,
+    /// disable shell tool calls (pure text chat)
+    #[argh(switch)]
+    no_tools: bool,
     /// color output: auto (default), always, never
     #[argh(option)]
     color: Option<ColorChoice>,
@@ -105,6 +108,7 @@ Core options:
   --show-tools <MODE>        Tool output: off (default), call_only, all
   --show-thinking            Include model reasoning_content
   --show-metadata            Include aggregate usage in JSON output only
+  -nt, --no-tools            Disable shell tool calls (pure text chat)
   --color <MODE>             Color: auto (default), always, never
 
 Other options:
@@ -145,6 +149,15 @@ fn main() -> ExitCode {
     if wants_help {
         print_help();
         return ExitCode::SUCCESS;
+    }
+    // argh short flags are single-character; translate the `-nt` alias before parsing.
+    let mut after_double_dash = false;
+    for arg in &mut argv {
+        if arg == "--" {
+            after_double_dash = true;
+        } else if !after_double_dash && arg == "-nt" {
+            *arg = "--no-tools".to_string();
+        }
     }
     let arg_refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     let args = match Args::from_args(&[program.as_str()], &arg_refs) {
@@ -253,7 +266,7 @@ fn main() -> ExitCode {
         };
     }
 
-    let loaded_cfg = match config::resolve(args.config.as_deref()) {
+    let mut loaded_cfg = match config::resolve(args.config.as_deref()) {
         Ok(c) => c,
         Err(e) => {
             return fail(
@@ -262,6 +275,9 @@ fn main() -> ExitCode {
             );
         }
     };
+    if args.no_tools {
+        loaded_cfg.config.runtime.enable_tools = false;
+    }
     let cfg = &loaded_cfg.config;
     style = Styler::new(args.color.unwrap_or(cfg.output.color));
 

@@ -78,6 +78,19 @@ pub fn run(
     let initial = context::load(context_path).map_err(anyhow::Error::msg)?;
     print_warnings(&initial.warnings, &output.style);
     let system_hash = context::context_system_hash(&initial);
+    if !config.runtime.enable_tools
+        && initial.messages.iter().any(|m| {
+            m.role == "tool" || m.tool_calls.as_ref().is_some_and(|calls| !calls.is_empty())
+        })
+    {
+        eprintln!(
+            "{}",
+            output.style.paint_stderr(
+                YELLOW,
+                "gish: tools are disabled but the context contains tool messages; providers may reject them"
+            )
+        );
+    }
 
     let mut last_tool_output = String::new();
     let mut outcome = None;
@@ -98,6 +111,7 @@ pub fn run(
             model: &config.provider.model,
             messages: &loaded.messages,
             reasoning_effort: config.provider.reasoning_effort.as_deref(),
+            enable_tools: config.runtime.enable_tools,
             max_tokens: config.provider.max_tokens,
             shell_info: &shell_info,
         };
@@ -116,7 +130,16 @@ pub fn run(
             emit_stdout(&output.style, Some(DIM), reasoning);
         }
 
-        if response.tool_calls.is_empty() {
+        if !config.runtime.enable_tools && !response.tool_calls.is_empty() {
+            eprintln!(
+                "{}",
+                output.style.paint_stderr(
+                    YELLOW,
+                    "gish: tool_calls returned but tools are disabled; ignoring them"
+                )
+            );
+        }
+        if response.tool_calls.is_empty() || !config.runtime.enable_tools {
             let content = response.content.unwrap_or_default();
             let reasoning = response.reasoning_content;
             let message = Message::assistant(Some(content.clone()), reasoning.clone(), None);

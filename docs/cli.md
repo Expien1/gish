@@ -23,6 +23,7 @@ gish --version
 | `--show-metadata` | 无 | 仅 JSON 格式有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
 | `--show-tools <mode>` | 无 | 工具输出粒度：`off`（默认）/ `call_only`（仅命令）/ `all`（命令 + 模型可见结果）；显式给出时覆盖 `[output] tools` |
 | `--show-thinking` | 无 | 输出中包含模型 `reasoning_content`（默认不输出） |
+| `--no-tools` | `-nt` | 关闭 shell 工具调用（纯文本聊天）：请求省略 `tools`/`tool_choice`，不执行命令，一轮结束；覆盖 `[runtime] enable_tools = false`；与只控制显示的 `--show-tools` 不同 |
 | `--color <mode>` | 无 | 终端颜色：`auto`（默认，按 TTY/NO_COLOR/TERM 自动）、`always`、`never`；JSON stdout 永不着色 |
 | `--help` | `-h` | 打印用法说明后退出 0 |
 | `MESSAGE...` | — | 位置输入，与 `--input` 语义相同；与 `--init` 同用时为 system 提示词文件路径 |
@@ -67,4 +68,6 @@ gish --version
 - `gish: cannot read system prompt file <path>: <原因>`（退出 2，不创建文件）
 - `gish: --show-metadata requires JSON output (--json or [output] format = "json")`
 - `gish: multiple tool_calls returned; only the first is executed`
+- `gish: tool_calls returned but tools are disabled; ignoring them`
+- `gish: tools are disabled but the context contains tool messages; providers may reject them`
 - `gish: MAX_TURNS reached without final answer`（仅在配置正整数 `max_turns` 并达到上限时，退出码 3）

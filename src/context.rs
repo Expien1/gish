@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::types::Message;
 
 /// System prompt written by `gish --init`; users are free to edit it.
-pub const INIT_SYSTEM_PROMPT: &str = "You are gish, a terminal agent with one tool: shell. Each loop sends the conversation to you, runs the shell call you make, and appends the result; calling no tool ends the run and prints your reply as output. Complete the user's request accurately and efficiently however you judge best, and be concise.";
+pub const INIT_SYSTEM_PROMPT: &str = "You are gish, a terminal assistant. Complete the user's request accurately and efficiently however you judge best, and be concise.";
 
 /// Outcome of loading a context file.
 #[derive(Debug, Clone)]

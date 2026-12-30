@@ -996,6 +996,128 @@ fn input_forms_default_context_and_config_selection() {
 }
 
 #[test]
+fn no_tools_flag_and_config_omit_tools_from_request() {
+    let server = MockServer::start(|_, _, _| chat_response(text_message("ok"), None));
+
+    // `-nt` alias disables tools for this run.
+    let (dir, ctx) = setup(&server, "notools_flag", "");
+    let out = run_gish(&dir, &["-nt", "-c", ctx.to_str().unwrap(), "hi"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // System template no longer mentions the shell tool.
+    let msgs = load_messages(&ctx);
+    assert_eq!(msgs.len(), 3);
+    assert_eq!(msgs[0]["role"], "system");
+    assert!(!msgs[0]["content"].as_str().unwrap().contains("shell"));
+    assert_eq!(msgs[2]["role"], "assistant");
+    fs::remove_dir_all(dir).unwrap();
+
+    // `[runtime] enable_tools = false` disables tools without the flag.
+    let server2 = MockServer::start(|_, _, _| chat_response(text_message("ok"), None));
+    let (dir2, ctx2) = setup(&server2, "notools_cfg", "[runtime]\nenable_tools = false\n");
+    let out2 = run_gish(&dir2, &["-c", ctx2.to_str().unwrap(), "hi"]);
+    assert_eq!(
+        out2.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].1.get("tools").is_none());
+    assert!(requests[0].1.get("tool_choice").is_none());
+    let requests2 = server2.requests.lock().unwrap();
+    assert_eq!(requests2.len(), 1);
+    assert!(requests2[0].1.get("tools").is_none());
+    assert!(requests2[0].1.get("tool_choice").is_none());
+    drop(requests);
+    drop(requests2);
+    fs::remove_dir_all(dir2).unwrap();
+}
+
+#[test]
+fn disabled_tools_ignore_returned_tool_calls() {
+    let server = MockServer::start(|_, _, _| {
+        chat_response(
+            tool_call("t1", json!({"command": "touch-should-not-run"}), "r"),
+            None,
+        )
+    });
+    let (dir, ctx) = setup(&server, "notools_weird", "");
+    let out = run_gish(&dir, &["--no-tools", "-c", ctx.to_str().unwrap(), "hi"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("tool_calls returned but tools are disabled; ignoring them"),
+        "{err}"
+    );
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].1.get("tools").is_none());
+    drop(requests);
+    let msgs = load_messages(&ctx);
+    assert_eq!(msgs.len(), 3);
+    assert_eq!(msgs[2]["role"], "assistant");
+    assert!(msgs[2].get("tool_calls").is_none());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn disabled_tools_warn_when_context_has_tool_history() {
+    let server = MockServer::start(|_, _, _| chat_response(text_message("ok"), None));
+    let dir = temp_dir("notools_history");
+    let ctx = dir.join("context.jsonl");
+    assert_eq!(
+        run_gish(&dir, &["--init", "-c", ctx.to_str().unwrap()])
+            .status
+            .code(),
+        Some(0)
+    );
+    let system = fs::read_to_string(&ctx).unwrap();
+    let history = [
+        system.trim().to_string(),
+        json!({"role": "user", "content": "old"}).to_string(),
+        tool_call("t1", json!({"command": "echo old"}), "r").to_string(),
+        json!({"role": "tool", "tool_call_id": "t1", "content": "exit_code: 0\nstdout:\nold"})
+            .to_string(),
+        json!({"role": "user", "content": "new"}).to_string(),
+    ]
+    .join("\n");
+    fs::write(&ctx, format!("{history}\n")).unwrap();
+    fs::write(
+        dir.join("gish.toml"),
+        format!(
+            "[provider]\nbase_url = \"{}/hist\"\napi_key = \"mock-key\"\n",
+            server.base_url
+        ),
+    )
+    .unwrap();
+    let out = run_gish(&dir, &["--no-tools", "-c", ctx.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("tools are disabled but the context contains tool messages"),
+        "{err}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn color_modes_apply_only_to_text_output() {
     let make_server = || {
         MockServer::start(|_, n, _| {

@@ -135,13 +135,13 @@ shell 工具的 schema 由代码生成（`provider/openai_compat.rs`），用户
 
 ### 4.5 初始化模板
 
-`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[runtime]` / `[output]` 三个表：`[runtime]`、`[output]` 显式填入 gish 全部默认值（绝对 shell 路径、`max_turns=0`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。`gish --init <file>` 可额外传入一个位置参数：读取该文件全文（去掉可能的 UTF-8 BOM）作为 system prompt；不提供时使用下面的默认**极简 system prompt**；文件不可读时报错退出 2 且不创建任何文件。默认模板例如：
+`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[runtime]` / `[output]` 三个表：`[runtime]`、`[output]` 显式填入 gish 全部默认值（绝对 shell 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。`gish --init <file>` 可额外传入一个位置参数：读取该文件全文（去掉可能的 UTF-8 BOM）作为 system prompt；不提供时使用下面的默认**极简 system prompt**；文件不可读时报错退出 2 且不创建任何文件。默认模板例如：
 
 ```json
-{"role":"system","content":"You are gish, a terminal agent with one tool: shell. Each loop sends the conversation to you, runs the shell call you make, and appends the result; calling no tool ends the run and prints your reply as output. Complete the user's request accurately and efficiently however you judge best, and be concise."}
+{"role":"system","content":"You are gish, a terminal assistant. Complete the user's request accurately and efficiently however you judge best, and be concise."}
 ```
 
-**这个 system prompt 是模板内容，用户可自由编辑**。gish 不区分“内置”和“用户”system——JSONL 第一行是什么，就是什么。
+**这个 system prompt 是模板内容，用户可自由编辑**。gish 不区分“内置”和“用户”system——JSONL 第一行是什么，就是什么。默认提示词不含工具描述（工具能力由请求中的 `tools` schema 表达），因此 `--no-tools` 下不会出现提示词矛盾。
 
 ## 5. CLI 接口
 
@@ -162,6 +162,7 @@ gish --version
 | `--show-metadata` | 无 | 否 | 仅 JSON 有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
 | `--show-tools <mode>` | 无 | 否 | `off`（默认）/`call_only`（仅工具调用命令）/`all`（命令 + 模型可见结果）；显式给出时覆盖 `[output] tools` |
 | `--show-thinking` | 无 | 否 | 输出中包含模型 `reasoning_content`（默认不输出） |
+| `--no-tools` | `-nt` | 否 | 关闭 shell 工具调用，退化为纯文本聊天：请求不带 `tools`/`tool_choice`，循环一轮结束；覆盖 `[runtime] enable_tools`；与 `--show-tools`（仅控制显示）无关 |
 | `--color <mode>` | 无 | 否 | 文本输出颜色：`auto`（默认，按流判断 TTY/NO_COLOR/TERM=dumb）、`always`、`never`；JSON stdout 永不着色 |
 | `--help` | `-h` | 否 | 打印用法说明后退出 0 |
 | `MESSAGE...` | — | 否 | 位置输入，语义与 `--input` 完全相同（多个参数先以空格连接，若结果是已存在文件路径则读取文件） |
@@ -208,6 +209,7 @@ max_tokens = 4096           # 可选；正整数，不填不传
 shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
 max_turns = 0               # 可选；单次运行最大模型请求轮数；0 = 无限（默认），正整数 = 硬上限
 obfuscate_api_key = true    # 可选；true（默认）时把明文 api_key 混淆后写回配置文件
+enable_tools = true         # 可选；false 时不发 tools、不执行工具（纯文本聊天）
 
 [output]                    # 输出策略
 format = "text"             # text | json
@@ -341,6 +343,8 @@ gish: no pending user input. Append a user message to the context file, or provi
 }
 ```
 
+当 `[runtime] enable_tools = false` 或 CLI `-nt/--no-tools` 时，请求体省略 `tools` 与 `tool_choice`，仅发送聊天补全。
+
 `reasoning_effort`：如果配置文件有值，加入请求体顶层；否则**不传**。
 
 **不要传** `temperature`、`presence_penalty`、`frequency_penalty`：思考模式下这些参数不生效，设置不报错但被忽略。
@@ -376,6 +380,11 @@ loop:
     resp = provider.chat(messages, tools=[shell], reasoning_effort=cfg.reasoning_effort, max_tokens=cfg.max_tokens)
     append_usage_to_stderr(resp.usage)          # 可选诊断
 
+    if enable_tools is false:                    # 纯文本聊天：一轮结束
+        if resp.tool_calls is non-empty: warn and ignore
+        append_assistant_message(resp)           # 含 content 和 reasoning_content
+        print_stdout(resp.content)
+        break
     if resp.tool_calls is empty:
         append_assistant_message(resp)           # 含 content 和 reasoning_content
         append_to_jsonl(context_file, assistant_msg)
@@ -423,6 +432,8 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 
 | 场景 | 行为 | 退出码 |
 |---|---|---|
+| 工具禁用时服务端仍返回 `tool_calls` | stderr 警告并忽略，按普通回复结束（不执行） | 0 |
+| 工具禁用但上下文含旧 `tool`/`tool_calls` 消息 | 启动时 stderr 警告（不改文件；部分服务端可能拒绝） | 继续 |
 | `api_key` 混淆串格式非法或无法在本机解密 | stderr 说明，不发起请求、不改写文件 | 2 |
 | 写回混淆 `api_key` 或 shell 失败 | stderr 警告，本次继续 | 继续 |
 | 配置缺少 `api_key` | stderr `gish: api_key not set in config`，不写文件、不发起网络请求 | 2 |

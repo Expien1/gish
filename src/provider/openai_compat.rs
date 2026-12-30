@@ -80,8 +80,10 @@ pub fn parse_shell_args(arguments: &str) -> Result<ShellArgs, String> {
 struct RequestBody<'a> {
     model: &'a str,
     messages: &'a [Message],
-    tools: Vec<Value>,
-    tool_choice: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_choice: Option<&'static str>,
     stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<&'a str>,
@@ -97,8 +99,10 @@ pub fn build_request_body(request: &ChatRequest<'_>) -> Value {
     let body = RequestBody {
         model: request.model,
         messages: request.messages,
-        tools: vec![shell_tool_schema(request.shell_info)],
-        tool_choice: "auto",
+        tools: request
+            .enable_tools
+            .then(|| vec![shell_tool_schema(request.shell_info)]),
+        tool_choice: request.enable_tools.then_some("auto"),
         stream: false,
         reasoning_effort: request.reasoning_effort,
         max_tokens: request.max_tokens,
@@ -212,6 +216,7 @@ mod tests {
             model: "deepseek-flash",
             messages,
             reasoning_effort: None,
+            enable_tools: true,
             max_tokens: None,
             shell_info: "",
         }
@@ -338,6 +343,12 @@ mod tests {
         let body2 = build_request_body(&req2);
         assert_eq!(body2["reasoning_effort"], "high");
         assert!(body2.get("max_tokens").is_none());
+
+        let mut req_no_tools = request(&msgs);
+        req_no_tools.enable_tools = false;
+        let body_no_tools = build_request_body(&req_no_tools);
+        assert!(body_no_tools.get("tools").is_none());
+        assert!(body_no_tools.get("tool_choice").is_none());
 
         let mut req3 = request(&msgs);
         req3.max_tokens = Some(1024);

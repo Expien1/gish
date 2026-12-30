@@ -66,6 +66,7 @@ fn help_via_h_and_long_flag() {
         assert!(text.contains("--show-tools"), "{text}");
         assert!(text.contains("--show-thinking"), "{text}");
         assert!(text.contains("--show-metadata"), "{text}");
+        assert!(text.contains("-nt, --no-tools"), "{text}");
         assert!(text.contains("--color"), "{text}");
         assert!(!text.contains("-t, --show-tools"), "{text}");
         assert!(!text.contains("-T, --show-thinking"), "{text}");

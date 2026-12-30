@@ -15,6 +15,8 @@ pub struct ChatRequest<'a> {
     pub reasoning_effort: Option<&'a str>,
     /// Optional completion token cap sent as `max_tokens`.
     pub max_tokens: Option<u32>,
+    /// Whether to advertise the hard-coded `shell` tool.
+    pub enable_tools: bool,
     /// Stable shell description (executable path and family) embedded in the
     /// shell tool definition so the model knows which shell will run commands.
     pub shell_info: &'a str,

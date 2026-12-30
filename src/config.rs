@@ -2,7 +2,7 @@
 //!
 //! Config files group keys into three TOML tables:
 //! `[provider]` (`api_key`, `base_url`, `model`, `reasoning_effort`, `max_tokens`),
-//! `[runtime]` (`shell`, `max_turns`, `obfuscate_api_key`), and `[output]`
+//! `[runtime]` (`shell`, `max_turns`, `obfuscate_api_key`, `enable_tools`), and `[output]`
 //! (`format`, `metadata`, `tools`, `thinking`, `color`).
 //!
 //! Without `--config`: built-in defaults, overlaid by the user config
@@ -101,6 +101,8 @@ pub struct RuntimeConfig {
     pub max_turns: Option<u32>,
     /// Obfuscate a plaintext `api_key` and write it back to its config file.
     pub obfuscate_api_key: bool,
+    /// Advertise and execute the `shell` tool; `false` is pure text chat.
+    pub enable_tools: bool,
 }
 
 /// Output settings (`[output]`).
@@ -155,6 +157,7 @@ impl Config {
                 shell: None,
                 max_turns: None,
                 obfuscate_api_key: true,
+                enable_tools: true,
             },
             output: OutputConfig {
                 format: OutputFormat::Text,
@@ -202,6 +205,8 @@ pub struct RuntimeFile {
     pub max_turns: Option<Option<u32>>,
     /// `obfuscate_api_key` from the file, if present.
     pub obfuscate_api_key: Option<bool>,
+    /// `enable_tools` from the file, if present.
+    pub enable_tools: Option<bool>,
 }
 
 /// One config file's `[output]` fields.
@@ -296,6 +301,9 @@ fn apply(config: &mut Config, layer: FileConfig) {
     }
     if let Some(v) = r.obfuscate_api_key {
         config.runtime.obfuscate_api_key = v;
+    }
+    if let Some(v) = r.enable_tools {
+        config.runtime.enable_tools = v;
     }
     let o = layer.output;
     if let Some(v) = o.format {
@@ -451,6 +459,9 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                 "obfuscate_api_key" => {
                     cfg.runtime.obfuscate_api_key = Some(parse_bool(raw_value, key, line_no)?);
                 }
+                "enable_tools" => {
+                    cfg.runtime.enable_tools = Some(parse_bool(raw_value, key, line_no)?);
+                }
                 other => {
                     return Err(format!(
                         "line {line_no}: unknown key `{other}` in [runtime]"
@@ -582,6 +593,7 @@ pub fn init_template(shell_path: Option<&str>) -> String {
 shell = {shell_line}  # shell executable; auto-detected and pinned to an absolute path
 max_turns = 0                         # max provider turns per run; 0 = unlimited
 obfuscate_api_key = true              # obfuscate a plaintext api_key and write it back
+enable_tools = true                   # false = pure text chat (no shell tool sent)
 
 # Output policy defaults (explicitly filled in).
 [output]
@@ -1079,5 +1091,18 @@ mod tests {
         );
         assert!(text.contains("# api_key = \"sk-...\""));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn enable_tools_defaults_true_and_parses_switch() {
+        assert!(Config::defaults().runtime.enable_tools);
+        let cfg = parse("[runtime]\nenable_tools = false\n").unwrap();
+        assert_eq!(cfg.runtime.enable_tools, Some(false));
+        assert!(
+            parse("[runtime]\nenable_tools = nope\n")
+                .unwrap_err()
+                .contains("enable_tools")
+        );
+        assert!(init_template(Some("/bin/sh")).contains("enable_tools = true"));
     }
 }

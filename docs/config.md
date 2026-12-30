@@ -29,6 +29,7 @@ max_tokens = 4096             # 可选：单次回复 completion token 上限，
 shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # 可选：shell 路径或名称；空/不填自动探测
 max_turns = 0                 # 可选：单次运行最大模型请求轮数；0 = 无限（默认），正整数 = 硬上限
 obfuscate_api_key = true      # 可选：true（默认）时把明文 api_key 混淆后写回配置文件
+enable_tools = true           # 可选：false 时不发 tools、不执行工具（纯文本聊天）
 
 # 输出策略（强调输出相关配置）
 [output]
@@ -43,6 +44,7 @@ color = "auto"                # auto | always | never（仅文本输出；JSON s
 - `max_tokens`：可选；限制单轮输出成本，不填则请求不携带该字段。
 - `shell`：可写绝对/相对路径（推荐）或 PATH 中的名称（如 `bash`）；支持 `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash`（`-c`）、`pwsh`、`powershell.exe`（PowerShell 5.1 UTF-8 兼容层）、`cmd.exe`（`/D /C`）。未知/缺失在启动前以退出码 2 报错。
 - `max_turns`：`0`（或省略）= 无限轮（默认）；正整数 = 单次运行最多模型请求轮数（含最终回答轮）。达到上限退出码 3。
+- `enable_tools`：默认 `true`。为 `false` 时请求体省略 `tools`/`tool_choice`，模型只做纯文本回复，agent 循环一轮结束；`-nt/--no-tools` 可单次覆盖为 `false`。
 - `obfuscate_api_key`：默认 `true`。为 `true` 时明文 `api_key` 会在发起请求前混淆并写回提供该 key 的配置文件；已混淆的 key 无论开关如何都会解密使用。为 `false` 时不主动写回。
 - `format`：`text` 或 `json`；与 CLI `-j/--json` 同时存在时取 json。
 - `metadata`：仅 json 生效；若有效输出格式为 text 且 `--show-metadata`/`metadata = true`，启动前报配置/用法错误（退出 2）。
@@ -56,7 +58,7 @@ color = "auto"                # auto | always | never（仅文本输出；JSON s
 
 `gish --init` 在配置不存在时生成模板（已存在不覆盖并在 stderr 提示；`-f` 可指定模板路径）：
 
-- `[runtime]`、`[output]` 显式写出 gish 自身的全部默认值（探测到的绝对 `shell` 路径、`max_turns=0`、`obfuscate_api_key=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`）；
+- `[runtime]`、`[output]` 显式写出 gish 自身的全部默认值（探测到的绝对 `shell` 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`）；
 - `[provider]` 字段默认全部注释掉（含 `# api_key`），表示 provider 侧选项而非 gish 运行默认值，用户手动取消注释填写。
 
 ## 自动探测 shell 并写回
@@ -94,7 +96,7 @@ color = "auto"                # auto | always | never（仅文本输出；JSON s
 | `provider.base_url` / `model` / `api_key` | 切换端点、模型与账号，配合 `-f` 多配置文件使用 |
 | `provider.reasoning_effort` | DeepSeek 思考模式推理强度，影响质量/延迟/token 成本；留空用厂商默认 |
 | `provider.max_tokens` | 限制单次输出 token，防止成本失控 |
-| `runtime.shell` / `max_turns` | 固定实际 shell（并写入工具描述）、控制单次运行最大轮数 |
+| `runtime.shell` / `max_turns` / `enable_tools` | 固定实际 shell（并写入工具描述）、控制单次运行最大轮数、开启/关闭 shell 工具（纯文本聊天） |
 | `output.format` / `metadata` / `tools` / `thinking` / `color` | 选择纯文本/JSON、输出粒度与终端着色，详见 [guide.md](guide.md#8-输出与过程观察) 与 [json.md](json.md) |
 
 暂不支持：`temperature`/`top_p`/`presence_penalty`/`frequency_penalty`（DeepSeek 思考模式不生效）、`thinking`（非当前协议字段）、`tools`/`tool_choice`/并行 `n`（工具 schema 硬编码、v1 不并行）、`stream`（v1 不做流式）。
