@@ -62,8 +62,8 @@ color = "auto"              # auto | always | never
 - `--model` 参数已移除，模型只由配置文件决定。
 - 配置里没有 `api_key`（或为空串）时，在写文件、发请求之前以退出码 2 退出并提示 `gish: api_key not set in config`。
 - 哪些模型字段值得配置、为什么暂不加入 `temperature`/`thinking` 等，见 [config.md](config.md#模型相关配置为什么加这些为什么不加那些)。
-- 配置文件包含密钥：请把它加入 `.gitignore`，不要提交；gish 不会把 key 写进 stdout、JSONL 或日志。
-- `gish --init` 生成配置模板（已有 `gish.toml` 不覆盖）：`[runtime]`、`[output]` 显式填入 gish 自己的全部默认值（探测到的 shell 路径、`max_turns=0`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`）；`[provider]` 字段默认全部注释掉，表示它们是 provider 侧设置而非 gish 运行默认值（省略时 gish 内置回退 `base_url`/`model`），需要手动取消注释填入 `api_key` 等。不提供 `--api-key`，避免密钥留在 shell 历史/进程列表。设计意图与字段说明见 [config.md](config.md#设计意图)。
+- 配置文件包含密钥：请把它加入 `.gitignore`，不要提交；gish 不会把 key 写进 stdout、JSONL 或日志。明文 `api_key` 首次运行后默认会被混淆写回为 `gish-enc:...`（绑定当前机器，`[runtime] obfuscate_api_key = false` 可关闭写回），换机后需重新填入明文 key，详见 [config.md](config.md#api_key-混淆)。
+- `gish --init` 生成配置模板（已有 `gish.toml` 不覆盖）：`[runtime]`、`[output]` 显式填入 gish 自己的全部默认值（探测到的 shell 路径、`max_turns=0`、`obfuscate_api_key=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`）；`[provider]` 字段默认全部注释掉，表示它们是 provider 侧设置而非 gish 运行默认值（省略时 gish 内置回退 `base_url`/`model`），需要手动取消注释填入 `api_key` 等。不提供 `--api-key`，避免密钥留在 shell 历史/进程列表。设计意图与字段说明见 [config.md](config.md#设计意图)。
 
 ## 4. 第一次运行
 

@@ -15,7 +15,7 @@ gish --init
 gish --init prompt.txt
 # gish.toml 分为 [provider]（模型/端点/密钥）、[runtime]（shell、max_turns）、[output]（输出策略）；
 # 模板已显式填入 [runtime]/[output] 默认值与自动探测到的绝对 shell 路径；[provider] 字段默认注释，
-# 手动取消注释并填入 api_key 即可
+# 手动取消注释并填入 api_key 即可（首次运行会按 [runtime] obfuscate_api_key=true 混淆写回）
 
 # 2. 发起一次任务（--input / 位置参数 / 管道 stdin 三选一，默认读 gish.jsonl）
 gish "列出当前目录的 .rs 文件"
@@ -46,11 +46,11 @@ stdout 只输出用户选择的内容：默认是模型最终文本，可直接�
 
 ## 构建与度量
 
-- 依赖：直接运行时依赖 5 个（`ureq` 3.x `rustls`+`json`、`serde`、`serde_json`、`argh`、`anyhow`），无禁止列表中的 crate。
-- `cargo tree -e normal --prefix none | sed 's/ v[0-9].*//' | sort -u` 实测：**35** 个唯一 crate（含 `gish` 自身与 6 个 proc-macro/derive：`argh_derive`、`serde_derive`、`syn`、`proc-macro2`、`quote`、`unicode-ident`）；剥离 proc-macro 后为 **28** 个运行时 crate。
+- 依赖：直接运行时依赖 8 个（`ureq` 3.x `rustls`+`json`、`serde`、`serde_json`、`argh`、`anyhow`、`machine-uid`、`sha2`、`base64`），无禁止列表中的 crate。
+- `cargo tree -e normal --prefix none | sed 's/ v[0-9].*//' | sort -u` 实测：**49** 个唯一 crate（含 `gish` 自身与 6 个 proc-macro/derive：`argh_derive`、`serde_derive`、`syn`、`proc-macro2`、`quote`、`unicode-ident`）；剥离 proc-macro 后为 **43** 个运行时 crate（新增的 `machine-uid` 在 Windows 上引入 `windows-registry` 等传递 crate）。
 - `cargo tree` 实测说明：ureq 3.6.1 的 `rustls` feature 实际拉入 `aws-lc-rs`/`aws-lc-sys` 而非 `ring`，且 `rustls` + `webpki-roots` 本身带约 20 个传递 crate，因此 SPEC 中“传递依赖个位数 / 去重后 ≤ 10”的目标在当前允许依赖集合内无法达成；未引入任何禁止依赖，按允许列表实现并在此记录偏差。
-- release 二进制（Windows x86_64 MSVC，`lto=true, strip=true, codegen-units=1`）：`ls -lh target/release/gish.exe` = **3.2M**（连同 `gish.pdb` 2.4M；Unix 平台请以当地 `ls -lh target/release/gish` 为准）。
-- 测试：`cargo test` 全部通过（48 个单元测试 + 20 个 CLI 测试 + 16 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
+- release 二进制（Windows x86_64 MSVC，`lto=true, strip=true, codegen-units=1`）：`ls -lh target/release/gish.exe` = **3.3M**（连同 `gish.pdb` 2.4M；Unix 平台请以当地 `ls -lh target/release/gish` 为准）。
+- 测试：`cargo test` 全部通过（55 个单元测试 + 21 个 CLI 测试 + 18 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
 
 ## 真实运行示例
 
@@ -110,7 +110,7 @@ JSONL diff 摘要（运行前 1 行，运行后共 7 行）：
 - 手工编辑 JSONL 会破坏 `assistant.tool_calls` 与 `tool` 配对时，gish 在加载时自动删除缺失的另一半并原子写回文件（stderr 逐条警告），详见 [docs/context.md](docs/context.md#上下文自动修复删除优先)；未改动仍成对的行保持原文本。
 - 多个 agent 可并行使用，但必须各自使用独立的上下文文件与工作目录；同一上下文文件并发运行没有文件锁，结果不保证（实测见 [docs/experiments.md](docs/experiments.md)）。
 - agent 可以通过 shell 递归调用 gish 派发子 agent（实测两级递归成功）；子进程读取其工作目录向上找到的 `gish.toml`（或由命令显式 `-f` 指定配置），但 gish 没有递归深度限制或预算控制，递归会按层数放大 token 消耗。
-- API key 保存在配置文件中：请把含真实 key 的 `gish.toml` 加入 `.gitignore` 并限制文件权限；环境变量 `DEEPSEEK_API_KEY` 不再被读取。
+- API key 保存在配置文件中：请把 `gish.toml` 加入 `.gitignore` 并限制文件权限；环境变量 `DEEPSEEK_API_KEY` 不再被读取。明文 `api_key` 首次运行后会混淆并写回为 `gish-enc:<salt>:<base64url>`（`[runtime] obfuscate_api_key = true` 时），绑定当前机器的 `machine_id`；换机/重装后无法解密，需要把明文 key 重新填进配置或设 `obfuscate_api_key = false`。这是防肩窥/误提交的混淆而非加密，同机可还原，详见 [docs/config.md](docs/config.md#api_key-混淆)。
 - shell 自动探测的绝对路径会写回 `gish.toml` 的 `[runtime] shell`，之后不再探测；该路径同时写入 `shell` 工具 description（`Current shell: <path> (<type>).`），同一配置下请求前缀稳定，模型无需靠报错试错来识别 shell。
 - 输出语义：stdout 只输出用户选择的内容（默认最终回答；`--show-thinking`/`--show-tools`/`--json` 按需扩展），stderr 只放警告/修复通知/错误；不再有 verbose/进度输出，纯文本不输出 metadata，JSON 的 `usage` 仅在 `--show-metadata` 时输出。
 - Windows PowerShell 5.1 与 7+ 均按同一契约实现（`taskkill /T /F /PID` 杀进程树），本仓库在 Windows（Git Bash + PowerShell）上完成测试；Linux/macOS 路径（`$SHELL`、`process_group` + `kill -KILL -pgid`）已实现但未在本机实跑，需在对应平台执行 `cargo test` 验证。

@@ -58,6 +58,8 @@ gish --version
 ## 错误信息要点
 
 - `gish: api_key not set in config`
+- `gish: malformed obfuscated api_key ...`（`api_key` 带 `gish-enc:` 前缀但格式非法，退出 2）
+- `gish: api_key cannot be decrypted on this machine (machine_id changed or config edited); replace it with the plaintext key`（退出 2）
 - `gish: invalid configuration: <原因>`
 - `gish: context file not found: <path>; run \`gish --init\` (or \`gish --init --context-jsonl <path>\`) first`
 - `gish: multiple input sources provided; provide exactly one of --input, positional argument, or stdin`

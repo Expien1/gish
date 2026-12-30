@@ -2,8 +2,8 @@
 //!
 //! Config files group keys into three TOML tables:
 //! `[provider]` (`api_key`, `base_url`, `model`, `reasoning_effort`, `max_tokens`),
-//! `[runtime]` (`shell`, `max_turns`), and `[output]` (`format`, `metadata`,
-//! `tools`, `thinking`).
+//! `[runtime]` (`shell`, `max_turns`, `obfuscate_api_key`), and `[output]`
+//! (`format`, `metadata`, `tools`, `thinking`, `color`).
 //!
 //! Without `--config`: built-in defaults, overlaid by the user config
 //! (`$XDG_CONFIG_HOME/gish/config.toml` or `~/.config/gish/config.toml`), then
@@ -99,6 +99,8 @@ pub struct RuntimeConfig {
     pub shell: Option<PathBuf>,
     /// Maximum provider turns per run; `None` means unlimited.
     pub max_turns: Option<u32>,
+    /// Obfuscate a plaintext `api_key` and write it back to its config file.
+    pub obfuscate_api_key: bool,
 }
 
 /// Output settings (`[output]`).
@@ -135,6 +137,8 @@ pub struct LoadedConfig {
     pub config: Config,
     /// Highest-priority existing config file, if any.
     pub source_file: Option<PathBuf>,
+    /// Config file that provided the effective `api_key`, if any.
+    pub api_key_source: Option<PathBuf>,
 }
 
 impl Config {
@@ -150,6 +154,7 @@ impl Config {
             runtime: RuntimeConfig {
                 shell: None,
                 max_turns: None,
+                obfuscate_api_key: true,
             },
             output: OutputConfig {
                 format: OutputFormat::Text,
@@ -195,6 +200,8 @@ pub struct RuntimeFile {
     pub shell: Option<String>,
     /// `max_turns` from the file: `None` = not specified, `Some(None)` = unlimited (0), `Some(Some(n))` = limit n.
     pub max_turns: Option<Option<u32>>,
+    /// `obfuscate_api_key` from the file, if present.
+    pub obfuscate_api_key: Option<bool>,
 }
 
 /// One config file's `[output]` fields.
@@ -227,10 +234,12 @@ pub fn resolve(config_file: Option<&Path>) -> Result<LoadedConfig, String> {
 pub fn resolve_explicit(path: &Path) -> Result<LoadedConfig, String> {
     let mut config = Config::defaults();
     let layer = load_file_required(path)?;
+    let api_key_source = layer.provider.api_key.is_some().then(|| path.to_path_buf());
     apply(&mut config, layer);
     Ok(LoadedConfig {
         config,
         source_file: Some(path.to_path_buf()),
+        api_key_source,
     })
 }
 
@@ -244,8 +253,12 @@ pub fn resolve_layered(
 ) -> Result<LoadedConfig, String> {
     let mut config = Config::defaults();
     let mut source_file = None;
+    let mut api_key_source = None;
     for path in [user_config, project_config].into_iter().flatten() {
         if let Some(layer) = load_file(path)? {
+            if layer.provider.api_key.is_some() {
+                api_key_source = Some(path.to_path_buf());
+            }
             apply(&mut config, layer);
             source_file = Some(path.to_path_buf());
         }
@@ -253,6 +266,7 @@ pub fn resolve_layered(
     Ok(LoadedConfig {
         config,
         source_file,
+        api_key_source,
     })
 }
 
@@ -279,6 +293,9 @@ fn apply(config: &mut Config, layer: FileConfig) {
     }
     if let Some(v) = r.max_turns {
         config.runtime.max_turns = v;
+    }
+    if let Some(v) = r.obfuscate_api_key {
+        config.runtime.obfuscate_api_key = v;
     }
     let o = layer.output;
     if let Some(v) = o.format {
@@ -431,6 +448,9 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                     })?;
                     cfg.runtime.max_turns = Some(if value == 0 { None } else { Some(value) });
                 }
+                "obfuscate_api_key" => {
+                    cfg.runtime.obfuscate_api_key = Some(parse_bool(raw_value, key, line_no)?);
+                }
                 other => {
                     return Err(format!(
                         "line {line_no}: unknown key `{other}` in [runtime]"
@@ -561,6 +581,7 @@ pub fn init_template(shell_path: Option<&str>) -> String {
 [runtime]
 shell = {shell_line}  # shell executable; auto-detected and pinned to an absolute path
 max_turns = 0                         # max provider turns per run; 0 = unlimited
+obfuscate_api_key = true              # obfuscate a plaintext api_key and write it back
 
 # Output policy defaults (explicitly filled in).
 [output]
@@ -592,39 +613,62 @@ pub fn write_init_template(path: &Path, shell_path: Option<&str>) -> Result<bool
     Ok(true)
 }
 
+/// Persist `api_key = "<stored>"` under `[provider]` in an existing config file,
+/// preserving all other lines, comments and formatting.
+pub fn write_api_key(path: &Path, stored: &str) -> Result<(), String> {
+    write_string_setting(path, "provider", "api_key", stored)
+}
+
 /// Persist `shell = "<path>"` under `[runtime]` in an existing config file,
 /// preserving all other lines, comments and formatting.
 pub fn write_shell_setting(path: &Path, shell_path: &str) -> Result<(), String> {
+    write_string_setting(path, "runtime", "shell", shell_path)
+}
+
+/// Replace `key = "<value>"` within `[<section>]`, keeping any trailing inline
+/// comment; inserts the line after the section header when absent.
+fn write_string_setting(
+    path: &Path,
+    section_name: &str,
+    key_name: &str,
+    value: &str,
+) -> Result<(), String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let new_line = format!("shell = \"{}\"", escape_toml_string(shell_path));
+    let new_line = format!("{key_name} = \"{}\"", escape_toml_string(value));
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let mut section: Option<String> = None;
-    let mut runtime_header: Option<usize> = None;
+    let mut section_header: Option<usize> = None;
     let mut replaced = false;
     for (i, line) in lines.iter_mut().enumerate() {
         let code = strip_comment(line).trim();
         if code.starts_with('[') && code.ends_with(']') {
             section = Some(code[1..code.len() - 1].trim().to_string());
-            if section.as_deref() == Some("runtime") {
-                runtime_header = Some(i);
+            if section.as_deref() == Some(section_name) {
+                section_header = Some(i);
             }
             continue;
         }
-        if section.as_deref() == Some("runtime")
+        if section.as_deref() == Some(section_name)
             && let Some((key, _)) = code.split_once('=')
-            && key.trim() == "shell"
+            && key.trim() == key_name
         {
-            *line = new_line.clone();
+            let trimmed_start = line.len() - line.trim_start().len();
+            let trailing = line[trimmed_start + code.len()..].trim();
+            *line = if trailing.is_empty() {
+                new_line.clone()
+            } else {
+                format!("{new_line}  {trailing}")
+            };
             replaced = true;
             break;
         }
     }
     if !replaced {
-        match runtime_header {
+        match section_header {
             Some(idx) => lines.insert(idx + 1, new_line),
             None => {
-                lines.push("[runtime]".into());
+                lines.push(format!("[{section_name}]"));
                 lines.push(new_line);
             }
         }
@@ -968,5 +1012,72 @@ mod tests {
         assert_eq!(find_project_config(&nested), Some(repo.join("gish.toml")));
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(outer).unwrap();
+    }
+
+    #[test]
+    fn obfuscate_api_key_defaults_true_and_parses_switch() {
+        assert!(Config::defaults().runtime.obfuscate_api_key);
+        let cfg = parse("[runtime]\nobfuscate_api_key = false\n").unwrap();
+        assert_eq!(cfg.runtime.obfuscate_api_key, Some(false));
+        let cfg = parse("[runtime]\nobfuscate_api_key = maybe\n");
+        assert!(cfg.unwrap_err().contains("obfuscate_api_key"));
+        let template = init_template(Some("/bin/sh"));
+        assert!(template.contains("obfuscate_api_key = true"));
+    }
+
+    #[test]
+    fn api_key_source_tracks_file_that_supplied_the_key() {
+        let dir = temp_dir("key-source");
+        let user = dir.join("user.toml");
+        let project = dir.join("project.toml");
+        fs::write(&user, "[provider]\napi_key = \"user-key\"\n").unwrap();
+        fs::write(&project, "[provider]\nmodel = \"m\"\n").unwrap();
+        let loaded = resolve_layered(Some(&project), Some(&user)).unwrap();
+        assert_eq!(loaded.source_file, Some(project.clone()));
+        assert_eq!(loaded.api_key_source, Some(user));
+
+        let explicit = dir.join("explicit.toml");
+        fs::write(&explicit, "[provider]\napi_key = \"k\"\n").unwrap();
+        let loaded = resolve_explicit(&explicit).unwrap();
+        assert_eq!(loaded.api_key_source, Some(explicit));
+
+        fs::write(&project, "[provider]\nmodel = \"m\"\n").unwrap();
+        let loaded = resolve_explicit(&project).unwrap();
+        assert_eq!(loaded.api_key_source, None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn write_api_key_preserves_everything_else() {
+        let dir = temp_dir("write-key");
+        let path = dir.join("gish.toml");
+        fs::write(
+            &path,
+            "# top comment\n[provider]\n# api_key = \"sk-...\"\napi_key = \"sk-plain\"  # my key\nmodel = \"m\"\n\n[runtime]\nshell = \"/bin/sh\"  # keep\nmax_turns = 0\n",
+        )
+        .unwrap();
+        write_api_key(&path, "gish-enc:123:abc").unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# top comment"));
+        assert!(text.contains("# api_key = \"sk-...\""));
+        assert!(
+            text.contains("api_key = \"gish-enc:123:abc\"  # my key"),
+            "{text}"
+        );
+        assert!(text.contains("model = \"m\""));
+        assert!(text.contains("shell = \"/bin/sh\"  # keep"));
+        assert!(text.contains("max_turns = 0"));
+        assert!(!text.contains("sk-plain"));
+
+        // Insert after the [provider] header when no active api_key line exists.
+        fs::write(&path, "[provider]\n# api_key = \"sk-...\"\nmodel = \"m\"\n").unwrap();
+        write_api_key(&path, "gish-enc:1:x").unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            text.starts_with("[provider]\napi_key = \"gish-enc:1:x\"\n"),
+            "{text}"
+        );
+        assert!(text.contains("# api_key = \"sk-...\""));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

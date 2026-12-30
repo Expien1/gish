@@ -3,6 +3,7 @@
 mod config;
 mod context;
 mod provider;
+mod secret;
 mod shell;
 mod style;
 mod types;
@@ -395,8 +396,10 @@ fn run_with_new_input(
     metadata: bool,
 ) -> ExitCode {
     let cfg = &loaded.config;
-    let Some(api_key) = require_api_key(cfg) else {
-        return fail(UiError::new(2, "api_key not set in config"), &output.style);
+    let api_key = match require_api_key(loaded, &output.style) {
+        Ok(Some(k)) => k,
+        Ok(None) => return fail(UiError::new(2, "api_key not set in config"), &output.style),
+        Err(err) => return fail(err, &output.style),
     };
     let shell = match resolve_shell_and_persist(loaded, &output.style) {
         Ok(s) => s,
@@ -445,8 +448,10 @@ fn run_with_pending_input(
         }
         return ExitCode::SUCCESS;
     }
-    let Some(api_key) = require_api_key(cfg) else {
-        return fail(UiError::new(2, "api_key not set in config"), &output.style);
+    let api_key = match require_api_key(loaded, &output.style) {
+        Ok(Some(k)) => k,
+        Ok(None) => return fail(UiError::new(2, "api_key not set in config"), &output.style),
+        Err(err) => return fail(err, &output.style),
     };
     let shell = match resolve_shell_and_persist(loaded, &output.style) {
         Ok(s) => s,
@@ -455,13 +460,60 @@ fn run_with_pending_input(
     run_agent(context_path, cfg, &shell, api_key, output, metadata)
 }
 
-fn require_api_key(cfg: &Config) -> Option<String> {
-    cfg.provider
+/// Resolve the usable plaintext API key: decrypt obfuscated values, or
+/// obfuscate a plaintext key and write it back to its config file when
+/// `[runtime] obfuscate_api_key` is enabled. `Ok(None)` means no key is set.
+fn require_api_key(
+    loaded: &config::LoadedConfig,
+    style: &Styler,
+) -> Result<Option<String>, UiError> {
+    let cfg = &loaded.config;
+    let Some(raw) = cfg
+        .provider
         .api_key
         .as_deref()
         .map(str::trim)
         .filter(|k| !k.is_empty())
-        .map(str::to_string)
+    else {
+        return Ok(None);
+    };
+    if secret::is_obfuscated(raw) {
+        let machine = secret::machine_id().map_err(|e| UiError::new(2, e))?;
+        let key = secret::deobfuscate(raw, &machine).map_err(|e| UiError::new(2, e))?;
+        return Ok(Some(key));
+    }
+    if cfg.runtime.obfuscate_api_key
+        && let Some(source) = &loaded.api_key_source
+    {
+        match secret::machine_id() {
+            Ok(machine) => {
+                let stored = secret::obfuscate(raw, &machine);
+                if let Err(e) = config::write_api_key(source, &stored) {
+                    eprintln!(
+                        "{}",
+                        style.paint_stderr(
+                            YELLOW,
+                            &format!(
+                                "gish: could not persist obfuscated api_key to {}: {e}",
+                                source.display()
+                            )
+                        )
+                    );
+                }
+            }
+            Err(e) => eprintln!(
+                "{}",
+                style.paint_stderr(
+                    YELLOW,
+                    &format!(
+                        "gish: {e}; leaving api_key un-obfuscated in {}",
+                        source.display()
+                    )
+                )
+            ),
+        }
+    }
+    Ok(Some(raw.to_string()))
 }
 
 fn usage_value(c: &JsonCollector) -> Value {

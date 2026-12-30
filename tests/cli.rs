@@ -240,6 +240,31 @@ fn missing_api_key_in_config_exits_2_before_network_and_leaves_context_unchanged
 }
 
 #[test]
+fn malformed_obfuscated_api_key_exits_2_without_network() {
+    let dir = temp_dir("badobf");
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    fs::write(
+        dir.join("gish.toml"),
+        "[provider]\napi_key = \"gish-enc:123:!!!\"\n",
+    )
+    .unwrap();
+    let before = fs::read_to_string(dir.join("gish.jsonl")).unwrap();
+
+    let out = gish(&["hello"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    let err = stderr(&out);
+    assert!(err.contains("malformed obfuscated api_key"), "{err}");
+    assert!(stdout(&out).is_empty());
+    assert_eq!(fs::read_to_string(dir.join("gish.jsonl")).unwrap(), before);
+    assert!(
+        fs::read_to_string(dir.join("gish.toml"))
+            .unwrap()
+            .contains("gish-enc:123:!!!")
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn environment_api_key_is_ignored() {
     let dir = temp_dir("envignored");
     assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));

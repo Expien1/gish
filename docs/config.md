@@ -18,6 +18,7 @@
 # 模型/端点（provider 侧选项；模板中默认注释）
 [provider]
 api_key = "sk-..."            # 实际运行 agent 时必填；缺失/空 -> gish: api_key not set in config
+                              # 首次运行后默认会混淆写回为 gish-enc:<salt>:<base64url>（见下）
 base_url = "https://api.deepseek.com"
 model = "deepseek-flash"
 reasoning_effort = "high"     # 可选：minimal|low|medium|high|xhigh|max|ultra
@@ -27,6 +28,7 @@ max_tokens = 4096             # 可选：单次回复 completion token 上限，
 [runtime]
 shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # 可选：shell 路径或名称；空/不填自动探测
 max_turns = 0                 # 可选：单次运行最大模型请求轮数；0 = 无限（默认），正整数 = 硬上限
+obfuscate_api_key = true      # 可选：true（默认）时把明文 api_key 混淆后写回配置文件
 
 # 输出策略（强调输出相关配置）
 [output]
@@ -37,10 +39,11 @@ thinking = false              # true 时在输出中包含模型 reasoning_conte
 color = "auto"                # auto | always | never（仅文本输出；JSON stdout 永不着色）
 ```
 
-- `api_key`：仅从配置文件读取，**不使用环境变量**；不会写入 stdout、JSONL 或日志。
+- `api_key`：仅从配置文件读取，**不使用环境变量**；不会写入 stdout、JSONL 或日志。明文值在首次运行时会按 `[runtime] obfuscate_api_key` 混淆写回，见下方「api_key 混淆」。
 - `max_tokens`：可选；限制单轮输出成本，不填则请求不携带该字段。
 - `shell`：可写绝对/相对路径（推荐）或 PATH 中的名称（如 `bash`）；支持 `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash`（`-c`）、`pwsh`、`powershell.exe`（PowerShell 5.1 UTF-8 兼容层）、`cmd.exe`（`/D /C`）。未知/缺失在启动前以退出码 2 报错。
 - `max_turns`：`0`（或省略）= 无限轮（默认）；正整数 = 单次运行最多模型请求轮数（含最终回答轮）。达到上限退出码 3。
+- `obfuscate_api_key`：默认 `true`。为 `true` 时明文 `api_key` 会在发起请求前混淆并写回提供该 key 的配置文件；已混淆的 key 无论开关如何都会解密使用。为 `false` 时不主动写回。
 - `format`：`text` 或 `json`；与 CLI `-j/--json` 同时存在时取 json。
 - `metadata`：仅 json 生效；若有效输出格式为 text 且 `--show-metadata`/`metadata = true`，启动前报配置/用法错误（退出 2）。
 - `tools`：`off`（默认，不输出工具信息）、`call_only`（只输出工具调用命令）、`all`（调用命令 + 模型可见的工具结果）；不存在只输出结果。纯文本/JSON 输出都遵循此过滤。
@@ -53,7 +56,7 @@ color = "auto"                # auto | always | never（仅文本输出；JSON s
 
 `gish --init` 在配置不存在时生成模板（已存在不覆盖并在 stderr 提示；`-f` 可指定模板路径）：
 
-- `[runtime]`、`[output]` 显式写出 gish 自身的全部默认值（探测到的绝对 `shell` 路径、`max_turns=0`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`）；
+- `[runtime]`、`[output]` 显式写出 gish 自身的全部默认值（探测到的绝对 `shell` 路径、`max_turns=0`、`obfuscate_api_key=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`）；
 - `[provider]` 字段默认全部注释掉（含 `# api_key`），表示 provider 侧选项而非 gish 运行默认值，用户手动取消注释填写。
 
 ## 自动探测 shell 并写回
@@ -62,12 +65,26 @@ color = "auto"                # auto | always | never（仅文本输出；JSON s
 - 解析结果（绝对可执行路径）写回当前生效配置文件的 `[runtime] shell`（`--config` 文件 > 最近项目 `gish.toml` > 已存在用户配置），保留其余内容与注释；名称/相对路径会规范化为绝对路径；文件不可写时 stderr 警告并继续。
 - 之后运行不再探测；工具 description 中的 `Current shell: <绝对路径> (<类型>).` 保持稳定，不破坏提示前缀缓存。
 
+
+## api_key 混淆
+
+默认（`[runtime] obfuscate_api_key = true`）在 `api_key` 仍为明文时，于每次运行发起请求前把它混淆后写回**提供该 key 的配置文件**（`--config` 文件、项目 `gish.toml` 或用户配置），并只替换 `api_key` 这一行，其余配置、注释与行内注释保持不变；其余位置（`--init`、`--version`、无待处理输入等）不触碰 key。
+
+- **存储格式**：`gish-enc:<salt>:<base64url(ciphertext)>`。前缀 `gish-enc:` 表示该值需要解密；无此前缀按明文使用。`salt` 是混淆时的 Unix 纳秒时间戳（十进制，不保密），`<base64url>` 为无填充密文。
+- **算法**：`seed = SHA256(machine_id || salt)`；密钥流每块 `SHA256(seed || counter_be_u64)`，截取到与明文等长后逐字节 XOR；`machine_id` 由 `machine-uid` 读取本机系统 ID。解密使用完全相同的过程。已混淆的 key 只能在生成它的同一台机器上解密。
+- **定位与错误**：`api_key` 以 `gish-enc:` 开头但格式非法时退出 2（`malformed obfuscated api_key`），不会当作明文；解密结果不是有效 UTF-8 时退出 2（`api_key cannot be decrypted on this machine (machine_id changed or config edited); replace it with the plaintext key`）。若换机/重装后碰巧解出有效 UTF-8 乱码，则表现为 API 返回 HTTP 401（退出 4）。
+- **开关**：`obfuscate_api_key = false` 时不写回混淆（保持明文）；但如果文件里已经是混淆值，仍会解密使用且不会改回明文。对已混淆 key 无需也不能用开关跳过解密。
+- **恢复/轮换**：把明文 key 填回配置（覆盖混淆串或另起一行），下次运行会按开关自动重新混淆。`--config` 指定的只读文件写回失败只 stderr 警告，本次仍用明文运行。
+- **`machine_id` 不确定性**：无法读取时，混淆会放弃写回并 stderr 警告（仍用明文运行）；解密已混淆 key 则退出 2。
+- **威胁模型**：只防止肩窥、截图、误把配置提交或粘贴导致明文泄露，并让 key 绑定当前机器；**不是加密**——同机能读取 `machine_id` 的人可以还原明文。
+
 ## 设计意图
 
 - **三表拆分**：`[provider]` 属模型/协议层，`[runtime]` 属执行环境，`[output]` 集中输出控制；输出配置有独立清晰的名字，换模型只需改 provider 或换配置文件。
 - **模板默认值显式、provider 注释**：`[runtime]`/`[output]` 是 gish 自身默认行为，显式写出便于发现修改；`[provider]` 是厂商侧设置，gish 仅提供内置回退，注释表示不是 gish 运行默认值。
 - **默认无限轮 + 可选 `max_turns`**：固定小上限会截断复杂任务；参考 FreeHand/pi，默认不限制，用户可按无人值守需要设正整数上限（详见 [design-notes.md](design-notes.md)）。
 - **不提供 `--api-key`**：避免密钥留在 shell 历史/进程列表；模板注释占位提示手动填写。
+- **默认混淆写回**：避免密钥长期以明文留在配置文件；机器绑定 + 时间戳盐避免预制密文搬运；算法保持极简（无额外格式版本/校验字段），机器变化后的恢复动作始终是重填明文，故不加校验标签。
 - **输出开关独立**：`metadata`/`tools`/`thinking` 三项正交，只影响 stdout 显示，不影响工具执行与上下文持久化；纯文本不输出 metadata，保持模型内容纯净。
 
 ## 模型相关配置：为什么加这些、为什么不加那些

@@ -32,6 +32,7 @@ type Reply = (u16, String);
 struct MockServer {
     base_url: String,
     requests: Arc<Mutex<Vec<(String, Value)>>>,
+    auths: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 impl MockServer {
@@ -42,13 +43,15 @@ impl MockServer {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
+        let auths = Arc::new(Mutex::new(Vec::new()));
+        let auth_log = auths.clone();
         let log = requests.clone();
         std::thread::spawn(move || {
             let mut counts: std::collections::HashMap<String, usize> =
                 std::collections::HashMap::new();
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { break };
-                let Some((path, body)) = read_request(stream.try_clone().unwrap()) else {
+                let Some((path, body, auth)) = read_request(stream.try_clone().unwrap()) else {
                     continue;
                 };
                 let scenario = path
@@ -60,6 +63,7 @@ impl MockServer {
                 let n = *counts.get(&scenario).unwrap_or(&0);
                 counts.insert(scenario.clone(), n + 1);
                 log.lock().unwrap().push((scenario.clone(), body.clone()));
+                auth_log.lock().unwrap().push(auth);
                 let (status, payload) = handler(&scenario, n, &body);
                 write_response(stream, status, &payload);
             }
@@ -67,11 +71,12 @@ impl MockServer {
         Self {
             base_url: format!("http://{addr}"),
             requests,
+            auths,
         }
     }
 }
 
-fn read_request(mut stream: TcpStream) -> Option<(String, Value)> {
+fn read_request(mut stream: TcpStream) -> Option<(String, Value, Option<String>)> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -102,8 +107,13 @@ fn read_request(mut stream: TcpStream) -> Option<(String, Value)> {
         }
         buf.extend_from_slice(&chunk[..n]);
     }
+    let auth = head.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.eq_ignore_ascii_case("authorization")
+            .then(|| v.trim().to_string())
+    });
     let body = serde_json::from_slice(&buf[header_end..header_end + content_length]).ok()?;
-    Some((path, body))
+    Some((path, body, auth))
 }
 
 fn write_response(mut stream: TcpStream, status: u16, payload: &str) {
@@ -820,6 +830,70 @@ fn shell_path_is_persisted_and_identical_in_tool_description() {
         .collect();
     assert_eq!(descs[0], descs[1]);
     assert!(descs[0].contains(&format!("Current shell: {shell_path} (")));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn api_key_is_obfuscated_in_config_and_sent_plaintext() {
+    let server = MockServer::start(|_, _, _| chat_response(text_message("ok"), None));
+    let (dir, ctx) = setup(&server, "obfkey", "");
+    let cfg_path = dir.join("gish.toml");
+    let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "first"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let cfg = fs::read_to_string(&cfg_path).unwrap();
+    assert!(!cfg.contains("\"mock-key\""), "{cfg}");
+    let key_line = cfg
+        .lines()
+        .find(|l| l.trim_start().starts_with("api_key = \""))
+        .expect("api_key line should exist");
+    assert!(key_line.contains("gish-enc:"), "{key_line}");
+    assert!(cfg.contains("[runtime]"), "{cfg}");
+
+    // Second run decrypts the stored value and leaves the file unchanged.
+    let out2 = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "second"]);
+    assert_eq!(
+        out2.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
+    assert_eq!(cfg, fs::read_to_string(&cfg_path).unwrap());
+
+    let auths = server.auths.lock().unwrap();
+    assert_eq!(auths.len(), 2);
+    for auth in auths.iter() {
+        assert_eq!(auth.as_deref(), Some("Bearer mock-key"));
+    }
+    drop(auths);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn obfuscate_api_key_false_keeps_plaintext_key() {
+    let server = MockServer::start(|_, _, _| chat_response(text_message("ok"), None));
+    let (dir, ctx) = setup(
+        &server,
+        "plainkey",
+        "[runtime]\nobfuscate_api_key = false\n",
+    );
+    let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let cfg = fs::read_to_string(dir.join("gish.toml")).unwrap();
+    assert!(cfg.contains("api_key = \"mock-key\""), "{cfg}");
+    assert!(!cfg.contains("gish-enc:"), "{cfg}");
+    let auths = server.auths.lock().unwrap();
+    assert_eq!(auths[0].as_deref(), Some("Bearer mock-key"));
+    drop(auths);
     fs::remove_dir_all(dir).unwrap();
 }
 

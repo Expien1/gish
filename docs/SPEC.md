@@ -50,6 +50,7 @@ src/
   config.rs          # 配置文件加载、逐级覆盖
   context.rs         # JSONL 解析/追加、system 哈希检查
   shell.rs           # shell 解析（配置/探测）、命令执行、超时、截断（不依赖 HTTP/JSON/CLI）
+  secret.rs          # api_key 本机混淆/解密（无 I/O，仅 machine_id 读取）
   provider/
     mod.rs           # Provider trait（一个方法）
     openai_compat.rs # DeepSeek / OpenAI 兼容请求构造与响应解析
@@ -70,6 +71,9 @@ src/
 | `serde_json` | 1.x | `default-features = false`, `features = ["alloc"]` | JSON |
 | `argh` | 0.1.x | 默认 | CLI 解析。实测比 clap 节省约 300KB 二进制体积 |
 | `anyhow` | 1.x | 默认 | 错误处理 |
+| `machine-uid` | 0.6.x | 默认 | 读取本机 machine_id（api_key 混淆绑定机器） |
+| `sha2` | 0.11.x | `default-features = false`, `features = ["alloc"]` | SHA-256（key 流生成） |
+| `base64` | 0.23.x | `default-features = false`, `features = ["alloc"]` | Base64URL 编码/解码（api_key 混淆存储） |
 
 **禁止引入**：`tokio`、`reqwest`、`hyper`、`clap`、`duct`、任何 agent 框架、任何 shell 检测 crate、向量数据库、session 存储库。
 
@@ -203,6 +207,7 @@ max_tokens = 4096           # 可选；正整数，不填不传
 [runtime]                   # 执行环境
 shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
 max_turns = 0               # 可选；单次运行最大模型请求轮数；0 = 无限（默认），正整数 = 硬上限
+obfuscate_api_key = true    # 可选；true（默认）时把明文 api_key 混淆后写回配置文件
 
 [output]                    # 输出策略
 format = "text"             # text | json
@@ -225,6 +230,8 @@ DeepSeek 当前正式模型名：`deepseek-flash`（对应 DeepSeek-V4.1-Flash�
 ### 6.4 API Key
 
 API key 保存在配置文件的 `api_key` 字段中，**不再从环境变量读取**（`DEEPSEEK_API_KEY` 被忽略）；不提供 `--api-key` 参数，也不允许写入 JSONL。配置缺少 `api_key` 时在写文件、发起任何网络请求前以退出码 2 退出，stderr 输出 `gish: api_key not set in config`。API key 不得出现在 stdout、JSONL 或日志中。配置文件含密钥，建议加入 `.gitignore`。
+
+**api_key 混淆**（默认开启，`[runtime] obfuscate_api_key = true`）：`api_key` 为明文且开关开启时，在发起请求前混淆并写回**提供该 key 的配置文件**（只替换 `api_key` 行，保留其他内容与注释）。存储格式 `gish-enc:<salt>:<base64url(ciphertext)>`：`salt` 为 Unix 纳秒时间戳，`seed = SHA256(machine_id || salt)`，`keystream_block[i] = SHA256(seed || i_be_u64)`，明文与截断到等长的密钥流逐字节 XOR 后做 Base64URL（无填充）；`machine_id` 由 `machine-uid` 读取。带前缀的值总是解密后使用（开关关闭时也解密且不写回明文）；前缀存在但格式非法退出 2，解密结果非 UTF-8 退出 2 并提示重填明文。该机制是混淆/机器绑定而非加密，同机可还原；详见 [config.md](config.md#api_key-混淆)。
 
 ## 7. 输入处理
 
@@ -416,6 +423,8 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 
 | 场景 | 行为 | 退出码 |
 |---|---|---|
+| `api_key` 混淆串格式非法或无法在本机解密 | stderr 说明，不发起请求、不改写文件 | 2 |
+| 写回混淆 `api_key` 或 shell 失败 | stderr 警告，本次继续 | 继续 |
 | 配置缺少 `api_key` | stderr `gish: api_key not set in config`，不写文件、不发起网络请求 | 2 |
 | `--json` 与 `--init`/`--version` 同用 | stderr 说明用法错误（stdout 不输出） | 2 |
 | `--show-metadata` 与纯文本输出同时生效 | stderr `gish: --show-metadata requires JSON output (--json or [output] format = "json")` | 2 |
