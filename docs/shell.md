@@ -1,6 +1,6 @@
 # Shell 工具
 
-需求依据见 [SPEC.md](./SPEC.md) §8；实现见 [shell.rs](../src/shell.rs)（仅依赖 [types.rs](../src/types.rs)，不依赖 HTTP/JSON/CLI）。
+需求依据见 [SPEC.md：Shell 工具契约](./SPEC.md#8-shell-工具契约)；实现见 [shell.rs](../src/shell.rs)（仅依赖 [types.rs](../src/types.rs)，不依赖 HTTP/JSON/CLI）。
 
 ## 工具契约
 
@@ -45,10 +45,9 @@ stdout:
 - 解析结果统一为**绝对路径 + 类型**，按类型构造命令：
   - `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash`：`<path> -c <command>`
   - `pwsh`：`<path> -NoLogo -NoProfile -NonInteractive -Command <command>`
-  - `powershell.exe`（5.1）：同样参数，并加 UTF-8/退出码兼容层（命令经 `GISH_SHELL_COMMAND` 环境变量 + `Invoke-Expression`，先设置 UTF-8 输出编码，再从 `$Error`/`$LASTEXITCODE` 还原退出码）
+  - `powershell.exe`（5.1）：同样参数，并加 UTF-8/退出码兼容层（详见下条）
   - `cmd.exe`：`<path> /D /C <command>`
   - 其它未知 shell 在启动前以退出码 2 报配置错误
 - 自动探测到的绝对路径会写回配置文件（保留其余内容与注释），之后运行不再探测；已配置的名称/相对路径也会规范化为绝对路径写回。
 - `shell` 工具 description（英文）包含执行环境信息：`Current shell: <绝对路径> (<类型>).`，并尽量精简（不堆叠语法提示），让模型根据实际 shell 自行选择语法；同一配置下 description 保持稳定，不影响前缀缓存。
-- PowerShell 5.1 兼容层：PowerShell 5.1 重定向输出默认按 OEM 代码页编码，且语法错误会在任何编码设置执行前中止脚本。gish 把用户命令放入环境变量 `GISH_SHELL_COMMAND`，先用固定安全脚本设置 UTF-8 输出编码，再 `Invoke-Expression` 求值用户命令，并在结束后按 `$Error.Count` / `$LASTEXITCODE` 还原非零退出码。这样语法错误信息也是可读 UTF-8，`exit N` 仍原样传播。
-- 每次运行只解析一次 shell，并把绝对路径写回当前生效配置文件的 `[runtime] shell`；之后运行直接读取配置，不再探测。
+- PowerShell 5.1 兼容层：其重定向输出默认用 OEM 代码页，且语法错误会在任何编码设置前中止脚本。gish 把用户命令放入环境变量 `GISH_SHELL_COMMAND`，外层固定脚本先设 UTF-8 输出编码再 `Invoke-Expression` 求值，最后按 `$Error.Count` / `$LASTEXITCODE` 还原非零退出码，使语法错误信息也是可读 UTF-8，`exit N` 仍原样传播。

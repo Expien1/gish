@@ -1,6 +1,6 @@
 # 上下文 JSONL 规范
 
-上下文 JSONL 是 gish 唯一持久状态，默认文件名 `gish.jsonl`（`-c/--context-jsonl` 可改路径）。需求依据见 [SPEC.md](./SPEC.md) §4 与 §11。
+上下文 JSONL 是 gish 唯一持久状态，默认文件名 `gish.jsonl`（`-c/--context-jsonl` 可改路径）。需求依据见 [SPEC.md：上下文 JSONL 规范](./SPEC.md#4-上下文-jsonl-规范)、[System 完整性检查](./SPEC.md#11-system-完整性检查)。
 
 ## 文件结构
 

@@ -1,6 +1,6 @@
 # 配置
 
-需求依据见 [SPEC.md](./SPEC.md) §6。配置分为四个表：`[provider]`（模型/端点/密钥）、`[runtime]`（执行环境）、`[output]`（输出策略）、`[repair]`（上下文自动修复开关）。
+需求依据见 [SPEC.md：配置](./SPEC.md#6-配置)。配置分为四个表：`[provider]`（模型/端点/密钥）、`[runtime]`（执行环境）、`[output]`（输出策略）、`[repair]`（上下文自动修复开关）。
 
 ## 配置文件来源
 
@@ -73,7 +73,6 @@ tool_pairing = true           # 删除不配对的 tool / tool_calls 并写回
 - 解析结果（绝对可执行路径）写回当前生效配置文件的 `[runtime] shell`（`--config` 文件 > 最近项目 `gish.toml` > 已存在用户配置），保留其余内容与注释；名称/相对路径会规范化为绝对路径；文件不可写时 stderr 警告并继续。
 - 之后运行不再探测；工具 description 中的 `Current shell: <绝对路径> (<类型>).` 保持稳定，不破坏提示前缀缓存。
 
-
 ## api_key 混淆
 
 默认（`[runtime] obfuscate_api_key = true`）在 `api_key` 仍为明文时，于每次运行发起请求前把它混淆后写回**提供该 key 的配置文件**（`--config` 文件、项目 `gish.toml` 或用户配置），并只替换 `api_key` 这一行，其余配置、注释与行内注释保持不变；其余位置（`--init`、`--version`、无待处理输入等）不触碰 key。
@@ -107,4 +106,4 @@ tool_pairing = true           # 删除不配对的 tool / tool_calls 并写回
 
 暂不支持：`temperature`/`top_p`/`presence_penalty`/`frequency_penalty`（DeepSeek 思考模式不生效）、`thinking`（非当前协议字段）、`tools`/`tool_choice`/并行 `n`（工具 schema 硬编码、v1 不并行）、`stream`（v1 不做流式）。
 
-> 说明：这些字段并非所有 OpenAI 兼容厂商通用；`reasoning_effort` 通用性最低，详见 [guide.md](guide.md) 的「模型字段的通用性」。
+> 这些字段并非所有 OpenAI 兼容厂商通用（认证头、端点路径、`max_tokens` 命名、`reasoning_effort` 支持度等各有差异），切换前请确认。

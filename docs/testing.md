@@ -1,32 +1,26 @@
 # 测试与检查
 
-## 单元测试（不依赖网络）
+## 命令
 
 ```bash
-cargo test
-```
-
-覆盖范围（详见 [SPEC.md](./SPEC.md) §13.1）：
-
-- `shell.rs`：shell 解析（自动探测唯一绝对路径、按名称/路径解析、缺失/不支持 shell 报错）、模型描述文本、长输出中间截断与完整文件保存、超时杀进程（Unix 额外验证孙进程被杀）、非零退出码、无输出、stderr 大输出合并截断、命令不存在、`timeout_s` 越界不执行、UTF-8 输出、PowerShell 5.1 解析错误可读。
-- `context.rs`：`reasoning_content` / `tool_calls` / `tool_call_id` 往返、首行 system 约束、非首行 system 忽略并警告、首行后非法行删除并写回、未知 role 保留透传、工具配对删除修复、追加行数、system 哈希检测、`--init` 不覆盖。
-- `provider/openai_compat.rs`：文本响应、工具调用响应、并行 tool_calls 全部解析但只取首个、非法 arguments 降级、DeepSeek 顶层缓存字段与 OpenAI 嵌套缓存字段、请求体形状（不带 `temperature`/`thinking` 等）。
-- `config.rs`：`[provider]`/`[runtime]`/`[output]` 分表解析与逐级覆盖、`gish.toml` 向上查找在 git root 停止、`--config` 显式文件替代默认查找、`api_key` 解析（空串视为未配置）、`max_tokens`/`shell`/`max_turns`/`format`/`metadata`/`tools`/`thinking` 解析、`--init` 配置模板含探测到的 shell 路径且不覆盖、shell 写回 `[runtime]`（替换/插入/追加、保留注释、路径转义）、缺失文件静默、显式文件缺失报错、非法 key/值/未分表报错。
-- `tests/cli.rs`：`--version`/`-v`、`-h`/`--help`、`--init` 默认生成 `gish.jsonl` + 模板（`[runtime]`/`[output]` 显式默认值、`[provider]` 注释含 `# api_key`）与非覆盖、已有配置保留、`-f` 自定义模板路径、自定义 `-c`、缺失 context、无输入退出 0（不要求配置）、多输入来源拒绝、配置缺 `api_key` 退出 2 且不改文件、环境变量 key 被忽略、非法配置退出 2、`-f` 显式配置替代项目配置查找、显式配置缺失退出 2、待处理 user 但缺 key 退出 2、坏配对自动修复。
-- `tests/mock_e2e.rs`：本地 mock HTTP 服务器（无网络、0 token）验证默认无限轮/配置 `max_turns=3` 退出 3、多 tool_calls 仅执行首个、非法 arguments 与 `timeout_s=0` 回注、HTTP 400 退出 4、非法响应退出 1、`reasoning_content`/`tool_call_id` 回传、`reasoning_effort` 透传、缓存 usage 字段解析、运行中修改 system 警告与下一轮重载、上下文修复与非法行删除、未知 role 透传给 API 报错、纯文本输出粒度（`--show-tools`/`--show-thinking` 无装饰实时顺序输出）、JSON 输出（`messages` 过滤/模型可见工具结果/汇总 usage/错误不污染 stdout）、`--show-metadata` 需 JSON、颜色模式（auto 管道无色、always/never、JSON stdout 不着色、stderr 错误/警告颜色）、`--input`/位置参数/文件/stdin/默认 `gish.jsonl`/`-f` 配置选择。
-
-## 集成测试（门控，消耗 API 配额）
-
-```bash
-GISH_INTEGRATION=1 DEEPSEEK_API_KEY=... cargo test --test integration -- --nocapture
-```
-
-未设置 `GISH_INTEGRATION=1` 时测试直接返回。测试 harness 把环境变量 `DEEPSEEK_API_KEY`（仅测试注入用，gish 运行时不读取该环境变量）写入临时 `gish.toml`。覆盖：默认 `--init` 创建 `gish.jsonl` → 追加 user 消息“列出当前目录的 .rs 文件” → 不传 `-c` 运行 `gish --json --show-metadata --show-tools all` → 退出码 0、stdout 为合法 JSON 且含模型消息与 usage、JSONL 中保存了模型返回的 `reasoning_content`（若返回）。
-
-## Lint 与类型检查
-
-```bash
+cargo test                                              # 单元 + CLI + 本地 mock 端到端，不消耗 API 配额
 cargo clippy --all-targets -- -D warnings
-cargo test
+cargo fmt --check
 cargo build --release
+GISH_INTEGRATION=1 DEEPSEEK_API_KEY=... cargo test --test integration -- --nocapture   # 真实 API 闭环（门控）
 ```
+
+## 测试分层
+
+- **单元测试**（`src/*.rs` 内 `#[cfg(test)]`）
+  - `shell`：解析/探测、模型描述、截断与完整输出文件、超时杀进程树、非零退出、stderr 合并、`timeout_s` 越界不执行、PowerShell 5.1 UTF-8。
+  - `context`：消息往返（`reasoning_content`/`tool_calls`）、首行 system 约束、非法行与工具配对修复及 `[repair]` 关闭时报错不改文件、追加、system 哈希。
+  - `secret`：混淆往返、异机不可恢复、盐不同密文不同、畸形串拒绝。
+  - `provider/openai_compat`：文本/工具调用/并行调用解析、非法 arguments 降级、DeepSeek 与 OpenAI 缓存字段、请求体形状（`enable_tools` 有无 tools、不含 `temperature`/`thinking`）。
+  - `config`：四表解析、层级覆盖、项目配置向上查找、`gish.toml`/`--config`、各字段默认值与非法值、模板与写回保留其它内容、`api_key` 来源追踪。
+  - `style`：颜色模式解析、TTY/`NO_COLOR`/`TERM=dumb` 判断。
+- **`tests/cli.rs`**：无网络 CLI 行为——版本/帮助、初始化与 system 提示词文件、输入来源、多来源拒绝、配置错误、缺 key、`-nt`、`[repair]` 关闭报错不改文件、输出格式/颜色校验。
+- **`tests/mock_e2e.rs`**：本地 mock Chat Completions 服务器（0 token）——默认无限轮与 `max_turns`、工具调用与回注、`reasoning_content` 回传、JSON/纯文本输出、颜色、配置覆盖、密钥混淆写回与请求头明文、`-nt/--no-tools`、禁止工具的异常调用与旧工具历史警告、上下文修复。
+- **`tests/integration.rs`**：仅在 `GISH_INTEGRATION=1` 时运行；测试 harness 把 `DEEPSEEK_API_KEY` 写入临时 `gish.toml`（gish 本身不读环境变量），走通 `--init` → 输入 → 工具调用闭环并检查 JSON 输出与 JSONL。
+
+测试通过不代表平台全覆盖：Linux/macOS 路径已实现但本仓库测试环境为 Windows。

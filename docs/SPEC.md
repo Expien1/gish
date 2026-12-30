@@ -33,7 +33,8 @@ gish.jsonl（唯一持久状态）
     ▼
 [Agent 循环]（轮数上限由 [runtime] max_turns 配置；默认 0 = 无限）
     │  POST {base_url}/chat/completions
-    │  tools = [shell]，tool_choice = "auto"
+    │  tools = [shell]，tool_choice = "auto"（enable_tools=false 时省略）
+    │  禁用工具 → 忽略异常 tool_calls，追加 assistant 行后退出
     │  若 tool_calls 非空 → 取第一个 → 执行 shell → 追加 assistant + tool 行 → 继续
     │  若纯文本 → 追加 assistant 行 → 退出 0
     │
@@ -56,9 +57,10 @@ src/
     openai_compat.rs # DeepSeek / OpenAI 兼容请求构造与响应解析
   loop.rs            # agent 循环，唯一协调 shell 与 provider 的地方
   types.rs           # Message、ToolCall、ShellOutput、Usage
+  style.rs           # 可选 ANSI 着色（无第三方依赖）
 ```
 
-`shell.rs` 必须是最早可独立测试的模块，不依赖 `ureq` 或 `serde_json`。
+`shell.rs` 不依赖 `ureq` 或 `serde_json`，可独立测试。
 
 ## 3. 依赖约束
 
@@ -102,7 +104,7 @@ codegen-units = 1
 
 **user**：`{"role":"user","content":"..."}`
 
-**assistant（纯文本）**：`{"role":"assistant","content":"...","reasoning_content":"..."}`。`reasoning_content` 若模型返回则**必须保存**（见 §4.3）。
+**assistant（纯文本）**：`{"role":"assistant","content":"...","reasoning_content":"..."}`。`reasoning_content` 若模型返回则**必须保存**（见 [4.3](#43-reasoning_content-硬性回传要求)）。
 
 **assistant（带工具调用）**：
 
@@ -179,7 +181,7 @@ gish --version
 | 3 | 配置了正整数 `max_turns` 并达到上限仍未获得纯文本回答（默认无限不触发） |
 | 4 | Provider API 返回 HTTP 非 2xx |
 
-**stdout 只输出用户选择的内容**：默认仅模型最终回答；`--show-thinking` 增加 reasoning；`--show-tools` 控制工具命令/模型可见结果（纯文本实时输出、无 `gish>`/`gish<` 等自造装饰，`all` 时结果内容为模型可见版本）；`--json` 时正常结束输出单个 JSON 对象（贴近 OpenAI 原生消息：`messages` 为本次运行模型生成的消息，按 tools/thinking 过滤；`--show-metadata` 时加汇总 `usage`；错误不写 stdout），详见 [json.md](json.md)。**错误、警告、修复通知等所有诊断只写 stderr**；删除 `-v`。
+**stdout 只输出用户选择的内容**：默认仅模型最终回答；`--show-thinking` 增加 reasoning；`--show-tools` 控制工具命令/模型可见结果（纯文本实时输出、无 `gish>`/`gish<` 等自造装饰，`all` 时结果内容为模型可见版本）；`--json` 时正常结束输出单个 JSON 对象（贴近 OpenAI 原生消息：`messages` 为本次运行模型生成的消息，按 tools/thinking 过滤；`--show-metadata` 时加汇总 `usage`；错误不写 stdout），详见 [json.md](json.md)。**错误、警告、修复通知等所有诊断只写 stderr**。
 
 ## 6. 配置
 
@@ -324,7 +326,7 @@ gish: no pending user input. Append a user message to the context file, or provi
   - cmd：`<shell> /D /C <command>`
   - 未知 shell 或文件不存在：配置错误，退出码 2
 - 未配置时自动探测：Unix `$SHELL` 优先、PATH 中 `bash` 兜底；Windows PATH 中 `pwsh` → `powershell` → 系统目录 PowerShell。
-- 解析结果（绝对路径 + 类型）写回当前生效配置文件（见 §6.2），后续运行直接读取；工具 description 同步包含该路径与类型，模型无需试错。
+- 解析结果（绝对路径 + 类型）写回当前生效配置文件（见 [6.2](#62-配置文件内容只允许以下字段)），后续运行直接读取；工具 description 同步包含该路径与类型，模型无需试错。
 - PowerShell 5.1 兼容层：命令经环境变量 `GISH_SHELL_COMMAND` 传入，外层先设 UTF-8 输出编码再 `Invoke-Expression`，并从 `$Error`/`$LASTEXITCODE` 还原非零退出码。
 
 ### 8.5 stdin 与工作目录
@@ -367,7 +369,7 @@ gish: no pending user input. Append a user message to the context file, or provi
 
 `function.arguments` 是 **JSON 字符串**，需要 `serde_json::from_str`。解析失败或缺少 `command`：把错误作为 tool result 回注（`exit_code: -1\nstderr: gish: invalid tool arguments`），继续循环，不中断。
 
-**`usage` 解析**：DeepSeek 的缓存字段是**顶层** `usage.prompt_cache_hit_tokens` 和 `usage.prompt_cache_miss_tokens`，不是 OpenAI 的嵌套 `prompt_tokens_details.cached_tokens`。`types.rs` 的 `Usage` 结构体应同时支持两种形状（用 `Option` 字段），以便未来兼容 OpenAI。stderr 在 `--verbose` 或错误时输出命中/未命中 token 数。
+**`usage` 解析**：DeepSeek 的缓存字段是**顶层** `usage.prompt_cache_hit_tokens` 和 `usage.prompt_cache_miss_tokens`，不是 OpenAI 的嵌套 `prompt_tokens_details.cached_tokens`。`types.rs` 的 `Usage` 结构体应同时支持两种形状（用 `Option` 字段），以便未来兼容 OpenAI。
 
 ## 10. Agent 循环
 
@@ -460,6 +462,8 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 
 ## 13. 测试要求
 
+各测试文件的实际覆盖范围见 [testing.md](testing.md)；下列为最低要求。
+
 ### 13.1 单元测试（`cargo test`，不依赖网络）
 
 **`shell.rs` 必须覆盖**：
@@ -474,9 +478,9 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 | 命令不存在 | `exit_code: 127`（或平台等价），输出包含 shell 错误 |
 | `timeout_s` 越界（0 或 9999） | **拒绝执行**，返回错误文本，命令未运行 |
 
-**`context.rs`**：JSONL 解析（含 `reasoning_content`、`tool_calls`、`tool_call_id` 的往返）；system 第一行约束；非第一行 system 忽略并警告；追加后行数正确；system 哈希检测。
+**`context.rs`**：JSONL 解析（含 `reasoning_content`、`tool_calls`、`tool_call_id` 往返）；system 第一行约束；非第一行 system 忽略并警告；自动修复及 `[repair]` 关闭时报错不改文件；追加；system 哈希。
 
-**`provider/openai_compat.rs`**：用固定 JSON fixture 测试纯文本响应、tool_calls 响应、并行 tool_calls 只取第一个、非法 arguments 降级、`usage` 顶层缓存字段解析。**不发网络请求。**
+**`provider/openai_compat.rs`**：用固定 JSON fixture 测试文本/工具调用响应、并行 tool_calls、非法 arguments 降级、两种 `usage` 缓存字段、请求体有无 tools。**不发网络请求。**
 
 **`config.rs`**：逐级覆盖顺序；缺失文件静默使用低优先级；非法值报错或警告。
 
@@ -486,49 +490,21 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 
 测试 harness 通过把 `DEEPSEEK_API_KEY` 写入临时 `gish.toml` 注入 key（gish 本身不读取该环境变量）。**这些测试默认跳过**，避免 CI 消耗 API 配额。
 
-## 14. 分阶段实现计划
+## 14. 实现状态
 
-### 阶段 0：骨架 + shell 契约（优先）
-
-**交付**：`cargo build` 成功；`shell.rs` 全部单元测试通过；`--init` 和 `--version` 可用。
-
-**不要先写 HTTP 代码**。先让 shell 契约可信。
-
-### 阶段 1：DeepSeek 纯文本闭环
-
-**交付**：`openai_compat.rs` 发不带 `tools` 的最小请求，解析文本响应；`main.rs` 加载 JSONL、构造 messages、打印响应。
-
-**验收**：在配置 `api_key` 后，运行 `gish -c ctx.jsonl`（其中末尾有 user 行）打印模型回复，退出码 0。**验证 `reasoning_content` 被保存到 JSONL**。
-
-### 阶段 2：Shell 工具闭环
-
-**交付**：`loop.rs` 实现单轮 tool call 循环；`openai_compat.rs` 加入 `tools` 和 `tool_calls` 解析；`shell.rs` 被循环调用；`MAX_TURNS` 上限生效；每轮从磁盘重新加载 JSONL。
-
-**验收**：模型发起 `shell` 工具调用，gish 执行命令，tool result 回注，模型给出最终文本；**第二轮请求成功（证明 `reasoning_content` 和 `tool_calls` 回传正确）**；JSONL 包含完整的 assistant + tool 行。
-
-### 阶段 3：输入处理 + 配置 + 完整性检查
-
-**交付**：输入来源（`--input`/位置参数统一语义、stdin 管道检测、待处理 user 后备）；无输入时的行为；配置文件逐级覆盖与 `--config`、`gish.toml`、配置文件内 `api_key`；`reasoning_effort` 透传；system 哈希检查；工具配对自动修复。
-
-**验收**：分别用 `--input`（文本与文件路径）、管道、位置参数触发一次完整运行；确认只接受一种输入；修改 JSONL 第一行 system 后运行，stderr 出现警告；破坏 tool 配对后运行自动修复。
-
-### 阶段 4：跨平台构建与文档
-
-**交付**：Linux/macOS/Windows 构建通过；release 二进制体积和依赖数记录；README 包含安装、依赖数、典型任务总交互步数、以及一个真实运行示例（含 JSONL 前后 diff 摘要）。
-
-**验收**：`ls -lh target/release/gish` 数字在 README 中；`cargo tree` 去重后 ≤ 10；Windows PowerShell 5.1 和 7+ 各跑通一次 shell 闭环。
+早期分阶段计划已完成；过程记录由 git 管理，当前行为以本文档与各专题文档为准。
 
 ## 15. 完成定义（DoD）
 
 - [ ] `cargo build --release` 在 Linux、macOS、Windows 成功。
 - [ ] `cargo tree` 去重后运行时依赖 ≤ 10，且不包含禁止列表中的 crate。
-- [ ] `shell.rs` 单元测试全部通过，覆盖 §13.1 的 7 个用例。
+- [ ] `shell.rs` 单元测试全部通过（覆盖见 [testing.md](testing.md)）。
 - [ ] 集成测试（门控）在 DeepSeek 上跑通至少一个完整 tool call 闭环，且第二轮请求成功（`reasoning_content` 回传正确）。
 - [ ] JSONL 中每一条 assistant 消息的 `reasoning_content`（若模型返回）被保存，并在下一次请求中原样放回。
 - [ ] `role: "system"` 只出现在 JSONL 第一行时生效；其他位置被忽略并警告。
 - [ ] `timeout_s` 越界时命令**不执行**，模型收到明确错误文本。
 - [ ] 超时杀死进程树，无孤儿进程。
-- [ ] stdout 只输出最终文本；stderr 输出所有诊断；退出码与 §5 一致。
+- [ ] stdout 只输出最终文本；stderr 输出所有诊断；退出码与 [CLI 接口](#5-cli-接口) 一致。
 - [ ] `gish --init` 生成的模板第一行是合法的 system message，用户可直接编辑。
 - [ ] 无输入时退出码 0 且 stderr 有提示，不静默退出。
 - [ ] system 哈希检查生效：运行期间 system 被修改时 stderr 警告。
@@ -542,7 +518,7 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 - DeepSeek 思考模式默认开启、默认 effort 为 `high`；`temperature`/`presence_penalty`/`frequency_penalty` 在思考模式下不生效。
 - DeepSeek 缓存字段是顶层 `usage.prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`，不是 OpenAI 嵌套形状。
 - 当前正式模型名是 `deepseek-flash` 和 `deepseek-v4-pro`；`deepseek-v4-flash` 是仍被接受但已退役的别名。
-- `ureq` 3.x 的 `rustls` feature 默认使用 `ring` provider；**不要用 `rustls-no-provider`**，它需要手动配置 root certs，否则会 panic。
+- `ureq` 3.x 使用 `rustls` feature（当前实际拉入 `aws-lc-rs`）；**不要用 `rustls-no-provider`**，它缺少 root certs 配置会 panic。
 - `tool_calls[0].function.arguments` 是 JSON 字符串，需要解析；`tool_call_id` 必须与 assistant 的 `tool_calls[].id` 配对。
 
 **判断（可以在不破坏 DoD 的前提下调整，但需记录理由）** ：
@@ -559,12 +535,4 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 - **v1 不支持并行工具调用**。模型返回多个 `tool_calls` 时只执行第一个，其余被忽略（stderr 警告）。
 - **v1 不做流式**。长响应期间用户看不到中间输出；`ureq` 的同步模型是原因之一，但不是不可克服的障碍。
 
-## 17. 给实现 agent 的立即行动项
-
-1. 创建 `Cargo.toml`，写入 §3.1 依赖和 §3.2 release profile。
-2. **先写 `shell.rs` 和 §13.1 的单元测试**，用 `cargo test` 验证。不要先写 HTTP。
-3. 用 `ureq` 对 DeepSeek 发一个不带 `tools` 的最小请求，确认 TLS 配置正确（用 `rustls` feature，不要 `rustls-no-provider`），确认配置文件 `api_key` 读取和 `Authorization: Bearer` 头格式。
-4. 在最小请求跑通后，加入 `tools` 和 `tool_calls` 解析，进入阶段 2。**特别验证第二轮请求成功**——如果失败并返回 400，首先检查 `reasoning_content` 是否被保存并回传。
-5. 每完成一个阶段，运行对应验收标准，记录实际输出（二进制体积、依赖数、退出码、JSONL 前后行数），不要只依赖单元测试通过。
-
-**文档结束。** 实现中如果发现 §16 的“事实”与真实 API 行为不符，以真实响应为准，并在代码注释和 README 中记录偏差；如果发现“判断”部分的某个决策在实践中明显不合理，在不破坏 DoD 的前提下调整并记录理由。
+**文档结束。** 实现中如果发现[事实与判断](#16-实现者须知事实判断与已知风险)中的“事实”与真实 API 行为不符，以真实响应为准，并在代码注释和 README 中记录偏差；如果发现“判断”部分的某个决策在实践中明显不合理，在不破坏 DoD 的前提下调整并记录理由。
