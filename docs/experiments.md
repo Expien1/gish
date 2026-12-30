@@ -44,3 +44,28 @@
 - 共 5 次 API 请求（grand 1 次、child 2 次、parent 2 次）；parent usage：`prompt=465 hit=256`、`prompt=633 hit=384`。
 - 三个 context 文件均合法，child 的 tool result 包含 grand 的 stdout，parent 的 tool result 包含 child 的最终文本。
 - 无递归深度限制或预算控制：每多一层都会增加请求与 token；模型也可能无意中循环调用，需要在 prompt 中明确限制子任务范围。
+
+## 4. system prompt 是否应包含工具描述
+
+对比两版 system prompt（API 请求都正常携带 `shell` 工具 schema）：**含工具描述**为旧模板（“You are gish, a terminal agent with one tool: shell. Each loop … calling no tool ends the run …”），**不含工具描述**为当前默认（“You are gish, a terminal assistant. Complete the user's request …”）。模型 `deepseek-flash`，`reasoning_effort=low`，4 个小任务各用两种提示词跑 4 次，共 32 次运行，逐个自动校验产物：
+
+| 任务 | 内容（均要求完成后不再调用工具、只回复 DONE） |
+|---|---|
+| t1 重命名链 | 建 `sub/`、写 `sub/notes.txt` 两行、改名 `sub/final.txt` 并确认 |
+| t2 统计聚合 | 读取 `a.txt`/`b.txt`/`c.txt`，写 `counts.txt`（`name=count`）与总行数 `total.txt` |
+| t3 过滤求和 | 从混有非整数的 `data.txt` 提取整数行写 `fixed.txt`，总和写 `sum.txt` |
+| t4 搜索清理 | 递归查找含 `needle` 的 `.txt` 相对路径写 `hits.txt`，删除 `obsolete.tmp` |
+
+| 指标 | 含工具描述 | 不含工具描述 |
+|---|---|---|
+| 任务成功率 | 16/16 | 16/16 |
+| 平均工具调用数 | 1.69 | 1.38 |
+| 平均 assistant 轮数 | 2.69 | 2.38 |
+| 工具执行错误（模型自纠） | 1 次（t1，仍成功） | 0 |
+| 多 `tool_calls` 警告 | 0 | 0 |
+| 平均耗时 | 2.7s | 2.4s |
+| 平均 prompt / completion tokens | 2061 / 289 | 1500 / 226 |
+
+结果：两种提示词下模型都立即使用 `shell` 工具，倾向把多步操作合并为 1–2 条 shell 命令（因此实际轮数通常为 2–3），均未出现“因提示词未提工具而不用工具”或幻觉式文本工具调用；成功率无差异，指标波动在单次运行随机性范围内（不含工具描述的均值更低主要因为抽样中多步轮数略少）。唯一失败检查来自校验脚本把 `a.txt=3` 误判（任务写的是 `name=count`，语义正确），修正后双方均全通过。
+
+结论与建议：工具存在与否已由请求中的 `tools` schema 完整表达，system prompt 无需重复声明工具；默认模板保持工具无关的极简提示，既不影响工具调用行为，又避免 `--no-tools` 下提示词与请求矛盾，并减少每轮 prompt tokens。

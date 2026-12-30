@@ -42,7 +42,7 @@ stdout 只输出用户选择的内容：默认是模型最终文本，可直接�
 | [docs/shell.md](docs/shell.md) | shell 工具契约、超时、截断、跨平台检测与 PowerShell UTF-8 兼容层 |
 | [docs/architecture.md](docs/architecture.md) | 模块职责、依赖方向、agent 循环 |
 | [docs/testing.md](docs/testing.md) | 单元/CLI/mock/集成测试与检查命令 |
-| [docs/experiments.md](docs/experiments.md) | 上下文手工编辑、多 agent、递归 gish 的实测结论 |
+| [docs/experiments.md](docs/experiments.md) | 上下文手工编辑、多 agent、递归 gish、system prompt 是否含工具描述的实测结论 |
 | [docs/SPEC.md](docs/SPEC.md) | 权威需求与完成定义 |
 
 ## 构建与度量
