@@ -301,10 +301,10 @@ fn file_needs_newline(path: &Path) -> Result<bool, String> {
     Ok(last[0] != b'\n')
 }
 
-/// Create a new context file containing the minimal system prompt.
+/// Create a new context file whose first line is `system_prompt`.
 ///
 /// Fails if the file already exists; never overwrites.
-pub fn init(path: &Path) -> Result<(), String> {
+pub fn init(path: &Path, system_prompt: &str) -> Result<(), String> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -316,7 +316,7 @@ pub fn init(path: &Path) -> Result<(), String> {
                 format!("cannot create {}: {e}", path.display())
             }
         })?;
-    let msg = Message::system(INIT_SYSTEM_PROMPT);
+    let msg = Message::system(system_prompt);
     let line = serde_json::to_string(&msg).map_err(|e| format!("cannot serialize message: {e}"))?;
     file.write_all(format!("{line}\n").as_bytes())
         .and_then(|_| file.sync_all())
@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn roundtrip_reasoning_and_tool_calls() {
         let path = temp_file("roundtrip");
-        init(&path).unwrap();
+        init(&path, INIT_SYSTEM_PROMPT).unwrap();
         let assistant = Message::assistant(
             None,
             Some("thinking".into()),
@@ -476,8 +476,8 @@ mod tests {
     #[test]
     fn init_refuses_existing_file() {
         let path = temp_file("init");
-        init(&path).unwrap();
-        let err = init(&path).unwrap_err();
+        init(&path, INIT_SYSTEM_PROMPT).unwrap();
+        let err = init(&path, INIT_SYSTEM_PROMPT).unwrap_err();
         assert!(err.contains("already exists"));
         let loaded = load(&path).unwrap();
         assert_eq!(loaded.messages.len(), 1);
@@ -488,7 +488,7 @@ mod tests {
     #[test]
     fn system_hash_detects_changes() {
         let path = temp_file("hash");
-        init(&path).unwrap();
+        init(&path, INIT_SYSTEM_PROMPT).unwrap();
         let before = context_system_hash(&load(&path).unwrap());
 
         append(&path, &Message::user("hi")).unwrap();
@@ -659,7 +659,7 @@ mod tests {
     #[test]
     fn valid_tool_pairing_is_not_rewritten() {
         let path = temp_file("valid-pair");
-        init(&path).unwrap();
+        init(&path, INIT_SYSTEM_PROMPT).unwrap();
         append(&path, &Message::user("hi")).unwrap();
         append(
             &path,

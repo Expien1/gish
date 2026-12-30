@@ -73,6 +73,8 @@ color = "auto"              # auto | always | never
 gish --init
 # 或指定自定义上下文/配置路径
 gish --init -c work.jsonl -f my.toml
+# 或用文件作为 system 提示词（不指定时使用内置默认提示词）
+gish --init prompt.txt
 
 # 2. 发起任务（四种输入方式任选其一）
 gish "列出当前目录的 .rs 文件并总结"
@@ -84,7 +86,7 @@ echo "解释 src/main.rs" | gish
 
 选项可以写在消息之前或之后；消息本身以 `-` 开头时用 `--` 结束选项解析。
 
-`--init` 生成的模板是一行 system 消息，内容只是起点，可按需修改。stdout 只有模型最终回答，可直接接管道：
+`--init` 生成的模板是一行 system 消息，内容只是起点，可按需修改；`gish --init <file>` 可直接用文件全文作为 system 消息。stdout 只有模型最终回答，可直接接管道：
 
 ```bash
 gish "总结这个仓库" > answer.txt
@@ -131,6 +133,7 @@ gish -c work.jsonl "继续上一步"
 | `--show-metadata` | 无（仅 JSON） |
 | `--color` | 无（取值 auto/always/never） |
 | `--input` | 无（可选参数，默认不填） |
+| `--init <file>` | 位置参数，可选（默认使用内置提示词） |
 | `--help` | `-h` |
 
 ### 5.4 模型字段的通用性

@@ -11,6 +11,8 @@ cargo build --release
 
 # 1. 初始化：生成 gish.jsonl + gish.toml 模板（均不覆盖已有文件）
 gish --init
+# 可选：用文件作为 system 提示词（未指定时使用内置默认提示词）
+gish --init prompt.txt
 # gish.toml 分为 [provider]（模型/端点/密钥）、[runtime]（shell、max_turns）、[output]（输出策略）；
 # 模板已显式填入 [runtime]/[output] 默认值与自动探测到的绝对 shell 路径；[provider] 字段默认注释，
 # 手动取消注释并填入 api_key 即可
@@ -22,7 +24,7 @@ gish "列出当前目录的 .rs 文件"
 # 或 echo "解释这个项目" | gish
 ```
 
-`gish --input "hi"` 与 `gish "hi"` 等价；选项可写在消息前或后（消息以 `-` 开头时用 `--`）。常用简写：`-c/--context-jsonl`（默认 `gish.jsonl`）、`-f/--config`（指定 TOML 配置，替代默认 `gish.toml` 查找）、`-i/--init`、`-v/--version`、`-j/--json`。输出粒度由 `--show-tools off|call_only|all`、`--show-thinking`、`--show-metadata`（仅 JSON）控制；`--color auto|always|never` 控制终端着色（默认 auto；JSON stdout 永不着色）。仅常用参数提供短选项（`-c/-f/-j/-i/-v/-h`），`--input`、`--show-*` 与 `--color` 无短选项。详见 [docs/json.md](docs/json.md) 与 [docs/guide.md](docs/guide.md)。
+`gish --input "hi"` 与 `gish "hi"` 等价；选项可写在消息前或后（消息以 `-` 开头时用 `--`）。常用简写：`-c/--context-jsonl`（默认 `gish.jsonl`）、`-f/--config`（指定 TOML 配置，替代默认 `gish.toml` 查找）、`-i/--init`（可加位置参数 `<file>` 自定义 system 提示词）、`-v/--version`、`-j/--json`。输出粒度由 `--show-tools off|call_only|all`、`--show-thinking`、`--show-metadata`（仅 JSON）控制；`--color auto|always|never` 控制终端着色（默认 auto；JSON stdout 永不着色）。仅常用参数提供短选项（`-c/-f/-j/-i/-v/-h`），`--input`、`--show-*` 与 `--color` 无短选项。详见 [docs/json.md](docs/json.md) 与 [docs/guide.md](docs/guide.md)。
 
 stdout 只输出用户选择的内容：默认是模型最终文本，可直接管道消费；`--show-tools`/`--show-thinking`/`--json` 按需扩展模型相关输出；所有警告、修复通知、错误写入 stderr。模型可多轮调用 `shell`（默认无限轮，可用 `[runtime] max_turns` 设正整数上限），每次 assistant 与 tool 消息都会追加回同一个 JSONL。
 
@@ -48,7 +50,7 @@ stdout 只输出用户选择的内容：默认是模型最终文本，可直接�
 - `cargo tree -e normal --prefix none | sed 's/ v[0-9].*//' | sort -u` 实测：**35** 个唯一 crate（含 `gish` 自身与 6 个 proc-macro/derive：`argh_derive`、`serde_derive`、`syn`、`proc-macro2`、`quote`、`unicode-ident`）；剥离 proc-macro 后为 **28** 个运行时 crate。
 - `cargo tree` 实测说明：ureq 3.6.1 的 `rustls` feature 实际拉入 `aws-lc-rs`/`aws-lc-sys` 而非 `ring`，且 `rustls` + `webpki-roots` 本身带约 20 个传递 crate，因此 SPEC 中“传递依赖个位数 / 去重后 ≤ 10”的目标在当前允许依赖集合内无法达成；未引入任何禁止依赖，按允许列表实现并在此记录偏差。
 - release 二进制（Windows x86_64 MSVC，`lto=true, strip=true, codegen-units=1`）：`ls -lh target/release/gish.exe` = **3.2M**（连同 `gish.pdb` 2.4M；Unix 平台请以当地 `ls -lh target/release/gish` 为准）。
-- 测试：`cargo test` 全部通过（48 个单元测试 + 18 个 CLI 测试 + 16 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
+- 测试：`cargo test` 全部通过（48 个单元测试 + 20 个 CLI 测试 + 16 个本地 mock 端到端测试；真实 API 集成测试默认门控跳过）。
 
 ## 真实运行示例
 

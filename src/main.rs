@@ -88,11 +88,12 @@ fn print_help() {
 
 Usage:
   gish [OPTIONS] [MESSAGE...]
-  gish --init [OPTIONS]
+  gish --init [OPTIONS] [SYSTEM_PROMPT_FILE]
   gish --version
 
 Input:
-  MESSAGE...                 Text, or path to an existing file (joined with spaces)
+  MESSAGE...                 Text, or path to an existing file (joined with spaces);
+                             with --init: file whose contents become the system prompt
   --input <VALUE>            Same as MESSAGE... (no short form)
   stdin                      Piped input when MESSAGE and --input are absent
 
@@ -114,6 +115,7 @@ Options may appear before or after MESSAGE; use -- to end option parsing.
 
 Examples:
   gish --init                                    create starter context and config
+  gish --init prompt.txt                         seed context with prompt.txt as system prompt
   gish \"fix the failing test\"                    run a task (final answer on stdout)
   gish --json --show-tools all --show-metadata \"summarize this repo\" > out.json
 "
@@ -198,7 +200,15 @@ fn main() -> ExitCode {
             );
             return ExitCode::from(2);
         }
-        if let Err(e) = context::init(&context_path) {
+        let system_prompt = if args.message.is_empty() {
+            context::INIT_SYSTEM_PROMPT.to_string()
+        } else {
+            match read_prompt_file(&args.message.join(" ")) {
+                Ok(text) => text,
+                Err(e) => return fail(UiError::new(2, e), &style),
+            }
+        };
+        if let Err(e) = context::init(&context_path, &system_prompt) {
             eprintln!("{}", style.paint_stderr(BOLD_RED, &format!("gish: {e}")));
             return ExitCode::from(1);
         }
@@ -290,6 +300,13 @@ fn main() -> ExitCode {
         Ok(None) => run_with_pending_input(&context_path, &loaded_cfg, output, metadata),
         Err(err) => fail(err, &style),
     }
+}
+
+/// Read a system prompt file, stripping a leading UTF-8 BOM if present.
+fn read_prompt_file(path: &str) -> Result<String, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read system prompt file {path}: {e}"))?;
+    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
 }
 
 /// Resolve an input argument: an existing file path is read as text, otherwise

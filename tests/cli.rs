@@ -145,6 +145,31 @@ fn init_keeps_existing_config_and_supports_custom_config_path() {
 }
 
 #[test]
+fn init_uses_positional_system_prompt_file_when_given() {
+    let dir = temp_dir("init-system-prompt");
+    fs::write(dir.join("prompt.txt"), "You are a terse reviewer.\n").unwrap();
+    let out = gish(&["--init", "prompt.txt"], &dir);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    let text = fs::read_to_string(dir.join("gish.jsonl")).unwrap();
+    let first: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(first["role"], "system");
+    assert_eq!(first["content"], "You are a terse reviewer.\n");
+    assert_eq!(text.lines().count(), 1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn init_missing_system_prompt_file_exits_2_without_creating_context() {
+    let dir = temp_dir("init-system-prompt-bad");
+    let out = gish(&["--init", "missing.txt"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("cannot read system prompt file missing.txt"));
+    assert!(!dir.join("gish.jsonl").exists());
+    assert!(!dir.join("gish.toml").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn init_with_custom_context_path() {
     let dir = temp_dir("init-custom");
     let out = gish(&["-i", "-c", "custom.jsonl"], &dir);

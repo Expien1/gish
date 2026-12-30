@@ -6,7 +6,7 @@
 
 ```text
 gish [OPTIONS] [MESSAGE...]
-gish --init [--context-jsonl <path>]
+gish --init [--context-jsonl <path>] [SYSTEM_PROMPT_FILE]
 gish --version
 ```
 
@@ -17,7 +17,7 @@ gish --version
 | `--context-jsonl <path>` | `-c` | JSONL 上下文文件；默认 `gish.jsonl` |
 | `--config <path>` | `-f` | 指定 TOML 配置文件；给出后不再自动查找 `gish.toml`/用户配置，仅使用默认值 + 该文件；缺失/非法退出 2 |
 | `--input <value>` | 无 | 一条 user 输入：值为已存在文件路径时读取全文，否则按字面文本 |
-| `--init` | `-i` | 生成上下文模板（默认 `gish.jsonl`；已存在退出 2）与 `gish.toml` 模板（已存在保留并在 stderr 提示）；stderr 同时给出下一步提示（填写 `[provider] api_key`、运行 `gish "your task"`、查看 `--help`），stdout 为空，退出 0 |
+| `--init` | `-i` | 生成上下文模板（默认 `gish.jsonl`；已存在退出 2）与 `gish.toml` 模板（已存在保留并在 stderr 提示）；stderr 同时给出下一步提示（填写 `[provider] api_key`、运行 `gish "your task"`、查看 `--help`），stdout 为空，退出 0；若在 `--init` 后给出位置参数，则将其视为文件路径并读取全文作为 system 消息（无位置参数时用内置默认提示词；文件不可读退出 2 且不创建文件） |
 | `--version` | `-v` | 打印 `gish <version>` 后退出 0 |
 | `--json` | `-j` | 输出格式设为 JSON（等价 `[output] format = "json"`）；不能与 `--init`/`--version` 同用 |
 | `--show-metadata` | 无 | 仅 JSON 格式有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
@@ -25,7 +25,7 @@ gish --version
 | `--show-thinking` | 无 | 输出中包含模型 `reasoning_content`（默认不输出） |
 | `--color <mode>` | 无 | 终端颜色：`auto`（默认，按 TTY/NO_COLOR/TERM 自动）、`always`、`never`；JSON stdout 永不着色 |
 | `--help` | `-h` | 打印用法说明后退出 0 |
-| `MESSAGE...` | — | 位置输入，与 `--input` 语义相同 |
+| `MESSAGE...` | — | 位置输入，与 `--input` 语义相同；与 `--init` 同用时为 system 提示词文件路径 |
 
 短选项只提供常用/重要参数：`-c`、`-f`、`-j`、`-i`、`-v`、`-h`；`--input`、三个 `--show-*` 开关与 `--color` 不设短选项。`--help` 输出按“输入 → 核心选项 → 其他选项 → 示例”分组排序；参数解析错误只输出首行错误与 `Try 'gish --help' for usage.`。
 
@@ -62,6 +62,7 @@ gish --version
 - `gish: context file not found: <path>; run \`gish --init\` (or \`gish --init --context-jsonl <path>\`) first`
 - `gish: multiple input sources provided; provide exactly one of --input, positional argument, or stdin`
 - `gish: --json cannot be combined with --init or --version`
+- `gish: cannot read system prompt file <path>: <原因>`（退出 2，不创建文件）
 - `gish: --show-metadata requires JSON output (--json or [output] format = "json")`
 - `gish: multiple tool_calls returned; only the first is executed`
 - `gish: MAX_TURNS reached without final answer`（仅在配置正整数 `max_turns` 并达到上限时，退出码 3）
