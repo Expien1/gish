@@ -84,7 +84,7 @@ impl Styler {
 }
 
 /// Wrap text with ANSI `code` + reset when enabled and text is non-empty.
-pub fn paint(enabled: bool, code: &str, text: &str) -> String {
+fn paint(enabled: bool, code: &str, text: &str) -> String {
     if enabled && !text.is_empty() {
         format!("{code}{text}{RESET}")
     } else {

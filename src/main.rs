@@ -141,8 +141,7 @@ fn main() -> ExitCode {
     let wants_help = argv
         .iter()
         .take_while(|arg| *arg != "--")
-        .any(|arg| arg == "-h" || arg == "--help")
-        || (argv.len() == 1 && argv[0] == "help");
+        .any(|arg| arg == "-h" || arg == "--help");
     if wants_help {
         print_help();
         return ExitCode::SUCCESS;

@@ -98,7 +98,6 @@ pub fn run(
             model: &config.provider.model,
             messages: &loaded.messages,
             reasoning_effort: config.provider.reasoning_effort.as_deref(),
-            include_tools: true,
             max_tokens: config.provider.max_tokens,
             shell_info: &shell_info,
         };
