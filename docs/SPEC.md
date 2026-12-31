@@ -137,7 +137,7 @@ shell 工具的 schema 由代码生成（`provider/openai_compat.rs`），用户
 
 ### 4.5 初始化模板
 
-`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[runtime]` / `[output]` / `[repair]` 四个表：`[runtime]`、`[output]`、`[repair]` 显式填入 gish 全部默认值（绝对 shell 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`、`invalid_lines=true`、`tool_pairing=true`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。`gish --init <file>` 可额外传入一个位置参数：读取该文件全文（去掉可能的 UTF-8 BOM）作为 system prompt；不提供时使用下面的默认**极简 system prompt**；文件不可读时报错退出 2 且不创建任何文件。默认模板例如：
+`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[runtime]` / `[output]` / `[repair]` 四个表：`[runtime]`、`[output]`、`[repair]` 显式填入 gish 全部默认值（绝对 shell 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`、`invalid_lines=true`、`tool_pairing=true`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。`--init` 的 system prompt 来源与 `--input` 规则一致：位置参数（已存在文件路径读全文，否则按字面文本，多个参数以空格连接）或管道 stdin（空 stdin 不算），两者同时给出报错退出 2；都没有时使用下面的默认**极简 system prompt**（文件/stdin 均去掉开头的 UTF-8 BOM）。`--input` 用于运行输入，不能与 `--init` 同用；`--json`、`--version`、`--show-tools`、`--show-thinking`、`--show-metadata`、`--no-tools` 也不能与 `--init` 同用（均退出 2，不创建文件）。默认模板例如：
 
 ```json
 {"role":"system","content":"You are gish, a terminal assistant. Complete the user's request accurately and efficiently however you judge best, and be concise."}
@@ -149,7 +149,7 @@ shell 工具的 schema 由代码生成（`provider/openai_compat.rs`），用户
 
 ```text
 gish [OPTIONS] [MESSAGE...]
-gish --init [--context <path>] [SYSTEM_PROMPT_FILE]
+gish --init [OPTIONS] [PROMPT...]
 gish --version
 ```
 
@@ -158,7 +158,7 @@ gish --version
 | `--context <path>` | `-c` | 否 | JSONL 上下文文件路径；默认 `gish.jsonl` |
 | `--config <path>` | `-f` | 否 | 指定 TOML 配置文件；给出后不再自动查找 `gish.toml` / 用户配置，仅使用内置默认值 + 该文件；文件缺失或非法退出 2 |
 | `--input <value>` | 无 | 否 | 一条 user 输入：值为已存在文件路径时读取文件全文，否则按字面文本 |
-| `--init` | `-i` | 否 | 生成上下文模板（未指定 `-c` 时 `gish.jsonl`；已存在退出 2）与 `gish.toml` 配置模板（`--config` 路径或默认 `gish.toml`；已存在保留原文件并提示）；stderr 输出下一步提示（填写 `[provider] api_key`、运行 `gish "your task"`、查看 `--help`），stdout 为空，退出 0；可附带位置参数 `SYSTEM_PROMPT_FILE` 读取文件全文作为新上下文的 system 消息（不提供时用内置模板，文件不可读退出 2 且不创建文件） |
+| `--init` | `-i` | 否 | 生成上下文模板（未指定 `-c` 时 `gish.jsonl`；已存在退出 2）与 `gish.toml` 配置模板（`--config` 路径或默认 `gish.toml`；已存在保留原文件并提示）；stderr 输出下一步提示，stdout 为空，退出 0；system 提示词由位置参数（文本或已存在文件路径）或管道 stdin 提供，缺省用内置模板；不能与 `--input`、`--json`、`--version`、`--show-*`、`--no-tools` 同用（退出 2） |
 | `--version` | `-v` | 否 | 打印版本号，退出 0 |
 | `--json` | `-j` | 否 | 输出格式设为 JSON（等价 `[output] format = "json"`）；正常结束时 stdout 输出 `{"messages":[...], "usage":{...}?}`；错误只写 stderr；与 `--init`/`--version` 互斥（退出 2） |
 | `--show-metadata` | 无 | 否 | 仅 JSON 有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
@@ -177,7 +177,7 @@ gish --version
 |---|---|
 | 0 | 成功（模型返回最终文本，或 `--init` 成功，`--version`，或无待处理输入） |
 | 1 | 运行时错误（I/O、JSON 解析失败、provider 解析/传输失败） |
-| 2 | 配置/使用错误（配置缺少 `api_key`、配置文件缺失或非法、上下文文件不存在且未 `--init`、多输入来源、参数错误、`--init` 目标已存在、`--show-metadata` 配纯文本、`--json` 与 `--init`/`--version` 冲突） |
+| 2 | 配置/使用错误（配置缺少 `api_key`、配置文件缺失或非法、上下文文件不存在且未 `--init`、多输入来源、`--init` 与运行参数冲突或多个提示词来源、参数错误、`--init` 目标已存在、`--show-metadata` 配纯文本、`--json` 与 `--init`/`--version` 冲突） |
 | 3 | 配置了正整数 `max_turns` 并达到上限仍未获得纯文本回答（默认无限不触发） |
 | 4 | Provider API 返回 HTTP 非 2xx |
 
@@ -446,7 +446,8 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 | `api_key` 混淆串格式非法或无法在本机解密 | stderr 说明，不发起请求、不改写文件 | 2 |
 | 写回混淆 `api_key` 或 shell 失败 | stderr 警告，本次继续 | 继续 |
 | 配置缺少 `api_key` | stderr `gish: api_key not set in config`，不写文件、不发起网络请求 | 2 |
-| `--json` 与 `--init`/`--version` 同用 | stderr 说明用法错误（stdout 不输出） | 2 |
+| `--json` 与 `--init`/`--version` 同用，或 `--init` 与 `--input`/`--version`/`--show-*`/`--no-tools` 同用 | stderr 说明用法错误（stdout 不输出，不创建文件） | 2 |
+| `--init` 同时提供位置参数和 stdin 提示词 | stderr 说明多来源，不创建文件 | 2 |
 | `--show-metadata` 与纯文本输出同时生效 | stderr `gish: --show-metadata requires JSON output (--json or [output] format = "json")` | 2 |
 | 上下文文件不存在且未 `--init` | stderr 提示，建议 `--init` | 2 |
 | `--config` 指定文件缺失或配置非法 | stderr 说明原因 | 2 |

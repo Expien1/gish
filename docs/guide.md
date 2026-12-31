@@ -55,7 +55,9 @@ tools = "off"               # off | call_only | all
 # 1. 初始化上下文与配置模板（不覆盖已有文件）
 gish --init
 gish --init -c work.jsonl -f my.toml    # 自定义路径
-gish --init prompt.txt                  # 用文件全文作为 system 提示词
+gish --init prompt.txt                  # system 提示词：已存在文件读全文
+gish --init "You are ..."               # system 提示词：字面文本
+echo "You are ..." | gish --init        # system 提示词：stdin
 
 # 2. 发起任务（输入方式任选其一）
 gish "列出当前目录的 .rs 文件并总结"
@@ -65,6 +67,8 @@ echo "解释 src/main.rs" | gish
 ```
 
 选项可写在消息前或后；消息以 `-` 开头时用 `--` 结束选项解析。默认 stdout 只有模型最终回答，可直接接管道：`gish "总结这个仓库" > answer.txt`。
+
+`--init` 是配置阶段，不能与运行参数 `--input`、`--json`、`--version`、`--show-*`、`--no-tools` 同用（退出 2）；system 提示词位置参数与 stdin 只能二选一。
 
 ## 5. 日常使用
 

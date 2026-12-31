@@ -11,7 +11,7 @@ cargo build --release
 
 # 1. 初始化：生成 gish.jsonl + gish.toml 模板（均不覆盖已有文件）
 gish --init
-gish --init prompt.txt      # 可选：用文件全文作为 system 提示词
+gish --init prompt.txt      # 可选：system 提示词取自文件/字面文本/stdin
 
 # 2. 发起任务（--input / 位置参数 / 管道 stdin 三选一，默认读 gish.jsonl）
 gish "列出当前目录的 .rs 文件"
@@ -47,7 +47,7 @@ stdout 只输出用户选择的内容（默认最终文本，可直接接管道�
 - 直接依赖 8 个：`ureq` 3.x（`rustls`+`json`）、`serde`、`serde_json`、`argh`、`anyhow`、`machine-uid`、`sha2`、`base64`；无禁止列表中的 crate。
 - `cargo tree -e normal --prefix none | sed 's/ v[0-9].*//' | sort -u`：**49** 个唯一 crate（含 6 个 proc-macro/derive；剥离后 **43** 个运行时 crate）。ureq 的 `rustls` 实际拉入 `aws-lc-rs` 及约 20 个传递 crate，故 SPEC 的“传递依赖 ≤ 10”目标无法在允许依赖集合内达成，已按允许列表实现并记录偏差。
 - release 二进制（Windows x86_64 MSVC，`lto=true, strip=true, codegen-units=1`）：`target/release/gish.exe` **3.3M**（`gish.pdb` 2.4M；其他平台以本地 `ls -lh` 为准）。
-- 测试：`cargo test` 全部通过（60 单元 + 22 CLI + 21 本地 mock；真实 API 集成测试默认门控跳过）。
+- 测试：`cargo test` 全部通过（60 单元 + 23 CLI + 21 本地 mock；真实 API 集成测试默认门控跳过）。
 
 ## 真实运行示例
 

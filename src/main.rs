@@ -94,16 +94,16 @@ the requested output (the final answer by default); diagnostics go to stderr.
 
 Usage:
   gish [OPTIONS] [MESSAGE...]
-  gish --init [OPTIONS] [PROMPT_FILE]
+  gish --init [OPTIONS] [PROMPT...]
 
 Input:
-  MESSAGE...                Text or existing file path; with --init, a system prompt file
+  MESSAGE...                Text or existing file path; with --init, the system prompt
   --input <TEXT|PATH>       Same as MESSAGE...
 
 Files:
   -c, --context <PATH>      JSONL conversation file (default: gish.jsonl)
   -f, --config <PATH>       TOML config file (default: nearest gish.toml)
-  -i, --init                Create context and config templates; exit
+  -i, --init                Create context and config templates using PROMPT/stdin (default prompt if absent); exit
 
 Tools:
   -nt, --no-tools           Disable shell tool calls (pure text chat)
@@ -119,7 +119,7 @@ Info:
   -v, --version             Print version; exit
   -h, --help                Print this help; exit
 
-stdin is read when MESSAGE and --input are absent.
+stdin is read when MESSAGE and --input are absent (with --init, as the system prompt).
 Options may come before or after MESSAGE; use -- before a message starting with -.
 "
     );
@@ -187,6 +187,15 @@ fn main() -> ExitCode {
         );
     }
 
+    if args.init
+        && let Some(option) = init_conflict(&args)
+    {
+        return fail(
+            UiError::new(2, format!("{option} cannot be combined with --init")),
+            &style,
+        );
+    }
+
     if args.version {
         println!("gish {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
@@ -211,13 +220,9 @@ fn main() -> ExitCode {
             );
             return ExitCode::from(2);
         }
-        let system_prompt = if args.message.is_empty() {
-            context::INIT_SYSTEM_PROMPT.to_string()
-        } else {
-            match read_prompt_file(&args.message.join(" ")) {
-                Ok(text) => text,
-                Err(e) => return fail(UiError::new(2, e), &style),
-            }
+        let system_prompt = match gather_init_prompt(&args) {
+            Ok(text) => text,
+            Err(err) => return fail(err, &style),
         };
         if let Err(e) = context::init(&context_path, &system_prompt) {
             eprintln!("{}", style.paint_stderr(BOLD_RED, &format!("gish: {e}")));
@@ -316,11 +321,70 @@ fn main() -> ExitCode {
     }
 }
 
-/// Read a system prompt file, stripping a leading UTF-8 BOM if present.
-fn read_prompt_file(path: &str) -> Result<String, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("cannot read system prompt file {path}: {e}"))?;
-    Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
+/// Return the first option that cannot be combined with `--init`, if any.
+fn init_conflict(args: &Args) -> Option<&'static str> {
+    if args.version {
+        return Some("--version");
+    }
+    if args.input.is_some() {
+        return Some("--input");
+    }
+    if args.show_tools.is_some() {
+        return Some("--show-tools");
+    }
+    if args.show_thinking {
+        return Some("--show-thinking");
+    }
+    if args.show_metadata {
+        return Some("--show-metadata");
+    }
+    if args.no_tools {
+        return Some("--no-tools");
+    }
+    None
+}
+
+/// Resolve the `--init` system prompt from positional text/file or stdin,
+/// falling back to [`context::INIT_SYSTEM_PROMPT`].
+fn gather_init_prompt(args: &Args) -> Result<String, UiError> {
+    let mut sources: Vec<String> = Vec::new();
+    if !args.message.is_empty() {
+        let raw = args.message.join(" ");
+        let path = Path::new(&raw);
+        let text = if path.is_file() {
+            std::fs::read_to_string(path)
+                .map_err(|e| UiError::new(1, format!("cannot read {}: {e}", path.display())))?
+        } else {
+            raw
+        };
+        sources.push(strip_bom(text));
+    }
+    if !std::io::stdin().is_terminal() {
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .map_err(|e| UiError::new(1, format!("cannot read stdin: {e}")))?;
+        if !text.is_empty() {
+            sources.push(strip_bom(text));
+        }
+    }
+
+    match sources.len() {
+        0 => Ok(context::INIT_SYSTEM_PROMPT.to_string()),
+        1 => Ok(sources.pop().unwrap()),
+        _ => Err(UiError::new(
+            2,
+            "multiple system prompt sources provided; provide positional text/file or stdin, not both",
+        )),
+    }
+}
+
+/// Strip a leading UTF-8 BOM when present.
+fn strip_bom(text: String) -> String {
+    match text.strip_prefix('\u{feff}') {
+        Some(rest) => rest.to_string(),
+        None => text,
+    }
 }
 
 /// Resolve an input argument: an existing file path is read as text, otherwise

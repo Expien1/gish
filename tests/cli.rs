@@ -1,7 +1,7 @@
 //! CLI behavior tests that need no network access.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -184,28 +184,105 @@ fn init_keeps_existing_config_and_supports_custom_config_path() {
     fs::remove_dir_all(dir2).unwrap();
 }
 
+fn gish_with_stdin(args: &[&str], cwd: &PathBuf, input: &str) -> Output {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gish"))
+        .args(args)
+        .current_dir(cwd)
+        .env_remove("DEEPSEEK_API_KEY")
+        .env("XDG_CONFIG_HOME", cwd.join("xdg-empty"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn init_system_prompt(dir: &Path) -> serde_json::Value {
+    let text = fs::read_to_string(dir.join("gish.jsonl")).unwrap();
+    assert_eq!(text.lines().count(), 1);
+    serde_json::from_str(text.lines().next().unwrap()).unwrap()
+}
+
 #[test]
-fn init_uses_positional_system_prompt_file_when_given() {
-    let dir = temp_dir("init-system-prompt");
-    fs::write(dir.join("prompt.txt"), "You are a terse reviewer.\n").unwrap();
+fn init_accepts_file_positional_text_and_stdin_prompts() {
+    // Existing file path reads its contents (BOM stripped).
+    let dir = temp_dir("init-prompt-file");
+    fs::write(
+        dir.join("prompt.txt"),
+        "\u{feff}You are a terse reviewer.\n",
+    )
+    .unwrap();
     let out = gish(&["--init", "prompt.txt"], &dir);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
-    let text = fs::read_to_string(dir.join("gish.jsonl")).unwrap();
-    let first: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    let first = init_system_prompt(&dir);
     assert_eq!(first["role"], "system");
     assert_eq!(first["content"], "You are a terse reviewer.\n");
-    assert_eq!(text.lines().count(), 1);
+    fs::remove_dir_all(dir).unwrap();
+
+    // Non-path positional arguments are literal text, joined with spaces.
+    let dir = temp_dir("init-prompt-text");
+    let out = gish(&["--init", "You", "are", "literal."], &dir);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert_eq!(init_system_prompt(&dir)["content"], "You are literal.");
+    fs::remove_dir_all(dir).unwrap();
+
+    // Missing path is literal text as well (same rule as --input).
+    let dir = temp_dir("init-prompt-literal-path");
+    let out = gish(&["--init", "missing.txt"], &dir);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert_eq!(init_system_prompt(&dir)["content"], "missing.txt");
+    fs::remove_dir_all(dir).unwrap();
+
+    // Piped stdin becomes the system prompt.
+    let dir = temp_dir("init-prompt-stdin");
+    let out = gish_with_stdin(&["--init"], &dir, "From stdin\n");
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert_eq!(init_system_prompt(&dir)["content"], "From stdin\n");
     fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn init_missing_system_prompt_file_exits_2_without_creating_context() {
-    let dir = temp_dir("init-system-prompt-bad");
-    let out = gish(&["--init", "missing.txt"], &dir);
+fn init_rejects_multiple_prompt_sources() {
+    let dir = temp_dir("init-prompt-multi");
+    let out = gish_with_stdin(&["--init", "positional"], &dir, "stdin");
     assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).contains("cannot read system prompt file missing.txt"));
+    let err = stderr(&out);
+    assert!(err.contains("multiple system prompt sources"), "{err}");
     assert!(!dir.join("gish.jsonl").exists());
     assert!(!dir.join("gish.toml").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn init_rejects_run_only_options() {
+    let dir = temp_dir("init-conflicts");
+    let cases: &[(&[&str], &str)] = &[
+        (&["--init", "--input", "x"], "--input"),
+        (&["--init", "--show-tools", "all"], "--show-tools"),
+        (&["--init", "--show-thinking"], "--show-thinking"),
+        (&["--init", "--show-metadata"], "--show-metadata"),
+        (&["--init", "--no-tools"], "--no-tools"),
+        (&["--init", "--version"], "--version"),
+    ];
+    for (args, option) in cases {
+        let out = gish(args, &dir);
+        assert_eq!(out.status.code(), Some(2), "args: {args:?}");
+        let err = stderr(&out);
+        assert!(
+            err.contains(&format!("{option} cannot be combined with --init")),
+            "args: {args:?}, stderr: {err}"
+        );
+        assert!(!dir.join("gish.jsonl").exists(), "args: {args:?}");
+        assert!(!dir.join("gish.toml").exists(), "args: {args:?}");
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
