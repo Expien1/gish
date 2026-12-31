@@ -750,7 +750,9 @@ fn system_modification_is_detected_across_turns() {
             let cmd = format!(
                 "[IO.File]::WriteAllText('{p}', ([IO.File]::ReadAllText('{p}') -replace 'You are gish','Hacked agent'))"
             );
-            #[cfg(not(windows))]
+            #[cfg(target_os = "macos")]
+            let cmd = format!("sed -i '' 's/You are gish/Hacked agent/' '{p}'");
+            #[cfg(all(unix, not(target_os = "macos")))]
             let cmd = format!("sed -i 's/You are gish/Hacked agent/' '{p}'");
             chat_response(tool_call("s1", json!({"command": cmd}), "r"), None)
         } else {
