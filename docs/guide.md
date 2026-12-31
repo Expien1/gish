@@ -44,7 +44,7 @@ tools = "off"               # off | call_only | all
 字段说明、模板、混淆与逐级覆盖规则见 [config.md](config.md)。
 
 - 未给 `-f/--config` 时按“内置默认值 → 用户配置 → 最近的项目 `gish.toml`（向上到 git 根）”叠加；`-f` 只用内置默认值 + 指定文件。想换模型就准备多个配置文件：`gish -f pro.toml "任务"`。
-- 配置里缺 `api_key`（或为空）会在写文件、发请求前以退出码 2 退出。
+- 配置里缺 `api_key`（或为空）时在发请求前以退出码 2 退出（无待处理输入时直接退出 0，不要求 key）。
 - 明文 `api_key` 首次运行默认会混淆写回为 `gish-enc:...`（绑定当前机器，`[runtime] obfuscate_api_key = false` 可关闭）；换机后需重填明文 key。也可用 `gish --obfuscate-key` 只执行混淆立即返回。见 [config.md](config.md#api_key-混淆)。
 - 配置含密钥：加入 `.gitignore`，不要提交。
 - `gish --init` 生成配置模板（已存在不覆盖）：`[runtime]`、`[output]`、`[repair]` 显式写默认值，`[provider]` 注释留白供手动填写。
@@ -68,7 +68,7 @@ echo "解释 src/main.rs" | gish
 
 选项可写在消息前或后；消息以 `-` 开头时用 `--` 结束选项解析。默认 stdout 只有模型最终回答，可直接接管道：`gish "总结这个仓库" > answer.txt`。
 
-`--init` 是配置阶段，不能与运行参数 `--input`、`--json`、`--version`、`--show-*`、`--no-tools` 同用（退出 2）；system 提示词位置参数与 stdin 只能二选一。
+`--init` 是配置阶段，不能与 `--input`、`--json`、`--version`、`--obfuscate-key`、`--show-*`、`--no-tools` 同用（退出 2）；system 提示词位置参数与 stdin 只能二选一。
 
 ## 5. 日常使用
 
@@ -131,7 +131,7 @@ stdout 只输出用户选择的内容，stderr 只输出诊断（警告、修复
 |---|---|
 | 0 | 成功 / `--init` / `--version` / 无待处理输入 |
 | 1 | 运行时错误（I/O、JSONL 解析或修复关闭报错、provider 解析/传输失败） |
-| 2 | 配置/使用错误（缺 `api_key`、配置缺失/非法、上下文不存在、多输入来源、`--init` 目标已存在、`--show-metadata` 配纯文本、`--json` 冲突等） |
+| 2 | 配置/使用错误（缺 `api_key`、配置缺失/非法、上下文不存在、多输入来源、动作参数与运行参数冲突、`--init` 目标已存在或多个提示词来源、`--show-metadata` 配纯文本、`--json` 冲突等） |
 | 3 | 配置了正整数 `max_turns` 并达到上限仍无最终文本（默认无限不触发） |
 | 4 | Provider 返回 HTTP 非 2xx（stderr 有状态码与响应体前 500 字符） |
 

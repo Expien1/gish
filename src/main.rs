@@ -131,7 +131,7 @@ Input:
 Files:
   -c, --context <PATH>      JSONL conversation file (default: gish.jsonl)
   -f, --config <PATH>       TOML config file (default: nearest gish.toml)
-  -i, --init                Create context and config templates using PROMPT/stdin (default prompt if absent); exit
+  -i, --init                Create context and config templates from PROMPT/stdin; exit
   --obfuscate-key           Obfuscate plaintext api_key in its config file; exit
 
 Tools:

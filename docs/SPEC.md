@@ -150,6 +150,7 @@ shell 工具的 schema 由代码生成（`provider/openai_compat.rs`），用户
 ```text
 gish [OPTIONS] [MESSAGE...]
 gish --init [OPTIONS] [PROMPT...]
+gish --obfuscate-key [OPTIONS]
 gish --version
 ```
 
@@ -158,10 +159,10 @@ gish --version
 | `--context <path>` | `-c` | 否 | JSONL 上下文文件路径；默认 `gish.jsonl` |
 | `--config <path>` | `-f` | 否 | 指定 TOML 配置文件；给出后不再自动查找 `gish.toml` / 用户配置，仅使用内置默认值 + 该文件；文件缺失或非法退出 2 |
 | `--input <value>` | 无 | 否 | 一条 user 输入：值为已存在文件路径时读取文件全文，否则按字面文本 |
-| `--init` | `-i` | 否 | 生成上下文模板（未指定 `-c` 时 `gish.jsonl`；已存在退出 2）与 `gish.toml` 配置模板（`--config` 路径或默认 `gish.toml`；已存在保留原文件并提示）；stderr 输出下一步提示，stdout 为空，退出 0；system 提示词由位置参数（文本或已存在文件路径）或管道 stdin 提供，缺省用内置模板；不能与 `--input`、`--json`、`--version`、`--show-*`、`--no-tools` 同用（退出 2） |
-| `--obfuscate-key` | 无 | 否 | 仅混淆配置中的明文 `api_key` 并写回来源文件，stderr 提示，stdout 为空，退出 0；不发请求、不读上下文；已混淆则校验并保持不变；缺 `api_key` 退出 2；与 `--init`/`--version`/`--input`/`--show-*`/`--no-tools`/位置参数互斥（退出 2） |
+| `--init` | `-i` | 否 | 生成上下文模板（未指定 `-c` 时 `gish.jsonl`；已存在退出 2）与 `gish.toml` 配置模板（`--config` 路径或默认 `gish.toml`；已存在保留原文件并提示）；stderr 输出下一步提示，stdout 为空，退出 0；system 提示词由位置参数（文本或已存在文件路径）或管道 stdin 提供，缺省用内置模板；不能与 `--input`、`--json`、`--version`、`--obfuscate-key`、`--show-*`、`--no-tools` 同用（退出 2） |
+| `--obfuscate-key` | 无 | 否 | 仅混淆配置中的明文 `api_key` 并写回来源文件，stderr 提示，stdout 为空，退出 0；不发请求、不读上下文；已混淆则校验并保持不变；缺 `api_key` 退出 2；与 `--init`/`--version`/`--input`/`--json`/`--show-*`/`--no-tools`/位置参数互斥（退出 2） |
 | `--version` | `-v` | 否 | 打印版本号，退出 0 |
-| `--json` | `-j` | 否 | 输出格式设为 JSON（等价 `[output] format = "json"`）；正常结束时 stdout 输出 `{"messages":[...], "usage":{...}?}`；错误只写 stderr；与 `--init`/`--version` 互斥（退出 2） |
+| `--json` | `-j` | 否 | 输出格式设为 JSON（等价 `[output] format = "json"`）；正常结束时 stdout 输出 `{"messages":[...], "usage":{...}?}`；错误只写 stderr；与 `--init`/`--version`/`--obfuscate-key` 互斥（退出 2） |
 | `--show-metadata` | 无 | 否 | 仅 JSON 有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
 | `--show-tools <mode>` | 无 | 否 | `off`（默认）/`call_only`（仅工具调用命令）/`all`（命令 + 模型可见结果）；显式给出时覆盖 `[output] tools` |
 | `--show-thinking` | 无 | 否 | 输出中包含模型 `reasoning_content`（默认不输出） |
@@ -178,7 +179,7 @@ gish --version
 |---|---|
 | 0 | 成功（模型返回最终文本，或 `--init` 成功，`--version`，或无待处理输入） |
 | 1 | 运行时错误（I/O、JSON 解析失败、provider 解析/传输失败） |
-| 2 | 配置/使用错误（配置缺少 `api_key`、配置文件缺失或非法、上下文文件不存在且未 `--init`、多输入来源、`--init` 与运行参数冲突或多个提示词来源、参数错误、`--init` 目标已存在、`--show-metadata` 配纯文本、`--json` 与 `--init`/`--version` 冲突） |
+| 2 | 配置/使用错误（配置缺少 `api_key`、配置文件缺失或非法、上下文文件不存在且未 `--init`、多输入来源、`--init` 与运行参数冲突或多个提示词来源、参数错误、`--init` 目标已存在、`--show-metadata` 配纯文本、`--json` 与 `--init`/`--version`/`--obfuscate-key` 冲突） |
 | 3 | 配置了正整数 `max_turns` 并达到上限仍未获得纯文本回答（默认无限不触发） |
 | 4 | Provider API 返回 HTTP 非 2xx |
 
@@ -240,7 +241,7 @@ DeepSeek 当前正式模型名：`deepseek-flash`（对应 DeepSeek-V4.1-Flash�
 
 ### 6.4 API Key
 
-API key 保存在配置文件的 `api_key` 字段中，**不再从环境变量读取**（`DEEPSEEK_API_KEY` 被忽略）；不提供 `--api-key` 参数，也不允许写入 JSONL。配置缺少 `api_key` 时在写文件、发起任何网络请求前以退出码 2 退出，stderr 输出 `gish: api_key not set in config`。API key 不得出现在 stdout、JSONL 或日志中。配置文件含密钥，建议加入 `.gitignore`。
+API key 保存在配置文件的 `api_key` 字段中，**不再从环境变量读取**（`DEEPSEEK_API_KEY` 被忽略）；不提供 `--api-key` 参数，也不允许写入 JSONL。配置缺少 `api_key` 时以退出码 2 退出并输出 `gish: api_key not set in config`，不发起网络请求；无待处理输入时直接退出 0（不要求 key）；新输入路径在追加 user 消息前检查，待处理输入路径会先加载上下文（可能触发 `[repair]` 修复）再检查。API key 不得出现在 stdout、JSONL 或日志中。配置文件含密钥，建议加入 `.gitignore`。
 
 **api_key 混淆**（默认开启，`[runtime] obfuscate_api_key = true`）：`api_key` 为明文且开关开启时，在发起请求前混淆并写回**提供该 key 的配置文件**（只替换 `api_key` 行，保留其他内容与注释）。存储格式 `gish-enc:<salt>:<base64url(ciphertext)>`：`salt` 为 Unix 纳秒时间戳，`seed = SHA256(machine_id || salt)`，`keystream_block[i] = SHA256(seed || i_be_u64)`，明文与截断到等长的密钥流逐字节 XOR 后做 Base64URL（无填充）；`machine_id` 由 `machine-uid` 读取。带前缀的值总是解密后使用（开关关闭时也解密且不写回明文）；前缀存在但格式非法退出 2，解密结果非 UTF-8 退出 2 并提示重填明文。该机制是混淆/机器绑定而非加密，同机可还原；`gish --obfuscate-key` 可单独触发混淆并退出；详见 [config.md](config.md#api_key-混淆)。
 
@@ -316,7 +317,7 @@ gish: no pending user input. Append a user message to the context file, or provi
 - **stdout 和 stderr 合并返回**（不是分开字段）。模型看到的 tool result 是单一文本。
 - 输出末尾附加状态行：`[exit N, T.Ts]`，超时则为 `[killed after Ns timeout]`。
 - **输出超过 `OUTPUT_MAX_CHARS = 100_000` 时，在中间截断**：保留前 50KB + `\n[gish: output truncated, middle omitted]\n` + 后 50KB。完整输出保存到临时文件，路径附在 tool result 末尾。中间截断比只保留开头更不容易丢失末尾的错误信息。
-- **非零退出码不是工具执行失败**。模型能看到 `exit_code: N` 并自行判断。只有 spawn 失败（可执行文件不存在、权限拒绝）才返回 `Err`。
+- **非零退出码不是工具执行失败**。模型能看到 `exit_code: N` 并自行判断。只有参数校验失败（如 `timeout_s` 越界）或 spawn 失败（可执行文件不存在、权限拒绝）才返回 `Err`。
 
 ### 8.4 Shell 解析
 
@@ -327,7 +328,7 @@ gish: no pending user input. Append a user message to the context file, or provi
   - cmd：`<shell> /D /C <command>`
   - 未知 shell 或文件不存在：配置错误，退出码 2
 - 未配置时自动探测：Unix `$SHELL` 优先、PATH 中 `bash` 兜底；Windows PATH 中 `pwsh` → `powershell` → 系统目录 PowerShell。
-- 解析结果（绝对路径 + 类型）写回当前生效配置文件（见 [6.2](#62-配置文件内容只允许以下字段)），后续运行直接读取；工具 description 同步包含该路径与类型，模型无需试错。
+- 有配置文件来源时，解析结果（绝对路径 + 类型）写回当前生效配置文件（见 [6.2](#62-配置文件内容只允许以下字段)），后续运行直接读取；工具 description 同步包含该路径与类型，模型无需试错。
 - PowerShell 5.1 兼容层：命令经环境变量 `GISH_SHELL_COMMAND` 传入，外层先设 UTF-8 输出编码再 `Invoke-Expression`，并从 `$Error`/`$LASTEXITCODE` 还原非零退出码。
 
 ### 8.5 stdin 与工作目录
@@ -375,48 +376,44 @@ gish: no pending user input. Append a user message to the context file, or provi
 ## 10. Agent 循环
 
 ```text
-max_turns = cfg.runtime.max_turns   # None (0) = 无限；Some(n) = 上限
-
-messages = load_jsonl(context_file)
-system_hash = hash(messages[0])
 turn = 0
+initial = load(context_file, cfg.repair)     # 打印修复警告
+system_hash = hash(initial[0])
+if !cfg.runtime.enable_tools and initial contains tool/tool_calls:
+    warn (stderr)                            # 文件不修改，部分服务端可能拒绝
 
 loop:
-    if max_turns is Some(limit) and turn >= limit:
-        eprintln("gish: MAX_TURNS reached without final answer")
-        exit(3)
+    if cfg.runtime.max_turns is Some(limit) and turn >= limit:
+        break (MaxTurns)
     turn += 1
-    resp = provider.chat(messages, tools=[shell], reasoning_effort=cfg.reasoning_effort, max_tokens=cfg.max_tokens)
-    append_usage_to_stderr(resp.usage)          # 可选诊断
+    loaded = load(context_file, cfg.repair)  # 每轮从磁盘重新加载
+    resp = provider.chat(loaded,
+        enable_tools=cfg.runtime.enable_tools,
+        reasoning_effort=cfg.provider.reasoning_effort,
+        max_tokens=cfg.provider.max_tokens)
+    if !cfg.runtime.enable_tools and resp.tool_calls is non-empty:
+        warn and ignore tool_calls           # 不执行
+    if resp.tool_calls is empty or !cfg.runtime.enable_tools:
+        append assistant(content, reasoning_content)
+        (JSON 模式收集; 纯文本按 --show-thinking 输出 reasoning 后输出最终文本)
+        break (Final)
 
-    if enable_tools is false:                    # 纯文本聊天：一轮结束
-        if resp.tool_calls is non-empty: warn and ignore
-        append_assistant_message(resp)           # 含 content 和 reasoning_content
-        print_stdout(resp.content)
-        break
-    if resp.tool_calls is empty:
-        append_assistant_message(resp)           # 含 content 和 reasoning_content
-        append_to_jsonl(context_file, assistant_msg)
-        print_stdout(resp.content)
-        break
-
+    if resp.tool_calls.len() > 1: warn "only the first is executed"
     tc = resp.tool_calls[0]
-    append_to_jsonl(context_file, assistant_msg_with_tool_calls_and_reasoning)
-    shell_out = shell.run(tc.command, tc.timeout_s)   # 超时/截断/合并输出
-    append_to_jsonl(context_file, tool_message(tc.id, shell_out))
-    messages = load_jsonl(context_file)           # 重新加载，保证与磁盘一致
+    append assistant(content=null, reasoning_content, tool_calls=[tc])
+    result = shell.run(tc) or "exit_code: -1\nstderr: gish: invalid tool arguments"
+    append tool(tc.id, result)
 
-# 运行结束后
-if hash(load_jsonl(context_file)[0]) != system_hash:
-    eprintln("gish: system message was modified during this run; review the context file")
-    # 下一次运行加载修改后的 system（用户可见警告，但不阻止）
+# 循环结束
+if MaxTurns: stderr 输出最后 tool result 前 500 字符摘要 + MAX_TURNS 警告（main 退出 3）
+reload context_file：若首条 system 哈希 != system_hash，stderr 警告（不还原、不阻止）
 ```
 
 **关键实现细节**：
 
 - 每轮从**磁盘重新加载 JSONL** 作为 `messages`，而不是在内存中维护一份与文件可能分叉的副本。这保证 `reasoning_content` 和 `tool_calls` 的序列化/反序列化路径在每轮都被真实测试。
 - 追加操作必须**原子**：写临时文件 + rename，或使用 `OpenOptions::append(true)` 逐行写入并 `sync`。个人对话量下两种都可接受；**优先 append + sync**，避免 rename 在 Windows 上的文件锁问题。
-- 配置正整数 `max_turns` 并达到上限时，**不写回模型文本**；最后一条 tool result 已完整保存在 JSONL 中，摘要打印到 stderr，退出码 3。默认无限轮不会触发。
+- 配置正整数 `max_turns` 并达到上限时，**不写回模型文本**；最后一条 tool result 已完整保存在 JSONL 中，摘要打印到 stderr，退出码 3（JSON 模式输出已收集的 messages/usage）。默认无限轮不会触发。
 
 **追加格式**（gish 自己写入的 assistant 和 tool 行）：
 
@@ -428,7 +425,7 @@ if hash(load_jsonl(context_file)[0]) != system_hash:
 
 ### 11.1 机制
 
-运行开始时记录 `messages[0]`（system 消息）的哈希（如 SHA-256 的前 16 字节，或直接比较规范化后的字符串）。运行结束后**重新加载** JSONL 第一行，比较哈希。
+运行开始时记录 `messages[0]`（system 消息）规范化 JSON 字符串的 FNV-1a 64 位哈希；运行结束后**重新加载** JSONL 第一行，比较哈希。
 
 - **匹配**：正常退出。
 - **不匹配**：stderr 输出 `gish: system message was modified during this run; review the context file`。**不还原，不阻止**。下一次运行加载的是修改后的 system（用户已经收到警告，有机会审查或还原）。
@@ -446,7 +443,7 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 | 工具禁用但上下文含旧 `tool`/`tool_calls` 消息 | 启动时 stderr 警告（不改文件；部分服务端可能拒绝） | 继续 |
 | `api_key` 混淆串格式非法或无法在本机解密 | stderr 说明，不发起请求、不改写文件 | 2 |
 | 写回混淆 `api_key` 或 shell 失败 | stderr 警告，本次继续 | 继续 |
-| 配置缺少 `api_key` | stderr `gish: api_key not set in config`，不写文件、不发起网络请求 | 2 |
+| 配置缺少 `api_key` | stderr `gish: api_key not set in config`，不发起网络请求（新输入不追加 user；待处理输入路径可能已按 `[repair]` 修复上下文；无待处理输入直接退出 0） | 2 |
 | `--json` 与 `--init`/`--version`/`--obfuscate-key` 同用，或动作参数与运行参数同用 | stderr 说明用法错误（stdout 不输出，不创建文件） | 2 |
 | `--init` 同时提供位置参数和 stdin 提示词 | stderr 说明多来源，不创建文件 | 2 |
 | `--show-metadata` 与纯文本输出同时生效 | stderr `gish: --show-metadata requires JSON output (--json or [output] format = "json")` | 2 |
@@ -457,10 +454,10 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 | `tool_calls[0].function.arguments` 非法 JSON 或缺少 `command` | 回注 tool result `exit_code: -1\nstderr: gish: invalid tool arguments`，继续循环 | 不中断 |
 | shell spawn 失败 | tool result 包含错误文本，模型可见 | 不中断 |
 | 达到配置的正整数 `max_turns` 上限 | stderr 提示，摘要 | 3 |
-| 首行之后的 JSONL 行非法 JSON/无法解析为 message | 删除该行并原子写回文件，stderr 指出行号并警告（不整体失败） | 继续 |
+| 首行之后的 JSONL 行非法 JSON/无法解析为 message | 默认（`repair.invalid_lines = true`）删除该行并原子写回，stderr 指出行号并警告；关闭修复则报错退出 1 | 继续 |
 | 首行缺失/非法/不是 system | 报错，不修改文件 | 1 |
 | JSONL 非第一行出现 system | 忽略该行，stderr 警告 | 继续 |
-| assistant `tool_calls` 或对应 `tool` 消息缺失配对 | 删除缺失的另一半（仅确定不可用的内容）并原子写回文件，stderr 逐条警告；未知 role 等不确定项不删、交 API 报错 | 继续 |
+| assistant `tool_calls` 或对应 `tool` 消息缺失配对 | 默认（`repair.tool_pairing = true`）删除缺失的另一半并原子写回，stderr 逐条警告；关闭修复则报错退出 1；未知 role 等不确定项不删、交 API 报错 | 继续 |
 
 ## 13. 测试要求
 
@@ -484,7 +481,7 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 
 **`provider/openai_compat.rs`**：用固定 JSON fixture 测试文本/工具调用响应、并行 tool_calls、非法 arguments 降级、两种 `usage` 缓存字段、请求体有无 tools。**不发网络请求。**
 
-**`config.rs`**：逐级覆盖顺序；缺失文件静默使用低优先级；非法值报错或警告。
+**`config.rs`**：逐级覆盖顺序；缺失文件静默使用低优先级；非法值/未知键报错；模板与写回保留其他内容；`api_key` 来源追踪。
 
 ### 13.2 集成测试（门控，`GISH_INTEGRATION=1`）
 

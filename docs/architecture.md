@@ -6,7 +6,7 @@
 
 ```text
 src/
-  main.rs                  CLI 解析、输入来源合并、配置/密钥/修复开关的映射、退出码
+  main.rs                  CLI 解析、动作模式（--init/--obfuscate-key）、输入来源合并、配置/密钥/修复开关映射、退出码
   config.rs                配置文件加载与逐级覆盖（[provider]/[runtime]/[output]/[repair]）、模板生成、写回 shell/api_key
   context.rs               JSONL 解析/追加/初始化、自动修复与开关、system 哈希
   secret.rs                api_key 本机混淆/解密（仅依赖 std/sha2/base64/machine-uid）
@@ -22,7 +22,7 @@ src/
 依赖方向（单向无环）：
 
 ```text
-main -> {config, context, provider, loop, shell, style, types}
+main -> {config, context, provider, secret, loop, shell, style, types}
 loop -> {config, context, provider, shell, style, types}
 provider -> types
 shell -> types              （不依赖 HTTP / JSON / CLI，可独立测试）
@@ -34,17 +34,18 @@ config -> style             （仅复用 ColorChoice 枚举）
 ## 一次运行的数据流
 
 ```text
-上下文 JSONL（默认 gish.jsonl）
-  │ context::load（首行必须 system；非首行 system 忽略并警告；按 [repair] 开关自动删除非法行/坏配对并写回，或报错退出 1）
+main: 解析配置（--config/默认层级）并合并 CLI 输出/工具覆盖；检查上下文文件存在
+  ├─ --init：解析 system 提示词（位置参数/stdin/默认）并创建上下文+配置模板；退出
+  ├─ --obfuscate-key：混淆配置中的明文 api_key 并写回来源文件；退出
+  ├─ --version / --help：直接退出
   ▼
-main: 收集输入（--input / 位置参数 / 管道 stdin）；解析配置并合并 CLI 覆盖；解析 shell 并写回绝对路径
-  │ 有输入 -> 追加 user 行；无输入 -> 末尾 role 为 user 则视为待处理，否则退出 0
-  ▼
-解析 api_key（带 gish-enc: 前缀则解密；明文按开关混淆写回；缺失则退出 2，不写文件、不发请求）
+gather_input（--input / 位置参数 / 管道 stdin 三选一）
+  ├─ 有输入：解析 api_key（解密或按开关混淆写回）→ 解析 shell 并写回绝对路径 → 追加 user 行
+  └─ 无输入：context::load（按 [repair] 自动修复或报错）→ 末尾为 user 则继续，否则提示并退出 0
   ▼
 loop::run
-  ├─ 记录首条 system 消息哈希
-  ├─ 每轮：从磁盘重载 JSONL -> provider.chat -> 追加 assistant 行
+  ├─ 初始加载：记录首条 system 哈希；工具禁用但含工具历史时警告
+  ├─ 每轮：从磁盘重载 JSONL（应用 [repair]）-> provider.chat -> 追加 assistant 行
   │    ├─ 无工具：忽略异常 tool_calls（警告）后按文本回复结束
   │    ├─ 无 tool_calls：追加 assistant 文本行后结束
   │    └─ 有 tool_calls：只取第一个 -> shell::run -> 追加 tool 行 -> 下一轮

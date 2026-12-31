@@ -40,8 +40,8 @@
 | `tool` 消息前没有包含其 `tool_call_id` 的 assistant `tool_calls` | 删除该 `tool` 行 | `line 3: dropped orphan tool message (tool_call_id \`call_x\`)` |
 | assistant 某个 `tool_call` 之后没有对应的 `tool` 响应 | 删除该 `tool_call`；若 assistant 因此没有任何 `tool_calls`：有非空 `content` 则保留为纯文本 assistant，否则删除该 assistant 行 | `line 3: dropped tool_call \`call_x\` (no matching tool message)` / `line 3: dropped assistant tool-call message (no matching tool responses)` |
 | assistant 有多个 `tool_calls`，只匹配到一部分 | 保留匹配成功的 `tool_call` 及其 `tool` 消息，其余 `tool_call` 与孤儿 `tool` 一并删除 | 同上 |
-| 非第一行的 `system` 消息 | 保持忽略该行并警告（不发送、不删文件行） | `line N: system message at line N ignored; system must be first line` |
-| **未知 `role`** 或其他不确定 API 是否接受的语义问题 | **不修复、不删除**，原样发送给 API，由 API 报错（退出码 4） | provider 返回的错误写 stderr |
+| 非第一行的 `system` 消息 | 保持忽略该行并警告（不发送、不删文件行） | `system message at line N ignored; system must be first line`（stderr 前缀 `gish: `） |
+| **未知 `role`** 或其他不确定 API 是否接受的语义问题 | **不修复、不删除**，原样发送给 API，由 API 决定（返回错误则退出码 4） | provider 返回的错误写 stderr |
 | 配对完整 / 正常行 | 不改动文件（保留原始行文本与格式） | 无 |
 
 **修复开关**（`[repair]`，默认均 `true`）：`invalid_lines = false` 时首行后的非法 JSON 行不再删除，而是带行号报错退出 1；`tool_pairing = false` 时任何上述配对问题都不删除，而是列出所有问题行报错退出 1。两种情况都不修改文件、不发起请求。非第一行 `system` 的忽略警告不属于修复开关范围。

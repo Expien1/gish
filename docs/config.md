@@ -45,7 +45,7 @@ invalid_lines = true          # 删除首行之后的非法 JSON 行并写回
 tool_pairing = true           # 删除不配对的 tool / tool_calls 并写回
 ```
 
-- `api_key`：仅从配置文件读取，**不使用环境变量**；不会写入 stdout、JSONL 或日志。明文值在首次运行时会按 `[runtime] obfuscate_api_key` 混淆写回，见下方「api_key 混淆」。
+- `api_key`：仅从配置文件读取，**不使用环境变量**；不会写入 stdout、JSONL 或日志。缺失/为空时退出 2 并提示 `gish: api_key not set in config`，不发起请求（无待处理输入时直接退出 0，不要求 key）。明文值在首次运行时会按 `[runtime] obfuscate_api_key` 混淆写回，见下方「api_key 混淆」。
 - `max_tokens`：可选；限制单轮输出成本，不填则请求不携带该字段。
 - `shell`：可写绝对/相对路径（推荐）或 PATH 中的名称（如 `bash`）；支持 `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash`（`-c`）、`pwsh`、`powershell.exe`（PowerShell 5.1 UTF-8 兼容层）、`cmd.exe`（`/D /C`）。未知/缺失在启动前以退出码 2 报错。
 - `max_turns`：`0`（或省略）= 无限轮（默认）；正整数 = 单次运行最多模型请求轮数（含最终回答轮）。达到上限退出码 3。
@@ -70,7 +70,7 @@ tool_pairing = true           # 删除不配对的 tool / tool_calls 并写回
 ## 自动探测 shell 并写回
 
 - 运行 agent 时若 `[runtime] shell` 为空：Windows 按 `pwsh` → `powershell.exe` → 系统目录 PowerShell；Unix 按 `$SHELL` → PATH `bash` 探测绝对路径。
-- 解析结果（绝对可执行路径）写回当前生效配置文件的 `[runtime] shell`（`--config` 文件 > 最近项目 `gish.toml` > 已存在用户配置），保留其余内容与注释；名称/相对路径会规范化为绝对路径；文件不可写时 stderr 警告并继续。
+- 有配置文件来源时，解析结果（绝对可执行路径）写回当前生效配置文件的 `[runtime] shell`（`--config` 文件 > 最近项目 `gish.toml` > 已存在用户配置），保留其余内容与注释；名称/相对路径会规范化为绝对路径；文件不可写时 stderr 警告并继续。
 - 之后运行不再探测；工具 description 中的 `Current shell: <绝对路径> (<类型>).` 保持稳定，不破坏提示前缀缓存。
 
 ## api_key 混淆
@@ -82,7 +82,7 @@ tool_pairing = true           # 删除不配对的 tool / tool_calls 并写回
 - **定位与错误**：`api_key` 以 `gish-enc:` 开头但格式非法时退出 2（`malformed obfuscated api_key`），不会当作明文；解密结果不是有效 UTF-8 时退出 2（`api_key cannot be decrypted on this machine (machine_id changed or config edited); replace it with the plaintext key`）。若换机/重装后碰巧解出有效 UTF-8 乱码，则表现为 API 返回 HTTP 401（退出 4）。
 - **开关**：`obfuscate_api_key = false` 时不写回混淆（保持明文）；但如果文件里已经是混淆值，仍会解密使用且不会改回明文。对已混淆 key 无需也不能用开关跳过解密。
 - **恢复/轮换**：把明文 key 填回配置（覆盖混淆串或另起一行），下次运行会按开关自动重新混淆；也可立即执行 `gish --obfuscate-key` 单独完成混淆（忽略 `obfuscate_api_key` 开关、不发请求；已混淆则校验后保持不变）。`--config` 指定的只读文件写回失败只 stderr 警告，本次仍用明文运行。
-- **`machine_id` 不确定性**：无法读取时，混淆会放弃写回并 stderr 警告（仍用明文运行）；解密已混淆 key 则退出 2。
+- **`machine_id` 不确定性**：运行时无法读取时放弃写回并 stderr 警告（仍用明文运行）；显式 `--obfuscate-key` 无法读取或解密已混淆 key 时退出 2。
 - **威胁模型**：只防止肩窥、截图、误把配置提交或粘贴导致明文泄露，并让 key 绑定当前机器；**不是加密**——同机能读取 `machine_id` 的人可以还原明文。
 
 ## 设计意图

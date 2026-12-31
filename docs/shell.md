@@ -22,7 +22,7 @@
 
 - 越界（`<1` 或 `>3600`，含非有限数）在启动前拒绝，返回错误文本（模型可见）：`gish: timeout_s must be between 1 and 3600 seconds, got {value}; command not run`。
 - 超时杀死整棵进程树：Unix 子进程自成进程组（`process_group(0)`），用 `kill -KILL -<pgid>`；Windows 用 `taskkill /T /F /PID`。
-- 非零退出码不是工具失败；只有 spawn 失败返回 `Err`，由循环转成 `exit_code: -1` 的 tool result。
+- 非零退出码不是工具失败；只有参数校验失败（如 `timeout_s` 越界）或 spawn 失败才返回 `Err`，由循环转成 `exit_code: -1` 的 tool result。
 
 ## 输出格式与截断
 
@@ -48,6 +48,6 @@ stdout:
   - `powershell.exe`（5.1）：同样参数，并加 UTF-8/退出码兼容层（详见下条）
   - `cmd.exe`：`<path> /D /C <command>`
   - 其它未知 shell 在启动前以退出码 2 报配置错误
-- 自动探测到的绝对路径会写回配置文件（保留其余内容与注释），之后运行不再探测；已配置的名称/相对路径也会规范化为绝对路径写回。
+- 有配置文件来源时，解析得到的绝对路径会写回当前生效配置文件（保留其余内容与注释），之后运行不再探测；已配置的名称/相对路径也会规范化为绝对路径写回。
 - `shell` 工具 description（英文）包含执行环境信息：`Current shell: <绝对路径> (<类型>).`，并尽量精简（不堆叠语法提示），让模型根据实际 shell 自行选择语法；同一配置下 description 保持稳定，不影响前缀缓存。
 - PowerShell 5.1 兼容层：其重定向输出默认用 OEM 代码页，且语法错误会在任何编码设置前中止脚本。gish 把用户命令放入环境变量 `GISH_SHELL_COMMAND`，外层固定脚本先设 UTF-8 输出编码再 `Invoke-Expression` 求值，最后按 `$Error.Count` / `$LASTEXITCODE` 还原非零退出码，使语法错误信息也是可读 UTF-8，`exit N` 仍原样传播。

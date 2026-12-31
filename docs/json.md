@@ -57,5 +57,6 @@
 - stdout 在正常结束时才输出单个 JSON 对象（最后带换行），不提供实时事件流；需要过程观察可用纯文本模式，或将来另加事件流模式。
 - 错误（配置/输入/HTTP/解析/传输等）只写 stderr，stdout 保持为空（纯文本模式下错误前已实时打印的内容可能保留）；退出码保持 0/1/2/3/4。
 - `--show-metadata` 与纯文本输出同时生效时报错退出 2（`gish: --show-metadata requires JSON output (--json or [output] format = "json")`）。
+- 无待处理输入时正常结束输出 `{"messages":[]}`（开启 metadata 时为 `{"messages":[],"usage":null}`），stderr 同时给出提示，退出 0。
 - JSON 的 stdout 永远不含 ANSI 颜色（即使 `--color always`）；stderr 诊断仍可着色。
 - 完整上下文始终保存在 `gish.jsonl`；JSON 只输出本次运行的新增量。shell 输出截断规则见 [shell.md](shell.md)。

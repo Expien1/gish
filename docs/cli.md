@@ -7,6 +7,7 @@
 ```text
 gish [OPTIONS] [MESSAGE...]
 gish --init [OPTIONS] [PROMPT...]
+gish --obfuscate-key [OPTIONS]
 gish --version
 ```
 
@@ -17,10 +18,10 @@ gish --version
 | `--context <path>` | `-c` | JSONL 上下文文件；默认 `gish.jsonl` |
 | `--config <path>` | `-f` | 指定 TOML 配置文件；给出后不再自动查找 `gish.toml`/用户配置，仅使用默认值 + 该文件；缺失/非法退出 2 |
 | `--input <value>` | 无 | 一条 user 输入：值为已存在文件路径时读取全文，否则按字面文本 |
-| `--init` | `-i` | 生成上下文模板（默认 `gish.jsonl`；已存在退出 2）与 `gish.toml` 模板（已存在保留并在 stderr 提示），stdout 为空，退出 0；system 提示词来自位置参数（已存在文件路径读全文，否则字面文本，多个参数空格连接）或管道 stdin（空 stdin 忽略），都没有时用内置默认提示词；两种来源同时给出退出 2；不能与 `--input`/`--json`/`--version`/`--show-*`/`--no-tools` 同用（退出 2） |
-| `--obfuscate-key` | 无 | 仅混淆配置中的明文 `api_key` 并写回来源文件后退出 0（不读上下文、不发请求；忽略 `[runtime] obfuscate_api_key` 开关；已混淆则校验后保持不变）；缺 `api_key` 退出 2；不能与 `--init`/`--version`/`--input`/`--show-*`/`--no-tools`/位置参数同用（退出 2） |
+| `--init` | `-i` | 生成上下文模板（默认 `gish.jsonl`；已存在退出 2）与 `gish.toml` 模板（已存在保留并在 stderr 提示），stdout 为空，退出 0；system 提示词来自位置参数（已存在文件路径读全文，否则字面文本，多个参数空格连接）或管道 stdin（空 stdin 忽略），都没有时用内置默认提示词；两种来源同时给出退出 2；不能与 `--input`/`--json`/`--version`/`--obfuscate-key`/`--show-*`/`--no-tools` 同用（退出 2） |
+| `--obfuscate-key` | 无 | 仅混淆配置中的明文 `api_key` 并写回来源文件后退出 0（不读上下文、不发请求；忽略 `[runtime] obfuscate_api_key` 开关；已混淆则校验后保持不变）；缺 `api_key` 退出 2；不能与 `--init`/`--version`/`--input`/`--json`/`--show-*`/`--no-tools`/位置参数同用（退出 2） |
 | `--version` | `-v` | 打印 `gish <version>` 后退出 0 |
-| `--json` | `-j` | 输出格式设为 JSON（等价 `[output] format = "json"`）；不能与 `--init`/`--version` 同用 |
+| `--json` | `-j` | 输出格式设为 JSON（等价 `[output] format = "json"`）；不能与 `--init`/`--version`/`--obfuscate-key` 同用 |
 | `--show-metadata` | 无 | 仅 JSON 格式有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
 | `--show-tools <mode>` | 无 | 工具输出粒度：`off`（默认）/ `call_only`（仅命令）/ `all`（命令 + 模型可见结果）；显式给出时覆盖 `[output] tools` |
 | `--show-thinking` | 无 | 输出中包含模型 `reasoning_content`（默认不输出） |
@@ -29,7 +30,7 @@ gish --version
 | `--help` | `-h` | 打印用法说明后退出 0 |
 | `MESSAGE...` | — | 位置输入，与 `--input` 语义相同；与 `--init` 同用时为 system 提示词（文本或已存在文件路径） |
 
-短选项只给常用参数：`-c`、`-f`、`-j`、`-i`、`-nt`、`-v`、`-h`（`-nt` 解析前映射为 `--no-tools`）；`--input`、三个 `--show-*` 与 `--color` 无短选项。`--help` 以 Unix 哲学简述开头，按 Input / Files / Tools / Output / Info 分组，无示例段；参数解析错误只输出首行错误与 `Try 'gish --help' for usage.`。
+短选项只给常用参数：`-c`、`-f`、`-j`、`-i`、`-nt`、`-v`、`-h`（`-nt` 解析前映射为 `--no-tools`）；`--input`、`--obfuscate-key`、三个 `--show-*` 与 `--color` 无短选项。`--help` 以 Unix 哲学简述开头，按 Input / Files / Tools / Output / Info 分组，无示例段；参数解析错误只输出首行错误与 `Try 'gish --help' for usage.`。
 
 `--input "hi"` 与 `"hi"` 等价；位置参数作为文件路径存在时读取文件内容。选项可写在消息前或后（消息以 `-` 开头时用 `--` 结束选项解析）。
 
@@ -75,8 +76,8 @@ gish --version
 - `gish: context file not found: <path>; run \`gish --init\` (or \`gish --init --context <path>\`) first`
 - `gish: multiple input sources provided; provide exactly one of --input, positional argument, or stdin`
 - `gish: --json cannot be combined with --init, --version, or --obfuscate-key`
-- `gish: <option> cannot be combined with --obfuscate-key`
-- `gish: <option> cannot be combined with --init`（`option` 为 `--input`/`--version`/`--show-tools`/`--show-thinking`/`--show-metadata`/`--no-tools`）
+- `gish: <option> cannot be combined with --obfuscate-key`（`option` 为 `--init`/`--version`/`--input`/`--show-*`/`--no-tools`/`MESSAGE`）
+- `gish: <option> cannot be combined with --init`（`option` 为 `--input`/`--version`/`--obfuscate-key`/`--show-tools`/`--show-thinking`/`--show-metadata`/`--no-tools`）
 - `gish: multiple system prompt sources provided; provide positional text/file or stdin, not both`
 - `gish: --show-metadata requires JSON output (--json or [output] format = "json")`
 - `gish: multiple tool_calls returned; only the first is executed`
