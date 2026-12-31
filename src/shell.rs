@@ -169,14 +169,12 @@ fn auto_detect() -> Result<ShellKind, ShellError> {
     }
     #[cfg(not(windows))]
     {
-        if let Ok(shell) = std::env::var("SHELL") {
-            if !shell.trim().is_empty() {
-                if let Ok(path) = resolve_executable(shell.trim()) {
-                    if let Ok(family) = classify(&path) {
-                        return Ok(ShellKind { path, family });
-                    }
-                }
-            }
+        if let Ok(shell) = std::env::var("SHELL")
+            && !shell.trim().is_empty()
+            && let Ok(path) = resolve_executable(shell.trim())
+            && let Ok(family) = classify(&path)
+        {
+            return Ok(ShellKind { path, family });
         }
         let path = resolve_executable("bash").map_err(|_| {
             ShellError(
