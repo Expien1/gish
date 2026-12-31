@@ -270,8 +270,8 @@ fn text_show_tools_and_thinking_is_clean_and_ordered() {
     };
     // order: reasoning -> command -> model-visible result -> final reasoning -> final answer
     assert!(pos("think-1") < pos("echo hi"));
-    assert!(pos("echo hi") < pos("exit_code: 0"));
-    assert!(pos("exit_code: 0") < pos("final thought"));
+    assert!(pos("echo hi") < pos("[exit: 0,"));
+    assert!(pos("[exit: 0,") < pos("final thought"));
     assert!(pos("final thought") < pos("done"));
     assert!(stdout.ends_with("done\n"));
     assert!(!stdout.contains("gish>"));
@@ -305,7 +305,7 @@ fn text_show_tools_and_thinking_is_clean_and_ordered() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("echo hi"));
     assert!(stdout.contains("done"));
-    assert!(!stdout.contains("exit_code: 0"));
+    assert!(!stdout.contains("[exit: 0,"));
     assert!(!stdout.contains("think-1"));
     assert!(!stdout.contains("final thought"));
     fs::remove_dir_all(dir).unwrap();
@@ -337,7 +337,7 @@ fn config_driven_output_options_apply() {
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("think-1") && stdout.contains("echo hi") && stdout.contains("exit_code: 0")
+        stdout.contains("think-1") && stdout.contains("echo hi") && stdout.contains("[exit: 0,")
     );
     fs::remove_dir_all(dir).unwrap();
 }
@@ -425,7 +425,7 @@ fn json_show_all_thinking_metadata_structure() {
         messages[1]["content"]
             .as_str()
             .unwrap()
-            .contains("exit_code: 0")
+            .contains("[exit: 0,")
     );
     assert_eq!(messages[2]["reasoning_content"], "final thought");
     assert_eq!(messages[2]["content"], "json-final");
@@ -633,10 +633,7 @@ fn invalid_arguments_and_out_of_range_timeout_are_fed_back() {
         }
     });
     for (scenario, expected) in [
-        (
-            "badargs",
-            "exit_code: -1\nstderr: gish: invalid tool arguments",
-        ),
+        ("badargs", "gish: invalid tool arguments\n[exit: -1]"),
         (
             "badtimeout",
             "timeout_s must be between 1 and 3600 seconds, got 0; command not run",
@@ -1088,7 +1085,7 @@ fn disabled_tools_warn_when_context_has_tool_history() {
         system.trim().to_string(),
         json!({"role": "user", "content": "old"}).to_string(),
         tool_call("t1", json!({"command": "echo old"}), "r").to_string(),
-        json!({"role": "tool", "tool_call_id": "t1", "content": "exit_code: 0\nstdout:\nold"})
+        json!({"role": "tool", "tool_call_id": "t1", "content": "old\n[exit: 0, 0.0s]"})
             .to_string(),
         json!({"role": "user", "content": "new"}).to_string(),
     ]
@@ -1162,6 +1159,7 @@ fn color_modes_apply_only_to_text_output() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("\x1b[2mthink-1\x1b[0m"), "{stdout:?}");
     assert!(stdout.contains("\x1b[1;36mecho hi\x1b[0m"), "{stdout:?}");
+    assert!(stdout.contains("\x1b[2mhi"), "{stdout:?}");
     assert!(stdout.ends_with("done\n"), "{stdout:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("\x1b[33m"), "{stderr:?}");

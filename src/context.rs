@@ -410,7 +410,7 @@ mod tests {
             }]),
         );
         append(&path, &assistant).unwrap();
-        append(&path, &Message::tool("call_1", "exit_code: 0\nstdout:\n")).unwrap();
+        append(&path, &Message::tool("call_1", "[exit: 0, 0.0s]")).unwrap();
 
         let loaded = load(&path, &Repair::default()).unwrap();
         assert_eq!(loaded.messages.len(), 3);

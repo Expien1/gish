@@ -167,18 +167,24 @@ pub struct ShellOutput {
 impl ShellOutput {
     /// Render this result as the text content of a `role: "tool"` message.
     pub fn tool_content(&self) -> String {
-        let exit = match self.exit_code {
-            Some(code) => code.to_string(),
-            None => "none".into(),
-        };
-        let status = if self.timed_out {
-            format!("[killed after {}s timeout]", self.duration_s.round() as u64)
-        } else {
-            format!("[exit {}, {:.1}s]", exit, self.duration_s)
-        };
-        let mut content = format!("exit_code: {}\nstdout:\n{}\n{}", exit, self.output, status);
+        let mut content = self.output.clone();
+        if !content.is_empty() && !content.ends_with('\n') {
+            content.push('\n');
+        }
         if let Some(path) = &self.full_output_path {
-            content.push_str(&format!("\n[full output: {}]", path.display()));
+            content.push_str(&format!("[full output: {}]\n", path.display()));
+        }
+        if self.timed_out {
+            content.push_str(&format!(
+                "[timeout: killed after {}s]",
+                self.duration_s.round() as u64
+            ));
+        } else {
+            let exit = match self.exit_code {
+                Some(code) => code.to_string(),
+                None => "none".into(),
+            };
+            content.push_str(&format!("[exit: {}, {:.1}s]", exit, self.duration_s));
         }
         content
     }

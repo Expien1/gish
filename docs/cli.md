@@ -47,13 +47,13 @@ gish --version
 - 纯文本可实时输出（工具调用/结果/思考按发生顺序写入）；JSON 在运行结束时输出单个对象（配置的 `max_turns` 达到时也会输出已收集的 messages/usage）。
 - 纯文本不输出 metadata；`--show-metadata` 仅在 JSON 下可用。
 - 颜色（`color=auto` 且对应流为终端时生效；重定向/管道自动无色，`--color=always` 强制，`--color=never` 关闭；JSON stdout 始终无色；参数解析错误同样遵守 `--color`）：
-  - stdout 按内容类型：最终回答与工具结果默认色、reasoning 暗色、工具调用（含解析失败时显示的原始 arguments）青色。
+  - stdout 按内容类型：最终回答默认色；过程内容（reasoning、工具结果）暗色；工具调用（含解析失败时显示的原始 arguments）青色。
   - stderr 按诊断级别（由重到轻）：
     1. **错误**（红色）：操作无法继续、非零退出（配置/用法/解析失配/解密失败/HTTP 非 2xx 等）。
     2. **警告**（黄色）：可继续或降级的异常与自动修复通知（上下文修复、system 被改、忽略多余 `tool_calls`、写回失败等）；警告不一定退出 0——达到 `max_turns` 为警告并退出 3。
     3. **通知/状态**（默认色）：正常结果与确认（`created ...`、`obfuscated api_key ...`、`already obfuscated; unchanged`、`no pending user input`）。
     4. **次要提示/细节**（暗色）：附属于错误或警告的补充信息（`Try 'gish --help' for usage.`、`last tool result`）。
-  - 边界：致命冲突是错误（如 `--init` 目标上下文已存在，退出 2），可保留并继续的是警告（如 `--init` 配置模板已存在，退出 0）；工具执行失败（非零退出、非法 arguments、spawn 失败）是默认色的模型可见 tool 结果，不是 gish 的 stderr 错误。
+  - 边界：致命冲突是错误（如 `--init` 目标上下文已存在，退出 2），可保留并继续的是警告（如 `--init` 配置模板已存在，退出 0）；工具执行失败（非零退出、非法 arguments、spawn 失败）是暗色的模型可见 tool 结果（`gish: ...` + `[exit: -1]`），不是 gish 的 stderr 错误。
 
 ## 退出码
 

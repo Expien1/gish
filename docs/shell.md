@@ -22,20 +22,22 @@
 
 - 越界（`<1` 或 `>3600`，含非有限数）在启动前拒绝，返回错误文本（模型可见）：`gish: timeout_s must be between 1 and 3600 seconds, got {value}; command not run`。
 - 超时杀死整棵进程树：Unix 子进程自成进程组（`process_group(0)`），用 `kill -KILL -<pgid>`；Windows 用 `taskkill /T /F /PID`。
-- 非零退出码不是工具失败；只有参数校验失败（如 `timeout_s` 越界）或 spawn 失败才返回 `Err`，由循环转成 `exit_code: -1` 的 tool result。
+- 非零退出码不是工具失败；只有参数校验失败（如 `timeout_s` 越界）或 spawn 失败才返回 `Err`，由循环转成 `gish: <原因>\n[exit: -1]` 的 tool result。
 
 ## 输出格式与截断
 
 tool result 结构：
 
 ```text
-exit_code: <code|none>
-stdout:
-<合并输出>
-[exit <code>, <秒>s]         # 正常结束
-[killed after <N>s timeout]  # 超时
+<合并后的 stdout+stderr 输出>
 [full output: <临时文件路径>]  # 仅截断时出现
+[exit: <code|none>, <秒>s]     # 正常结束，永远最后一行
+[timeout: killed after <N>s]   # 超时，替代状态行
 ```
+
+- 不加 `exit_code:`/`stdout:` 等标题行；输出为空时只有状态行。状态行唯一表达运行结果且始终在末尾。
+- 非法 arguments / 参数校验失败 / spawn 失败的工具错误统一为 `gish: <原因>\n[exit: -1]`。
+- 纯文本 `--show-tools all` 中工具结果以暗色输出（与 reasoning 同色），工具命令为青色，最终回答为默认色。
 
 - 超过 `OUTPUT_MAX_CHARS = 100_000` 字符时中间截断：保留前 50_000 字符 + `\n[gish: output truncated, middle omitted]\n` + 后 50_000 字符；完整输出写入系统临时目录的 `gish-output-<pid>-<nanos>.txt`，路径附在末尾。
 

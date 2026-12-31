@@ -526,7 +526,9 @@ mod tests {
         assert!(out.timed_out);
         assert_eq!(out.exit_code, None);
         assert!(started.elapsed() < Duration::from_secs(15));
-        assert!(out.tool_content().contains("[killed after 1s timeout]"));
+        let content = out.tool_content();
+        assert!(content.contains("[timeout: killed after 1s]"));
+        assert!(!content.contains("exit_code:"));
     }
 
     #[cfg(unix)]
@@ -565,7 +567,9 @@ mod tests {
         let out = run(&test_shell(), cmd_exit_1(), None).unwrap();
         assert_eq!(out.exit_code, Some(1));
         assert!(!out.timed_out);
-        assert!(out.tool_content().contains("[exit 1,"));
+        assert!(out.tool_content().ends_with("]"));
+        assert!(out.tool_content().contains("[exit: 1,"));
+        assert!(!out.tool_content().contains("stdout:"));
     }
 
     #[test]
@@ -573,6 +577,7 @@ mod tests {
         let out = run(&test_shell(), cmd_noop(), None).unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert!(out.output.trim().is_empty());
+        assert!(out.tool_content().starts_with("[exit: 0, "));
     }
 
     #[test]

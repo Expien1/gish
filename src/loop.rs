@@ -202,12 +202,12 @@ pub fn run(
         let result_content = match parsed {
             Ok(args) => match shell::run(shell, &args.command, args.timeout_s) {
                 Ok(output) => output.tool_content(),
-                Err(e) => format!("exit_code: -1\nstderr: gish: {e}"),
+                Err(e) => format!("gish: {e}\n[exit: -1]"),
             },
-            Err(_) => "exit_code: -1\nstderr: gish: invalid tool arguments".to_string(),
+            Err(_) => "gish: invalid tool arguments\n[exit: -1]".to_string(),
         };
         if !output.json && output.tools == ToolOutputMode::All {
-            emit_stdout(&output.style, None, &result_content);
+            emit_stdout(&output.style, Some(DIM), &result_content);
         }
         let tool_message = Message::tool(tool_call.id.clone(), result_content.clone());
         context::append(context_path, &tool_message).map_err(anyhow::Error::msg)?;

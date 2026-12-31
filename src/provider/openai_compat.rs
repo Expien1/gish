@@ -16,7 +16,7 @@ const HTTP_TIMEOUT_S: u64 = 600;
 /// `shell_info` adds the resolved shell path/family to the description.
 pub fn shell_tool_schema(shell_info: &str) -> Value {
     let mut description = String::from(
-        "Execute one shell command locally. Returns exit_code, stdout, stderr (merged). Working directory inherits gish's cwd. stdin is closed.",
+        "Execute one shell command locally. Returns the merged stdout/stderr followed by a final status line `[exit: <code>, <time>s]` or `[timeout: killed after <n>s]`; tool errors are `gish: <message>` with `[exit: -1]`. Working directory inherits gish's cwd. stdin is closed.",
     );
     if !shell_info.trim().is_empty() {
         description.push('\n');
