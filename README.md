@@ -14,11 +14,10 @@ So gish is not a long-running chat program; it is a one-shot CLI tool that runs,
 
 This JSONL file maps line-by-line to the `messages` array sent to the model. I tried simplifying the context into a more human-readable form, but there is not much that can really be simplified. So why not expose the entire `messages` field? For people who need to manage context, it is clearer and more intuitive—explicit beats implicit.
 
-gish is not really much of a harness: it only gives the model one tool—`shell`—and is more like an API transceiver. Other capabilities are mostly delegated to the external shell that invokes gish. For example, combine it with [git](https://git-scm.com/) to manage context files and you get multi-branch conversations; use your imagination and you can compose any harness behavior you want from shell scripts and other command-line tools.
+gish is actually not much of a harness: it only has a single shell tool call, and is more like an API transceiver; other capabilities are mostly delegated to the external shell that invokes gish. For example, combine it with [git](https://git-scm.com/) to manage context files and you get multi-branch conversations; use your imagination and creativity—you can compose the harness functionality you want entirely with shell scripts and other command-line tools.
 
 Even further: you can let agents invoke gish themselves to dispatch other agents—that is another reason `shell` is the only tool. gish is naturally suited to multi-agent use: each context file is an agent, managing those files means managing agents, and their outputs are plain text. How that text flows determines how agents communicate and collaborate. That flexibility is what Unix philosophy gives you, and it does not go out of date in the AI era.
 
-Don't forget KISS (Keep It Simple, Stupid).
 
 ## Core features
 
@@ -233,7 +232,7 @@ See [docs/en/limitations.md](docs/en/limitations.md) for the complete list of kn
 
 ### Why the name gish?
 
-It comes from the capital letters G, I, S, H in "Ghost In the SHell". I had just watched *Ghost in the Shell* and felt the name fits the current state of LLMs: an LLM is like a soul without a body, and the shell is its body, letting it control a computer.
+It comes from a combination of the first few letters of “Ghost In the SHell”. I had just watched *Ghost in the Shell* and felt the name fits the current state of LLMs: an LLM is like a soul without a body, and the shell is its body, letting it control a computer.
 
 ### Will new features keep coming?
 
