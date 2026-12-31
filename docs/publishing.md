@@ -1,39 +1,55 @@
 # 发布指南（crates.io / GitHub Releases / GitHub Actions）
 
-本文面向第一次做开源发布的开发者，说明如何把 `gish` 发布到 crates.io 和各大主流平台，以及如何用 GitHub Actions 自动完成构建、发布和验证。
+本文说明如何把 `gish` 发布到 crates.io 和各大主流平台，以及如何用 GitHub Actions 自动完成构建、发布和验证。
 
 > 命名约定：crates.io 的包名是 **`gish-agent`**（`gish` 已被占用），可执行文件通过 `[[bin]] name = "gish"` 仍叫 `gish`。用户安装：`cargo install gish-agent`。
 
 ## 1. 一次性准备
 
 ### 1.1 GitHub 仓库
+
 1. 新建空仓库（如 `gish`），本地添加 remote 并推送：
+
    ```bash
    git remote add origin https://github.com/<owner>/gish.git
    git push -u origin main
    ```
+
 2. 在 `Cargo.toml` 填写 `repository` / `homepage`（crates.io 展示需要；`documentation` 可留空，crates.io 会自动指向 docs.rs）。
 
 ### 1.2 crates.io
+
 1. 用 GitHub 登录 <https://crates.io> 并验证邮箱。
+
 2. 在 Account Settings 创建 API Token（权限选发布相关即可）。
+
 3. 把 token 添加到 GitHub 仓库：**Settings → Secrets and variables → Actions → New repository secret**，名称 `CARGO_REGISTRY_TOKEN`。
+
 4. 可选：使用 crates.io **Trusted Publishing（OIDC）** 免 token；在 crate 设置里绑定 GitHub 仓库与工作流即可，初次发布用 token 更省事。
+
 5. 发布前本地检查（无需 token）：
+
    ```bash
    cargo publish --dry-run --locked
    ```
+
    确认打包含有 `Cargo.toml`、`Cargo.lock`、`src/`、`tests/`、`docs/`、`README.md`、`LICENSE`，且不含 `gish.toml`/`gish.jsonl`/`target/`（已在 `.gitignore`）。注意 crates.io 上的 README 相对链接（`docs/*.md`）可能无法跳转，需要时改成仓库绝对 URL。
+
 6. 正式发布（二选一）：
+
    ```bash
    cargo publish --locked                      # 本地已 cargo login
    # 或在 Actions 里由 CARGO_REGISTRY_TOKEN 自动发布
    ```
+
    注意：crates.io 版本不可覆盖或删除（只能 yank），发布前确认 `Cargo.toml` 版本号。
 
 ### 1.3 版本号与 tag 约定
+
 - 遵循 SemVer；发布 tag 固定为 `v<version>`，例如 `0.1.0` 对应 tag `v0.1.0`。
+
 - 手动发布流程：
+
   ```bash
   # 1) 修改 Cargo.toml 的 version 并提交
   # 2) 打 tag 并推送（这一步才是发布开关）
@@ -47,7 +63,7 @@
 - **Job**：一组在指定 **runner**（`ubuntu-latest` / `macos-latest` / `windows-latest`）上运行的步骤；job 之间用 `needs` 串行/并行。
 - **Step**：执行 shell 命令或调用 **Action**（如 `actions/checkout@v4`）。
 - **Secret**：在仓库 Settings 中保存的加密变量，工作流用 `${{ secrets.NAME }}` 读取。
-- **GITHUB_TOKEN**：Actions 自动提供，本 workflow 声明 `permissions: contents: write` 后可用于创建 Release、上传资产。
+- **GITHUB_TOKEN**：Actions 自动提供；默认最小权限 `contents: read`，仅在 `release` job 声明 `permissions: contents: write` 用于创建 Release、上传资产。
 - **Artifact**：job 间传递构建产物（如各平台二进制）。
 - **触发控制**：只在 `push` tag 时发布；也可加 `workflow_dispatch` 手动触发（干跑构建）；或用 GitHub Environment 配置人工审批。
 - 调试：仓库页面 **Actions** 标签页查看每次运行日志，可 Re-run jobs、下载 artifacts。
@@ -55,6 +71,8 @@
 安全建议：锁定第三方 action 版本（或 commit SHA）；用 `--locked`；发布前先跑测试；`concurrency` 防止重复发布；版本已存在时 crates.io 会报错，直接升版本号重新打 tag。
 
 ## 3. 建议的两份 Workflow
+
+仓库中已提供 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml`，与下面的示例一致，可直接使用。
 
 ### 3.1 CI（`ci.yml`，push/PR 都跑，不需要任何密钥）
 
@@ -96,7 +114,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -161,6 +179,8 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -184,6 +204,7 @@ jobs:
 ```
 
 说明：
+
 - `workflow_dispatch` 手动触发时没有 tag，`verify/build` 仍可跑通做干跑，但 `release` 与 `publish` 会跳过。
 - 可选加 `ubuntu-24.04-arm` 构建 Linux arm64（公共仓库的 arm64 runner 视可用性而定）；Windows 想免 VC++ 运行库可在 build step 加 `env: RUSTFLAGS: -C target-feature=+crt-static`；macOS 二进制未签名时用户首次运行可能被 Gatekeeper 拦截，可在 README 说明右键打开/后续做 codesign+notarization。
 - 若使用 Trusted Publishing：删掉 `publish` job 的 `env`，并在 job 上加 `environment: crates-io`、`permissions: { id-token: write }`，在 crates.io 设置中绑定仓库/工作流。

@@ -65,8 +65,6 @@ strip = true
 codegen-units = 1
 ```
 
-实际二进制体积与 `cargo tree` 依赖数记录在 [README](../README.md#构建与度量)（含 SPEC 依赖数目标无法达成的偏差记录）。
-
 ## 4. 上下文 JSONL 规范
 
 JSONL 是 gish 唯一持久状态：第 1 行必须是 `role: "system"`，后续为 `user`/`assistant`/`tool`；`assistant` 的 `tool_calls` 与 `reasoning_content` 必须完整保留并回传；`[repair]` 控制加载时的自动修复（默认删除确定不可用的内容并原子写回，关闭则报错退出 1 且不改文件）。完整格式、字段、修复规则与 system 哈希机制见 [context.md](context.md)。
@@ -121,7 +119,7 @@ CLI 参数、简写、输入来源、动作参数（`--init`/`--obfuscate-key`�
 ### 9.2 响应解析
 
 - `choices[0].message` 的 `content` / `reasoning_content` / `tool_calls` 按原样保存（缺失字段省略）；`tool_calls` 非空时只取第一个，其余忽略并在 stderr 警告。
-- `function.arguments` 解析失败或缺少 `command`：回注 tool result `exit_code: -1\nstderr: gish: invalid tool arguments`，继续循环，不中断。
+- `function.arguments` 解析失败或缺少 `command`：回注 tool result `gish: invalid tool arguments\n[exit: -1]`，继续循环，不中断。
 - `usage` 同时支持 DeepSeek 顶层 `prompt_cache_hit_tokens`/`prompt_cache_miss_tokens` 与 OpenAI 嵌套 `prompt_tokens_details.cached_tokens`（映射为 hit/miss）。
 - 非 2xx 返回 `ProviderError::Http`（退出码 4）；响应不合法返回 `ProviderError::Parse`（退出码 1）；传输错误退出码 1。响应体诊断截取前 500 字符。
 
@@ -146,7 +144,7 @@ CLI 参数、简写、输入来源、动作参数（`--init`/`--obfuscate-key`�
 
 错误分类、退出码与错误信息以 [cli.md](cli.md)、[context.md](context.md)、[config.md](config.md)、[shell.md](shell.md) 为唯一来源。原则：
 
-- 无法继续→错误（stderr 红色，非零退出）；可继续/降级/自动修复→警告（黄色，通常退出 0，`max_turns` 例外为退出 3）；正常结果/状态为默认色；附属提示为暗色。
+- 无法继续→错误（stderr 红色，非零退出）；可继续/降级/自动修复→警告（黄色，通常退出 0，`max_turns` 例外为退出 3）；正常结果/状态为默认色；附属提示、reasoning 与 stdout 工具结果为暗色。
 - 上下文修复按 `[repair]` 开关执行或报错；缺 `api_key` 不发起请求；工具执行失败属于模型可见 tool 结果而非 stderr 诊断。
 
 ## 13. 测试要求

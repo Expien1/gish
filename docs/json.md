@@ -22,7 +22,7 @@
     {
       "role": "tool",
       "tool_call_id": "call_1",
-      "content": "exit_code: 0\nstdout:\n...\n[exit 0, 0.18s]"
+      "content": "demo.rs\n[exit: 0, 0.18s]"
     },
     {
       "role": "assistant",
@@ -39,6 +39,7 @@
 ```
 
 ### `messages`
+
 - 只包含**本次运行中模型生成的消息**（不包含 user/system/历史上下文——它们已在 `gish.jsonl` 里）；每条都是 OpenAI Chat 原生 message 对象。
 - 过滤规则：
   - 最终 assistant 消息总是包含；`reasoning_content` 仅在 `--show-thinking`/`[output] thinking = true` 时保留，否则省略；
@@ -49,6 +50,7 @@
 - 最终回答即最后一条 assistant 的 `content`（不再额外包 `content` 顶层字段）；没有最终回答（达到配置的 `max_turns`）时 `messages` 里只有已产生的 assistant/tool 消息。
 
 ### `usage`
+
 - **仅 `--show-metadata`（或 `[output] metadata = true`）时出现**；未开启时顶层只有 `messages` 一个字段。
 - 汇总所有已返回 usage 的轮次：`prompt_tokens`、`completion_tokens`、`prompt_cache_hit_tokens`、`prompt_cache_miss_tokens`（DeepSeek 顶层字段；OpenAI 嵌套缓存字段由 gish 映射为 hit/miss）；从未收到 usage 时为 `null`；某一字段从未出现则省略该键。
 
