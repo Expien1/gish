@@ -1,0 +1,86 @@
+# CLI Interface
+
+Requirements in [SPEC.md: CLI Interface](./SPEC.md#5-cli-interface) and [Input Handling](./SPEC.md#7-input-handling); complete tutorial in [guide.md](guide.md).
+
+## Usage
+
+```text
+gish [OPTIONS] [MESSAGE...]
+gish --init [OPTIONS] [PROMPT...]
+gish --obfuscate-key [OPTIONS]
+gish --version
+```
+
+## Options
+
+| Option | Short | Description |
+|---|---|---|
+| `--context <path>` | `-c` | JSONL context file; default `gish.jsonl` |
+| `--config <path>` | `-f` | Explicit TOML config file; disables automatic `gish.toml`/user config lookup and uses defaults + this file only; missing/invalid exits 2 |
+| `--input <value>` | none | One user input: reads the whole file if the value is an existing file path, otherwise literal text |
+| `--init` | `-i` | Creates a context template (default `gish.jsonl`; exists -> exit 2) and a `gish.toml` template (existing file kept with a stderr warning); stdout empty, exit 0. The system prompt comes from positional args (existing file read in full, otherwise literal text, multiple args joined by spaces) or piped stdin (empty stdin ignored), falling back to the built-in prompt; providing both sources exits 2. Cannot be combined with `--input`/`--json`/`--version`/`--obfuscate-key`/`--show-*`/`--no-tools` (exit 2) |
+| `--obfuscate-key` | none | Only obfuscates a plaintext `api_key` in config and writes back to its source file, then exits 0 (no context read, no network; ignores the `[runtime] obfuscate_api_key` switch; already-obfuscated keys are verified and left unchanged); missing `api_key` exits 2. Cannot be combined with `--init`/`--version`/`--input`/`--json`/`--show-*`/`--no-tools`/positional args (exit 2) |
+| `--version` | `-v` | Prints `gish <version>` and exits 0 |
+| `--json` | `-j` | Sets output format to JSON (equivalent to `[output] format = "json"`); cannot be combined with `--init`/`--version`/`--obfuscate-key` |
+| `--show-metadata` | none | JSON only: include aggregate `usage` (prompt/completion/cache); errors with exit 2 under plain text |
+| `--show-tools <mode>` | none | Tool output granularity: `off` (default) / `call_only` (commands only) / `all` (commands + model-visible results); overrides `[output] tools` when given |
+| `--show-thinking` | none | Include model `reasoning_content` in output (off by default) |
+| `--no-tools` | `-nt` | Disables shell tool calls (plain-text chat): requests omit `tools`/`tool_choice`, no commands run, the loop ends after one turn; overrides `[runtime] enable_tools`; unrelated to `--show-tools` (display only) |
+| `--color <mode>` | none | Terminal color: `auto` (default, based on TTY/NO_COLOR/TERM), `always`, `never`; JSON stdout is never colored |
+| `--help` | `-h` | Prints usage and exits 0 |
+| `MESSAGE...` | — | Positional input, same semantics as `--input`; with `--init` it is the system prompt (text or existing file path) |
+
+Short options exist only for common flags: `-c`, `-f`, `-j`, `-i`, `-nt`, `-v`, `-h` (`-nt` is mapped to `--no-tools` before parsing); `--input`, `--obfuscate-key`, the three `--show-*` flags and `--color` have no short form. `--help` starts with a Unix-philosophy summary and groups options as Input / Files / Tools / Output / Info, with no examples section; argument-parse errors print only the first error line plus `Try 'gish --help' for usage.`.
+
+`--input "hi"` equals `"hi"`; a positional argument that is an existing file path is read as a file. Options may appear before or after MESSAGE; use `--` to end option parsing when a message starts with `-`.
+
+## Input handling
+
+Sources: `--input <value>`, positional `MESSAGE...`, non-terminal stdin (empty stdin is not input)—choose exactly one; providing multiple exits 2. With `--init`, positional args and stdin resolve the system prompt (same rules; `--input` unavailable). Recognized input is wrapped as `{"role":"user","content":"..."}` and appended to the end of the context file (append, not replace).
+
+When none of the three is provided: if the last JSONL line has `role:"user"`, it runs as pending input; otherwise a notice is printed to stderr and gish exits 0 (plain-text stdout empty; JSON output `{"messages":[]}`, with metadata `{"messages":[],"usage":null}`).
+
+## Output and diagnostics
+
+- **stdout** outputs only user-selected content: the model's final answer by default (plain text); with `--show-tools`/`--show-thinking` it follows event order with commands/model-visible results/reasoning; `--json` prints one JSON document (see [json.md](json.md)).
+- **stderr** carries all diagnostics: warnings, context repair notices, errors; **even in JSON mode errors go only to stderr**, never polluting stdout.
+- Plain text streams in real time (tool calls/results/thinking in event order); JSON prints one object at the end (also when configured `max_turns` is reached, with collected messages/usage).
+- Plain text never outputs metadata; `--show-metadata` works only with JSON.
+- Colors (`color=auto` and per-stream terminal detection; redirected/piped streams have no color; `--color=always` forces, `--color=never` disables; JSON stdout never colored; argument-parse errors also honor `--color`):
+  - stdout by content type: final answer default color; process content (reasoning, tool results) dim; tool calls (including raw arguments when parsing fails) cyan.
+  - stderr by diagnostic severity (high to low):
+    1. **Error** (red): operation cannot continue, non-zero exit (config/usage/parse mismatch/decrypt failure/HTTP non-2xx, etc.).
+    2. **Warning** (yellow): recoverable/degraded anomalies and auto-repair notices (context repair, modified system, ignored extra `tool_calls`, write-back failures, etc.); warnings do not always exit 0—reaching `max_turns` warns and exits 3.
+    3. **Notice/status** (default): normal results and confirmations (`created ...`, `obfuscated api_key ...`, `already obfuscated; unchanged`, `no pending user input`).
+    4. **Hint/detail** (dim): supplementary info attached to errors or warnings (`Try 'gish --help' for usage.`, `last tool result`).
+  - Boundaries: fatal conflicts are errors (e.g. `--init` target context exists, exit 2) while tolerated items are warnings (e.g. `--init` config template exists, exit 0); tool execution failure (non-zero exit, invalid arguments, spawn failure) is a dim model-visible tool result (`gish: ...` + `[exit: -1]`), not a gish stderr error.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success: model returned final text, `--init` succeeded, `--version`, or no pending input |
+| 1 | Runtime error: I/O, context parsing, provider parse/transport failure |
+| 2 | Config/usage error: missing `api_key`, missing/invalid config, context file missing, multiple input sources, action option (`--init`/`--obfuscate-key`) combined with run options, `--init` target exists or multiple prompt sources, `--show-metadata` with plain text, `--json` with action options, etc. |
+| 3 | Configured positive `[runtime] max_turns` reached without a plain-text answer (unlimited by default, never triggered) |
+| 4 | Provider returned HTTP non-2xx |
+
+## Key error messages
+
+- `gish: api_key not set in config`
+- `gish: line N: invalid JSON line (...); repair.invalid_lines is false` (exit 1, file untouched)
+- `gish: broken tool pairing (...); repair.tool_pairing is false` (exit 1, file untouched)
+- `gish: malformed obfuscated api_key ...` (`api_key` starts with `gish-enc:` but the format is invalid; exit 2)
+- `gish: api_key cannot be decrypted on this machine (machine_id changed or config edited); replace it with the plaintext key` (exit 2)
+- `gish: invalid configuration: <reason>`
+- `gish: context file not found: <path>; run \`gish --init\` (or \`gish --init --context <path>\`) first`
+- `gish: multiple input sources provided; provide exactly one of --input, positional argument, or stdin`
+- `gish: --json cannot be combined with --init, --version, or --obfuscate-key`
+- `gish: <option> cannot be combined with --obfuscate-key` (`option` is `--init`/`--version`/`--input`/`--show-*`/`--no-tools`/`MESSAGE`)
+- `gish: <option> cannot be combined with --init` (`option` is `--input`/`--version`/`--obfuscate-key`/`--show-tools`/`--show-thinking`/`--show-metadata`/`--no-tools`)
+- `gish: multiple system prompt sources provided; provide positional text/file or stdin, not both`
+- `gish: --show-metadata requires JSON output (--json or [output] format = "json")`
+- `gish: multiple tool_calls returned; only the first is executed`
+- `gish: tool_calls returned but tools are disabled; ignoring them`
+- `gish: tools are disabled but the context contains tool messages; providers may reject them`
+- `gish: MAX_TURNS reached without final answer` (only when a positive `max_turns` is configured and reached; exit 3)

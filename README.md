@@ -1,45 +1,49 @@
 <p align="center">
-  <img src="docs/gish.svg" alt="gish logo" width="120">
+  <img src="docs/img/gish.svg" alt="gish logo" width="120">
 </p>
 
 <h1 align="center">gish</h1>
 
-这是一次新的纯命令行 LLM 交互尝试：结合 Unix 哲学，打造一个更灵活、更简洁的命令行工具来调用 agents，而不只是用 TUI 模拟 GUI 的操作。TUI 也很好用（这个项目我也是用 [earendil-works/pi](https://github.com/earendil-works/pi) 开发的），但我认为世界上应该存在另一种纯命令行的交互方式。
+<p align="center"><a href="docs/zh/README.md">简体中文</a> | English</p>
 
-将 LLM 看作一个黑箱，输入的是文本，输出的也是文本，这不就是一个文本流处理工具吗？那能不能做成一个类 Unix 的命令行工具呢？
+This is a new take on plain command-line LLM interaction: a more flexible, simpler CLI tool for calling agents, guided by Unix philosophy, instead of only using a TUI to emulate a GUI. TUIs are great too (this project was developed with [earendil-works/pi](https://github.com/earendil-works/pi)), but I believe there should be another, purely command-line way to interact with LLMs.
 
-所以 gish 不是常驻的聊天程序，而是一次性运行、输出后即退出的命令行工具。它直接用外部文件存储上下文，每个上下文文件相当于一个 session，每次运行都会记录到这个文件里；上下文本身就是 JSONL，因此可以直接按 JSONL 格式管理 agents 的上下文。
+Treat an LLM as a black box: text in, text out. Isn't that just a text-stream processing tool? Could we turn it into a Unix-like command-line tool?
 
-这个 JSONL 上下文文件逐行对应模型请求中的 `messages` 数组。我也尝试过把上下文简化成人类更易读的形式，但其实没有多少地方可以简化，所以不如把整个 `messages` 字段完整展示出来；对于需要管理上下文的人来说这会更清晰直观——显式优于隐式。
+So gish is not a long-running chat program; it is a one-shot CLI tool that runs, writes its output, and exits. It stores conversation state in an external file—each context file is effectively a session, and every run appends to that file. Since the context is JSONL, we can manage agents' context directly according to the JSONL format.
 
-gish 其实并不是很像一个 harness，只有一个 shell 工具的调用，更像是一个 API 收发器，其他能力更多是交给外部调用 gish 的 shell 来实现。例如配合 [git](https://git-scm.com/) 管理上下文文件，就能实现多分支对话；发挥你的想象力和创造力，你完全可以用 shell 脚本和其他命令行工具来组合出你想要的 harness 功能。
+This JSONL file maps line-by-line to the `messages` array sent to the model. I tried simplifying the context into a more human-readable form, but there is not much that can really be simplified. So why not expose the entire `messages` field? For people who need to manage context, it is clearer and more intuitive—explicit beats implicit.
 
-更进一步，你甚至可以让 agents 自己使用 gish 来调度其他 agents，这也是我将 shell 作为唯一工具的原因。可以说 gish 天然适合多 agent 协作：每个上下文文件就代表一个 agent，管理这些上下文文件就是管理不同的 agents；它们的输出都是纯文本，这些文本如何流动就决定了 agents 之间如何沟通和协作——这就是遵循 Unix 哲学带来的灵活性，即使在 AI 时代也不过时。
+gish is not really much of a harness: it only gives the model one tool—`shell`—and is more like an API transceiver. Other capabilities are mostly delegated to the external shell that invokes gish. For example, combine it with [git](https://git-scm.com/) to manage context files and you get multi-branch conversations; use your imagination and you can compose any harness behavior you want from shell scripts and other command-line tools.
 
-## 核心功能总结
+Even further: you can let agents invoke gish themselves to dispatch other agents—that is another reason `shell` is the only tool. gish is naturally suited to multi-agent use: each context file is an agent, managing those files means managing agents, and their outputs are plain text. How that text flows determines how agents communicate and collaborate. That flexibility is what Unix philosophy gives you, and it does not go out of date in the AI era.
 
-1. 用外部文件来管理上下文
-2. 符合 Unix 哲学的可组合输出
-3. 极简工具调用，只提供一个 shell
-4. 实现简洁、小巧、易理解，保持最小依赖
-5. 天然支持多 agents，一个上下文文件就对应一个 agent
+Don't forget KISS (Keep It Simple, Stupid).
 
-## 安装
+## Core features
 
-### 从 [crates.io](https://crates.io/) 安装
+1. Manage conversation state with external files
+2. Composable, Unix-philosophy output
+3. Minimal tool use: only one `shell` tool
+4. Simple, small, easy to understand, minimal dependencies
+5. Natural multi-agent support: one context file per agent
+
+## Installation
+
+### From [crates.io](https://crates.io/)
 
 ```sh
 cargo install gish-agent
-gish --version  # 测试是否安装成功
+gish --version  # check the installation
 ```
 
-> [crates.io](https://crates.io/) 包名为 `gish-agent`，安装后的可执行文件名为 `gish`。
+> The crates.io package is named `gish-agent`; the installed binary is `gish`.
 
-### 从 GitHub Releases 下载
+### From GitHub Releases
 
-每个版本提供 Linux x86_64、macOS x86_64/arm64、Windows x86_64 的压缩包；解压后把 `gish`（Windows 为 `gish.exe`）放入 `PATH`。
+Each release provides archives for Linux x86_64, macOS x86_64/arm64, and Windows x86_64. Extract the archive and put `gish` (or `gish.exe` on Windows) on your `PATH`.
 
-### 从源码构建
+### Build from source
 
 ```sh
 cargo build --release
@@ -47,202 +51,206 @@ cargo build --release
 # Windows:     target\release\gish.exe
 ```
 
-发布流程与各平台打包见 [docs/publishing.md](docs/publishing.md)。
+See [docs/en/publishing.md](docs/en/publishing.md) for the release process and platform packaging.
 
-## 快速开始
+## Quick start
 
 ```sh
-gish --init "系统提示词"   # 创建 gish.jsonl 上下文与 gish.toml 配置模板（不覆盖已有文件）
-# 编辑 gish.toml，取消注释并填入 [provider] api_key
-gish "你好"                # 默认使用当前目录的 gish.jsonl，只输出最终回答
-gish -c ctx.jsonl "继续"   # 指定已存在的上下文文件继续之前的对话
-echo "解释这个项目" | gish # 通过管道输入
-gish prompt.txt            # 读取文件内容作为提示词（文件不存在时按字面文本）
+gish --init "system prompt"  # create gish.jsonl and a gish.toml template (never overwrites)
+# Edit gish.toml: uncomment and fill in [provider] api_key
+gish "hello"                 # uses ./gish.jsonl by default, prints only the final answer
+gish -c ctx.jsonl "continue" # use an existing context file to continue a conversation
+echo "explain this project" | gish  # input via stdin
+gish prompt.txt              # read a file as input (literal text if the file does not exist)
 ```
 
-完整参数、冲突规则与退出码见 [docs/cli.md](docs/cli.md)；完整使用教程见 [docs/guide.md](docs/guide.md)。
+See [docs/en/cli.md](docs/en/cli.md) for all options, conflict rules, and exit codes; see [docs/en/guide.md](docs/en/guide.md) for the complete tutorial.
 
-## 使用示例
+## Usage examples
 
-### 配置与 API Key
+### Configuration and API key
 
-配置写在 `gish.toml`（`gish --init` 会生成带注释默认值的模板）：
+Configuration lives in `gish.toml` (`gish --init` generates a template with commented defaults):
 
 ```toml
-[provider]                    # 模型/端点/密钥
-api_key = "sk-..."            # 必填；也可等首次运行混淆后保留 gish-enc:...
+[provider]                    # model / endpoint / key
+api_key = "sk-..."            # required; may hold gish-enc:... after first-run obfuscation
 base_url = "https://api.deepseek.com"
-model = "deepseek-flash"      # 其他可选：deepseek-v4-pro
-reasoning_effort = "high"     # 可选：minimal|low|medium|high|xhigh|max|ultra
-max_tokens = 4096             # 可选
+model = "deepseek-flash"      # other option: deepseek-v4-pro
+reasoning_effort = "high"     # optional: minimal|low|medium|high|xhigh|max|ultra
+max_tokens = 4096             # optional
 
-[runtime]                     # 执行环境
-shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # 不填自动探测
-max_turns = 0                 # 0 = 无限（默认），正整数 = 硬上限
-obfuscate_api_key = true      # 明文 api_key 首次运行自动混淆写回
-enable_tools = true           # false = 纯文本聊天
+[runtime]                     # execution environment
+shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # auto-detected if omitted
+max_turns = 0                 # 0 = unlimited (default), positive = hard limit
+obfuscate_api_key = true      # obfuscate a plaintext api_key and write it back on first run
+enable_tools = true           # false = plain text chat
 
-[output]                      # 输出策略
+[output]                      # output policy
 format = "text"               # text | json
-metadata = false              # 仅 JSON：输出汇总 usage
+metadata = false              # JSON only: include aggregate usage
 tools = "off"                 # off | call_only | all
-thinking = false              # 输出 reasoning_content
+thinking = false              # include reasoning_content
 color = "auto"                # auto | always | never
 
-[repair]                      # 上下文自动修复开关（默认 true）
-invalid_lines = true          # 删除首行后的非法 JSON 行并写回
-tool_pairing = true           # 删除不配对的 tool / tool_calls 并写回
+[repair]                      # context auto-repair switches (default true)
+invalid_lines = true          # delete malformed JSON lines after line 1 and write back
+tool_pairing = true           # drop unpaired tool / tool_calls messages and write back
 ```
 
-配置查找顺序：内置默认值 → 用户配置（`$XDG_CONFIG_HOME/gish/config.toml` 或 `~/.config/gish/config.toml`）→ 最近的项目 `gish.toml`（从 cwd 向上查找到 git 根）；字段逐级覆盖。`-f/--config <path>` 指定配置时只用内置默认值 + 该文件。
+Configuration lookup order:
 
-API Key 只能从配置读取（不读环境变量，不提供 `--api-key`，不写入 stdout/JSONL/日志）。
+Built-in defaults → user config (`$XDG_CONFIG_HOME/gish/config.toml` or `~/.config/gish/config.toml`) → nearest project `gish.toml` (walking up from cwd to the git root); fields override layer by layer. `-f/--config <path>` uses only built-in defaults + that file.
 
-API Key 混淆功能：默认把明文 `api_key` 按本机 `machine_id` + 纳秒时间戳做混淆后写回提供该 key 的配置文件，只替换该行、保留其他内容；之后每次调用先解密再使用。
+The API key is read only from configuration (no environment variables, no `--api-key`, never written to stdout/JSONL/logs).
 
-- **只是混淆，不是加密**，换机/重装系统后需重新填入明文；
-- `obfuscate_api_key = false` 只关闭自动写回（不能解密已有密文）。
-- 也可手动执行 `gish --obfuscate-key` 只做混淆并退出。
+API key obfuscation:
 
-字段完整说明与设计意图见 [docs/config.md](docs/config.md)。
+By default, a plaintext `api_key` is obfuscated using this machine's `machine_id` plus a nanosecond timestamp and written back to the config file that supplied the key—only that line is replaced, everything else is preserved; subsequent calls decrypt before use.
 
-### 上下文 JSONL 与自动修复
+- **Obfuscation, not encryption**: after moving to another machine or reinstalling the OS, you must re-enter the plaintext key.
+- `obfuscate_api_key = false` only disables automatic write-back (it cannot decrypt existing ciphertext).
+- You can also run `gish --obfuscate-key` to obfuscate and exit.
 
-上下文是单个 JSONL 文件（默认 `gish.jsonl`），每行一条 [OpenAI](https://platform.openai.com/docs/api-reference/chat) 原生消息，整个文件就是一次对话历史，也可以把它理解为 session；允许手动编辑，只要第一行是合法 `system`、其余行是合法消息（或可由 `[repair]` 自动修复），就能运行（未知 `role` 等语义问题由 API 决定是否接受）；继续对话就相当于用同一文件再运行一次（或追加一条 `role: "user"` 后运行 `gish`）。
+See [docs/en/config.md](docs/en/config.md) for all fields and design rationale.
+
+### Context JSONL and auto-repair
+
+The context is a single JSONL file (default `gish.jsonl`); each line is an [OpenAI](https://platform.openai.com/docs/api-reference/chat) native message, and the whole file is the conversation history—think of it as the session. It is editable by hand: as long as line 1 is a valid `system` message and the remaining lines are valid messages (or repairable by `[repair]`), it can run (semantic issues such as unknown roles are left to the API). Continuing a conversation means running the same file again (or appending a `role: "user"` line and running `gish`).
 
 ```json
 {"role":"system","content":"You are gish, a terminal assistant. ..."}
-{"role":"user","content":"列出 .rs 文件"}
+{"role":"user","content":"list .rs files"}
 {"role":"assistant","content":null,"reasoning_content":"...","tool_calls":[{"id":"call_1","type":"function","function":{"name":"shell","arguments":"{\"command\":\"ls *.rs\"}"}}]}
 {"role":"tool","tool_call_id":"call_1","content":"demo.rs\n[exit: 0, 0.2s]"}
-{"role":"assistant","content":"当前目录有一个 demo.rs。","reasoning_content":"..."}
+{"role":"assistant","content":"There is one demo.rs in the current directory.","reasoning_content":"..."}
 ```
 
-> 第一行必须是 `system`，其他位置的 `system` 会被忽略并警告；空行忽略。
+> Line 1 must be `system`; `system` lines elsewhere are ignored with a warning; blank lines are ignored.
 
-自动修复功能：
+Auto-repair:
 
-- 可通过配置 `[repair]` 逐项开关，默认开启
-- 开启时，自动删除首行后的非法 JSON 行、孤儿 `tool` 消息、缺失配对的 `tool_call`，写回并逐条警告
-- 关闭对应项时，改为带行号报错，不修改文件
+- Controlled per-item by `[repair]`, on by default.
+- When enabled, malformed JSON lines after line 1, orphan `tool` messages, and unpaired `tool_call`s are deleted, written back, and reported one by one.
+- When the corresponding switch is off, gish reports an error with line numbers and does not modify the file.
 
-格式细节、修复规则与示例见 [docs/context.md](docs/context.md)。
+See [docs/en/context.md](docs/en/context.md) for format details, repair rules, and examples.
 
-### Shell 工具
+### Shell tool
 
-模型的工具只有 `shell`，schema 硬编码在程序中，不进入上下文文件：
+The model's only tool is `shell`; its schema is hard-coded in the binary and never stored in the context file:
 
 ```toml
 [runtime]
-# 不填自动探测；Windows 下也可填 Git Bash 的 sh.exe
+# Auto-detected if omitted; on Windows you can also use Git Bash's sh.exe
 shell = "C:\\Program Files\\Git\\bin\\sh.exe"
 ```
 
-- 每次调用独立进程：工作目录继承 gish 的 cwd（`cd` 不持久化）、环境变量继承、stdin 指向空设备；stdout 与 stderr 合并为一个输出流
-- 超时杀死整棵进程树（Unix 进程组 / Windows `taskkill /T /F`）；非零退出码是正常结果，交给模型判断
-- 自动探测：Unix `$SHELL`→`bash`，Windows `pwsh`→`powershell`→系统 PowerShell，并把绝对路径写回配置里（存在配置文件时）
-- 工具 description 会附带 `Current shell: <绝对路径> (<类型>).`，让模型第一轮就知道该用哪种语法
-- 关闭工具（`-nt/--no-tools` 或 `enable_tools = false`）后请求不携带 `tools`，模型没有可调用的工具；若仍返回 `tool_calls`，gish 会警告并忽略，按纯文本回复
+- Each call runs in a fresh process: working directory inherits gish's cwd (`cd` is not persisted), environment is inherited, stdin points to the null device; stdout and stderr are merged into one stream.
+- Timeouts kill the whole process tree (Unix process group / Windows `taskkill /T /F`); a non-zero exit code is a normal result for the model to interpret.
+- Auto-detection: Unix `$SHELL` → `bash`; Windows `pwsh` → `powershell` → system PowerShell; the absolute path is written back to the config (when a config file exists).
+- The tool description includes `Current shell: <absolute path> (<type>).` so the model knows the shell syntax on its first turn.
+- With tools disabled (`-nt/--no-tools` or `enable_tools = false`), requests omit `tools`; the model has no callable tools, and any returned `tool_calls` are warned about and ignored so the reply is plain text.
 
-完整契约、超时与 PowerShell 兼容层说明见 [docs/shell.md](docs/shell.md)。
+See [docs/en/shell.md](docs/en/shell.md) for the full contract, timeouts, and PowerShell compatibility layer.
 
-### 输出与 JSON
+### Output and JSON
 
 ```sh
-gish --show-thinking "任务"                # 输出思考
-gish --show-tools call_only "任务"         # 输出模型使用的命令
-gish -j --show-metadata "任务"             # 获取本次运行的 JSON 输出
-gish -j --show-metadata "任务" | jq .usage # 提取本次运行的汇总用量
+gish --show-thinking "task"                # include reasoning
+gish --show-tools call_only "task"         # show tool commands
+gish -j --show-metadata "task"             # JSON output for this run
+gish -j --show-metadata "task" | jq .usage # extract aggregate usage for this run
 ```
 
-- stdout / stderr 分离：stdout 只输出用户选择的内容（默认最终回答），可直接管道/重定向；所有错误、警告、修复通知写 stderr
-- JSON 模式：用 `-j/--json` 或配置 `[output] format = "json"`，正常结束时输出单个对象 `{"messages":[...],"usage":{...}?}`。
-  - `messages` 只含本次运行模型生成的消息，按 `tools`/`thinking` 过滤
-  - `--show-metadata`（或 `metadata = true`）才输出汇总 `usage`
-  - 在非 JSON 模式下使用 `--show-metadata` 会报错
-- `jq` 示例：上方命令使用 [jq](https://jqlang.org/) 提取 `usage` 字段（本次运行的汇总用量）。
+- stdout/stderr separation: stdout carries only the output you requested (the final answer by default) and is pipe-friendly; errors, warnings, and repair notices go to stderr.
+- JSON mode: with `-j/--json` or `[output] format = "json"`, a successful run prints one JSON object `{"messages":[...],"usage":{...}?}`.
+  - `messages` contains only model-generated messages from this run, filtered by `tools`/`thinking`.
+  - `--show-metadata` (or `metadata = true`) adds aggregate `usage`.
+  - Using `--show-metadata` with plain-text output is an error.
+- `jq` example: the command above uses [jq](https://jqlang.org/) to extract `usage` (the aggregate for this run).
 
-退出码
+Exit codes:
 
-- 0 成功/`--init`/`--version`/无待处理输入；
-- 1 运行时错误；
-- 2 配置/使用错误；
-- 3 配置了正整数 `max_turns` 并达到上限；
-- 4 Provider HTTP 非 2xx。
+- 0 success / `--init` / `--version` / no pending input
+- 1 runtime error
+- 2 configuration / usage error
+- 3 reached the configured positive `max_turns` limit
+- 4 provider returned HTTP non-2xx
 
-详见 [docs/cli.md](docs/cli.md) 与 [docs/json.md](docs/json.md)。
+See [docs/en/cli.md](docs/en/cli.md) and [docs/en/json.md](docs/en/json.md).
 
-### 一个有趣的玩法
+### A fun trick
 
-因为命令是一段文本，LLM 输出的也是文本，那是不是意味着即使不用 shell 工具也能让 LLM“执行”命令？
+Since commands are text and LLM output is text, does that mean an LLM can "run" commands even without the shell tool?
 
 > [!WARNING]
-> 这个玩法会把模型输出直接交给 shell 执行，没有任何确认或沙箱；模型幻觉或提示注入可能执行危险命令。请只在信任模型输出、可承受风险的环境中使用，建议先去掉 `| sh` 人工审查输出。
+> This trick pipes model output straight into a shell with no confirmation or sandbox. Model hallucinations or prompt injection could execute dangerous commands. Only use it when you trust the model output and accept the risk; consider removing `| sh` first and reviewing the output manually.
 
 ```sh
-gish --init "你只能输出 Bash 命令，不能输出任何文字和代码框" # 写入系统提示词
-# 这里的 -nt 参数表示不用工具，直接输出模型的文本
-gish -nt "帮我数数当前项目除了注释有多少行 rs 代码" | sh
+gish --init "Only output Bash commands, no prose or code fences" # write the system prompt
+# -nt disables tools and prints the model's text directly
+gish -nt "count the lines of rs code in this project excluding comments" | sh
 ```
 
-然后 LLM 会输出一段很长的命令，通过管道交给 `sh` 执行并得到结果（示例假设系统提供 POSIX shell；Windows 可使用 Git Bash 等）。如果进一步将这几行命令封装成一个函数，那就成了一个自然语言解释器，把自然语言解释成 shell 命令。
+The LLM prints one long command, which is piped to `sh` and executed to produce the result (this example assumes a POSIX shell; on Windows use Git Bash or similar). Wrap those few lines in a function and you have a natural-language interpreter that turns English into shell commands.
 
-如果你也喜欢用 LLM 和命令行，那我想你一定会喜欢 gish 这个玩具的。
+If you enjoy LLMs and the command line, you will probably enjoy gish as a toy too.
 
-## 工作原理
+## How it works
 
-最基本的工作原理就是向大模型提供商收发数据，并对数据进行简单处理和存储。具体细节可以看由 AI 辅助编写的文档和 git 历史记录，如 [docs/architecture.md](docs/architecture.md)、[docs/context.md](docs/context.md)、[docs/SPEC.md](docs/SPEC.md) 等；其中 [docs/SPEC.md](docs/SPEC.md) 是贯穿始终的需求文档，可以通过查看它的历史记录串联完整开发过程——从需求文档到当前项目主要是通过对话让 AI 生成的，只有少量手动修改。
+At its core, gish sends requests to an LLM provider, receives responses, and does simple processing and storage. For details, see the AI-assisted documentation and git history, e.g. [docs/en/architecture.md](docs/en/architecture.md), [docs/en/context.md](docs/en/context.md), and [docs/en/SPEC.md](docs/en/SPEC.md). `docs/en/SPEC.md` is the requirements document that ran through the whole project; reading its history traces the development process—mostly built by conversing with AI from the requirements document to the current project, with only minor manual edits.
 
-## 已知边界与注意事项
+## Known boundaries and caveats
 
-- 模型可执行任意 shell 命令（包括修改上下文文件中的 system）；system 哈希检查只在结束时 stderr 警告，不阻止、不还原，也没有沙箱/审批流。
-- 上下文历史会全部发送给所配置的 API，不要放入不希望外传的敏感信息；`gish.toml` 含密钥，请加入 `.gitignore` 并限制权限。
-- `api_key` 混淆不是加密（同机可还原），换机/重装后无法解密，需要重新填回明文（`obfuscate_api_key = false` 只关闭自动写回，不能解密已有密文）。
-- 当前不支持流式输出、并行工具调用（多个 `tool_calls` 只执行第一个）、自动上下文压缩、session 数据库、TUI；超长会话需手工精简上下文。
-- 同一上下文文件并发运行没有文件锁，结果不保证；多个 agent 请使用独立上下文文件与工作目录。模型可通过 shell 递归调用 gish，但没有递归深度或预算限制。
-- 仅实测 [DeepSeek](https://www.deepseek.com/)；其他 [OpenAI](https://platform.openai.com/docs/api-reference/chat) 兼容厂商需自行确认认证、端点路径与字段支持；Linux/macOS 路径已实现但本仓库在 Windows 上测试。
+- The model can run arbitrary shell commands, including modifying the context file's `system` message; the system hash check only warns on stderr at the end of a run—it does not block or restore anything, and there is no sandbox or approval flow.
+- The full context history is sent to the configured API; do not put sensitive data in it. `gish.toml` contains your key—add it to `.gitignore` and restrict permissions.
+- `api_key` obfuscation is not encryption (recoverable on the same machine); after moving machines or reinstalling, you must re-enter the plaintext key (`obfuscate_api_key = false` only disables automatic write-back and cannot decrypt existing ciphertext).
+- Currently unsupported: streaming output, parallel tool calls (only the first `tool_calls` entry runs), automatic context compaction, session database, TUI; trim long contexts manually.
+- Concurrent runs on the same context file have no file lock and results are not guaranteed; use separate context files and working directories for multiple agents. Models can recursively invoke gish through shell, but there is no recursion depth or budget limit.
+- Tested only with DeepSeek; other [OpenAI](https://platform.openai.com/docs/api-reference/chat)-compatible providers require you to verify authentication, endpoint paths, and field support. Linux/macOS code paths are implemented but this repository was tested on Windows.
 
-完整的已知边界、注意事项与说明见 [docs/limitations.md](docs/limitations.md)。
+See [docs/en/limitations.md](docs/en/limitations.md) for the complete list of known boundaries, caveats, and notes.
 
-## 文档索引
+## Documentation index
 
-| 文档 | 内容 |
+| Document | Contents |
 |---|---|
-| [docs/guide.md](docs/guide.md) | 最全面的使用教程：所有参数、输入方式、初始化、配置、上下文、输出、多 agent |
-| [docs/cli.md](docs/cli.md) | CLI 参数、冲突规则、输入处理、颜色与退出码、错误信息 |
-| [docs/config.md](docs/config.md) | 配置查找与层级、四表字段、模板、模型名称、`api_key` 混淆 |
-| [docs/context.md](docs/context.md) | 上下文 JSONL 格式、消息字段、自动修复与 `[repair]`、system 哈希 |
-| [docs/shell.md](docs/shell.md) | shell 工具契约、超时、进程树、截断、跨平台解析与 PowerShell 5.1 兼容层 |
-| [docs/json.md](docs/json.md) | JSON 输出结构、messages 过滤规则、汇总 usage |
-| [docs/architecture.md](docs/architecture.md) | 模块职责、依赖方向、数据流与关键设计决定 |
-| [docs/limitations.md](docs/limitations.md) | 已知边界、注意事项与说明完整清单 |
-| [docs/testing.md](docs/testing.md) | 测试分层、覆盖范围与检查命令 |
-| [docs/design-notes.md](docs/design-notes.md) | 设计参考来源与取舍理由 |
-| [docs/publishing.md](docs/publishing.md) | crates.io / GitHub Releases 发布与 GitHub Actions 自动化指南 |
-| [docs/SPEC.md](docs/SPEC.md) | 需求与设计约束（各专题文档为唯一契约来源） |
+| [docs/en/guide.md](docs/en/guide.md) | Comprehensive tutorial: all options, input modes, init, config, context, output, multi-agent |
+| [docs/en/cli.md](docs/en/cli.md) | CLI options, conflict rules, input handling, colors, exit codes, error messages |
+| [docs/en/config.md](docs/en/config.md) | Config lookup/layering, four tables, template, model names, `api_key` obfuscation |
+| [docs/en/context.md](docs/en/context.md) | Context JSONL format, message fields, auto-repair and `[repair]`, system hash |
+| [docs/en/shell.md](docs/en/shell.md) | Shell tool contract, timeouts, process tree, truncation, cross-platform detection, PowerShell 5.1 layer |
+| [docs/en/json.md](docs/en/json.md) | JSON output structure, messages filter rules, aggregate usage |
+| [docs/en/architecture.md](docs/en/architecture.md) | Module responsibilities, dependency direction, data flow, key decisions |
+| [docs/en/limitations.md](docs/en/limitations.md) | Complete list of known boundaries and caveats |
+| [docs/en/testing.md](docs/en/testing.md) | Test layers, coverage, and check commands |
+| [docs/en/design-notes.md](docs/en/design-notes.md) | Design references and tradeoff rationale |
+| [docs/en/publishing.md](docs/en/publishing.md) | crates.io / GitHub Releases publishing and GitHub Actions guide |
+| [docs/en/SPEC.md](docs/en/SPEC.md) | Requirements and design constraints (topic docs are the single source of truth for contracts) |
 
-## 自问自答
+## Q&A
 
-### 为什么要叫 gish？
+### Why the name gish?
 
-来源于 “Ghost In the SHell” 中几个开头字母的组合，刚好看了《攻壳机动队》，感觉这个名字很符合 LLM 现在的状态：LLM 就像一个没有躯壳的灵魂，而 shell 就像它的躯壳，让它能操控电脑。
+It comes from the capital letters G, I, S, H in "Ghost In the SHell". I had just watched *Ghost in the Shell* and felt the name fits the current state of LLMs: an LLM is like a soul without a body, and the shell is its body, letting it control a computer.
 
-### 是否会继续更新新功能？
+### Will new features keep coming?
 
-除非想到或借鉴到更好的设计，或遇到重大修复，才可能会更新。如无必要，勿增实体；大家可以 fork 到自己仓库里让 AI 帮忙添加想要的功能，但我更鼓励大家用 shell 或其他命令行工具组合出自己想要的功能，而不是让 gish 的功能膨胀。
+Only if a better design occurs to me or is borrowed, or for major fixes. "Do not multiply entities beyond necessity"—you can fork the repo and have AI add whatever you want, but I encourage composing what you need with shell or other CLI tools rather than bloating gish.
 
-### 是否会添加 Anthropic 的 API 的支持？
+### Will Anthropic API support be added?
 
-暂时不考虑，大家可以 fork 之后自己根据需求添加支持。
+Not for now; fork it and add support yourself if you need it.
 
-### 这个项目是如何开发的？
+### How was this project developed?
 
-灵感方面，从接触到 [pi](https://github.com/earendil-works/pi) 之后就认为极简 harness 是一个不错的想法：既能节省 token，又能充分发挥模型的智慧。但当时并不觉得模型只用一个 shell 工具就能完成所有任务，还想过是否能只给一个 Python 解释器，然后借助 Python 的生态优势完成所有任务？后来发现，用 Python 制作完成任务所需的所有工具，不就相当于让模型自己制作 skills 吗？而且 skills 的数量还会不断增加，模型经常在制作完工具之后就忘了自己的任务是什么。最后我得出的结论是：中途制作工具污染了模型的上下文，从而导致模型性能下降。
+Inspiration: after encountering [pi](https://github.com/earendil-works/pi), I thought a minimal harness was a great idea—saving tokens while giving the model room to think. At first I did not believe a single shell tool was enough; I considered giving the model only a Python interpreter and relying on the Python ecosystem. Then I realized that building all the tools needed for a task in Python is just having the model create its own skills—and the number of skills keeps growing, with models often forgetting the original task after building tools. My conclusion: building tools mid-task pollutes the model's context and degrades performance.
 
-随后，[FreeHand](https://github.com/microsoft/FreeHand) 的出现表明现在的 agents 其实可以只用一个 bash 工具就很好地完成任务。gish 的设计有很多地方参考了 [FreeHand](https://github.com/microsoft/FreeHand) 和 [pi](https://github.com/earendil-works/pi) 的设计，我让 AI 写到了 [docs/design-notes.md](docs/design-notes.md) 里面。
+Later, the appearance of [FreeHand](https://github.com/microsoft/FreeHand) showed that today's agents can do well with a single bash tool. gish borrows a lot from [FreeHand](https://github.com/microsoft/FreeHand) and [pi](https://github.com/earendil-works/pi); I had AI write the details into [docs/en/design-notes.md](docs/en/design-notes.md).
 
-实现方面，我主要负责想法、设计和审查，代码和文档（中文 README 是我写的）基本上都是用 [DeepSeek](https://www.deepseek.com/) + [pi](https://github.com/earendil-works/pi) 完成的。后续我会尝试指挥 AI 用 gish 做更多实验，探索 LLM 的边界和能力。
+Implementation: I mainly contributed the ideas, design, and review; most code and docs (the Chinese README is mine) were written with [DeepSeek](https://www.deepseek.com/) + [pi](https://github.com/earendil-works/pi). Going forward I will try directing AI to run more experiments with gish to explore the boundaries and capabilities of LLMs.
 
-## 感谢
+## Thanks
 
-感谢所有相关的开源项目和大模型及其研究，感谢所有无私的分享，希望这个项目也能帮助到大家或给大家提供一些灵感。
+Thanks to all related open-source projects, models, and research, and to everyone who shares selflessly. I hope this project helps you or sparks some ideas.

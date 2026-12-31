@@ -1,6 +1,6 @@
 # 已知边界与注意事项
 
-本文列出 gish 的已知边界、注意事项与说明（参考清单）；具体契约见各专题文档（索引见 [README](../README.md#文档索引)）。
+本文列出 gish 的已知边界、注意事项与说明（参考清单）；具体契约见各专题文档（索引见 [README](README.md#文档索引)）。
 
 ## 安全与信任边界
 
@@ -8,7 +8,7 @@
 - 上下文历史会全部发送给所配置的 API，不要放入不希望外传的敏感信息。
 - API key 存在 `gish.toml`：注意文件权限并加入 `.gitignore`；不读取 `DEEPSEEK_API_KEY` 等环境变量。
 - `api_key` 混淆**不是加密**：同一台机器上能读取 `machine_id` 的人可以还原；换机/重装后无法解密，需要把明文 key 重新填回配置（设 `[runtime] obfuscate_api_key = false` 只关闭自动写回，不能解密已有密文）。前缀非法退出 2；换机后若碰巧解出有效 UTF-8 乱码，表现可能只是 API 返回 401（退出 4）。显式 `--obfuscate-key` 在 `machine_id` 失败时退出 2，运行时则警告并保持明文。
-- Windows/macOS 发布二进制如未做代码签名/公证，系统可能拦截（见 `docs/publishing.md`）。
+- Windows/macOS 发布二进制如未做代码签名/公证，系统可能拦截（见 `publishing.md`）。
 
 ## 功能边界（当前不支持）
 

@@ -27,7 +27,7 @@
 - `--init` 使用 `create_new` 创建文件（未指定路径时为 `gish.jsonl`），已存在时报错退出 2，不覆盖。
 - 首行 system 内容默认是内置极简提示词；`gish --init` 可用位置参数（文本或已存在文件全文）或管道 stdin 指定 system 提示词（去掉开头 UTF-8 BOM），规则与运行输入一致，详见 [cli.md](cli.md)。
 - 追加时若原文件末尾缺少换行会先补换行，然后写入一行紧凑 JSON 并 `sync_all`。
-- 工具 schema 硬编码在 [openai_compat.rs](../src/provider/openai_compat.rs)，不进入 JSONL，用户无法通过编辑上下文扩大模型能力。
+- 工具 schema 硬编码在 [openai_compat.rs](../../src/provider/openai_compat.rs)，不进入 JSONL，用户无法通过编辑上下文扩大模型能力。
 
 ## 上下文自动修复（删除优先）
 

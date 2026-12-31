@@ -108,7 +108,7 @@ DeepSeek 当前正式模型名：`deepseek-flash`（DeepSeek-V4.1-Flash）与 `d
 | `provider.reasoning_effort` | DeepSeek 思考模式推理强度，影响质量/延迟/token 成本；留空用厂商默认 |
 | `provider.max_tokens` | 限制单次输出 token，防止成本失控 |
 | `runtime.shell` / `max_turns` / `enable_tools` | 固定实际 shell（并写入工具描述）、控制单次运行最大轮数、开启/关闭 shell 工具（纯文本聊天） |
-| `output.format` / `metadata` / `tools` / `thinking` / `color` | 选择纯文本/JSON、输出粒度与终端着色，详见 [guide.md](guide.md#8-输出与过程观察) 与 [json.md](json.md) |
+| `output.format` / `metadata` / `tools` / `thinking` / `color` | 选择纯文本/JSON、输出粒度与终端着色，详见 [guide.md](guide.md#9-输出与退出码) 与 [json.md](json.md) |
 
 暂不支持：`temperature`/`top_p`/`presence_penalty`/`frequency_penalty`（DeepSeek 思考模式不生效）、`thinking`（非当前协议字段）、`tools`/`tool_choice`/并行 `n`（工具 schema 硬编码、v1 不并行）、`stream`（v1 不做流式）。
 

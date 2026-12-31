@@ -1,6 +1,6 @@
 # Shell 工具
 
-需求依据见 [SPEC.md：Shell 工具契约](./SPEC.md#8-shell-工具契约)；实现见 [shell.rs](../src/shell.rs)（仅依赖 [types.rs](../src/types.rs)，不依赖 HTTP/JSON/CLI）。
+需求依据见 [SPEC.md：Shell 工具契约](./SPEC.md#8-shell-工具契约)；实现见 [shell.rs](../../src/shell.rs)（仅依赖 [types.rs](../../src/types.rs)，不依赖 HTTP/JSON/CLI）。
 
 ## 工具契约
 
