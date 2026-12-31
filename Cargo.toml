@@ -8,7 +8,6 @@ readme = "README.md"
 keywords = ["agent", "llm", "cli", "shell", "deepseek"]
 categories = ["command-line-utilities", "development-tools"]
 repository = "https://github.com/Expien1/gish"
-homepage = "https://github.com/Expien1/gish"
 documentation = "https://docs.rs/gish-agent"
 
 [[bin]]
