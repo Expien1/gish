@@ -7,10 +7,9 @@ license = "Apache-2.0"
 readme = "README.md"
 keywords = ["agent", "llm", "cli", "shell", "deepseek"]
 categories = ["command-line-utilities", "development-tools"]
-# 创建 GitHub 仓库后填写（crates.io 展示需要）：
-# repository = "https://github.com/<owner>/gish"
-# homepage = "https://github.com/<owner>/gish"
-# documentation = "https://docs.rs/gish-agent"
+repository = "https://github.com/Expien1/gish"
+homepage = "https://github.com/Expien1/gish"
+documentation = "https://docs.rs/gish-agent"
 
 [[bin]]
 name = "gish"
