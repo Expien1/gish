@@ -59,7 +59,7 @@ fn help_via_h_and_long_flag() {
         assert_eq!(out.status.code(), Some(0));
         let text = stdout(&out);
         assert!(text.contains("Usage:"), "{text}");
-        assert!(text.contains("-c, --context-jsonl"), "{text}");
+        assert!(text.contains("-c, --context <PATH>"), "{text}");
         assert!(text.contains("-f, --config"), "{text}");
         assert!(text.contains("-j, --json"), "{text}");
         assert!(text.contains("-v, --version"), "{text}");
@@ -71,7 +71,13 @@ fn help_via_h_and_long_flag() {
         assert!(!text.contains("-t, --show-tools"), "{text}");
         assert!(!text.contains("-T, --show-thinking"), "{text}");
         assert!(!text.contains("-m, --show-metadata"), "{text}");
-        assert!(text.contains("Examples:"), "{text}");
+        assert!(!text.contains("Examples:"), "{text}");
+        assert!(text.contains("Unix-philosophy agent harness"), "{text}");
+        assert!(text.contains("Input:"), "{text}");
+        assert!(text.contains("Files:"), "{text}");
+        assert!(text.contains("Tools:"), "{text}");
+        assert!(text.contains("Output:"), "{text}");
+        assert!(text.contains("Info:"), "{text}");
     }
     fs::remove_dir_all(dir).unwrap();
 }
@@ -222,7 +228,7 @@ fn missing_context_file_exits_2_with_hint() {
     assert!(stderr(&out).contains("gish.jsonl"));
     assert!(stderr(&out).contains("--init"));
 
-    let out = gish(&["--context-jsonl", "nope.jsonl"], &dir);
+    let out = gish(&["--context", "nope.jsonl"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("--init"));
     assert!(stdout(&out).is_empty());
@@ -303,7 +309,7 @@ fn environment_api_key_is_ignored() {
     let dir = temp_dir("envignored");
     assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
     let out = Command::new(env!("CARGO_BIN_EXE_gish"))
-        .args(["--context-jsonl", "gish.jsonl", "hello"])
+        .args(["--context", "gish.jsonl", "hello"])
         .current_dir(&dir)
         .env("DEEPSEEK_API_KEY", "sk-env-should-be-ignored")
         .env("XDG_CONFIG_HOME", dir.join("xdg-empty"))

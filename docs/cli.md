@@ -6,7 +6,7 @@
 
 ```text
 gish [OPTIONS] [MESSAGE...]
-gish --init [--context-jsonl <path>] [SYSTEM_PROMPT_FILE]
+gish --init [OPTIONS] [PROMPT_FILE]
 gish --version
 ```
 
@@ -14,7 +14,7 @@ gish --version
 
 | 参数 | 简写 | 说明 |
 |---|---|---|
-| `--context-jsonl <path>` | `-c` | JSONL 上下文文件；默认 `gish.jsonl` |
+| `--context <path>` | `-c` | JSONL 上下文文件；默认 `gish.jsonl` |
 | `--config <path>` | `-f` | 指定 TOML 配置文件；给出后不再自动查找 `gish.toml`/用户配置，仅使用默认值 + 该文件；缺失/非法退出 2 |
 | `--input <value>` | 无 | 一条 user 输入：值为已存在文件路径时读取全文，否则按字面文本 |
 | `--init` | `-i` | 生成上下文模板（默认 `gish.jsonl`；已存在退出 2）与 `gish.toml` 模板（已存在保留并在 stderr 提示）；stderr 同时给出下一步提示（填写 `[provider] api_key`、运行 `gish "your task"`、查看 `--help`），stdout 为空，退出 0；若在 `--init` 后给出位置参数，则将其视为文件路径并读取全文作为 system 消息（无位置参数时用内置默认提示词；文件不可读退出 2 且不创建文件） |
@@ -28,7 +28,7 @@ gish --version
 | `--help` | `-h` | 打印用法说明后退出 0 |
 | `MESSAGE...` | — | 位置输入，与 `--input` 语义相同；与 `--init` 同用时为 system 提示词文件路径 |
 
-短选项只给常用参数：`-c`、`-f`、`-j`、`-i`、`-nt`、`-v`、`-h`（`-nt` 解析前映射为 `--no-tools`）；`--input`、三个 `--show-*` 与 `--color` 无短选项。`--help` 输出按“输入 → 核心选项 → 其他选项 → 示例”分组排序；参数解析错误只输出首行错误与 `Try 'gish --help' for usage.`。
+短选项只给常用参数：`-c`、`-f`、`-j`、`-i`、`-nt`、`-v`、`-h`（`-nt` 解析前映射为 `--no-tools`）；`--input`、三个 `--show-*` 与 `--color` 无短选项。`--help` 以 Unix 哲学简述开头，按 Input / Files / Tools / Output / Info 分组，无示例段；参数解析错误只输出首行错误与 `Try 'gish --help' for usage.`。
 
 `--input "hi"` 与 `"hi"` 等价；位置参数作为文件路径存在时读取文件内容。选项可写在消息前或后（消息以 `-` 开头时用 `--` 结束选项解析）。
 
@@ -64,7 +64,7 @@ gish --version
 - `gish: malformed obfuscated api_key ...`（`api_key` 带 `gish-enc:` 前缀但格式非法，退出 2）
 - `gish: api_key cannot be decrypted on this machine (machine_id changed or config edited); replace it with the plaintext key`（退出 2）
 - `gish: invalid configuration: <原因>`
-- `gish: context file not found: <path>; run \`gish --init\` (or \`gish --init --context-jsonl <path>\`) first`
+- `gish: context file not found: <path>; run \`gish --init\` (or \`gish --init --context <path>\`) first`
 - `gish: multiple input sources provided; provide exactly one of --input, positional argument, or stdin`
 - `gish: --json cannot be combined with --init or --version`
 - `gish: cannot read system prompt file <path>: <原因>`（退出 2，不创建文件）

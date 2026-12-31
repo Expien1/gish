@@ -26,7 +26,7 @@ use crate::shell::ShellKind;
 use crate::style::{BOLD_RED, ColorChoice, DIM, Styler, YELLOW};
 use crate::types::Message;
 
-/// Default context file name when `--context-jsonl` is not given.
+/// Default context file name when `--context` is not given.
 const DEFAULT_CONTEXT_FILE: &str = "gish.jsonl";
 
 /// gish - single-command terminal agent harness
@@ -34,7 +34,7 @@ const DEFAULT_CONTEXT_FILE: &str = "gish.jsonl";
 struct Args {
     /// context JSONL file (default: gish.jsonl)
     #[argh(option, short = 'c')]
-    context_jsonl: Option<PathBuf>,
+    context: Option<PathBuf>,
     /// config TOML file (default: nearest gish.toml, then user config)
     #[argh(option, short = 'f')]
     config: Option<PathBuf>,
@@ -88,41 +88,39 @@ impl UiError {
 
 fn print_help() {
     print!(
-        "gish - single-command terminal agent harness
+        "A Unix-philosophy agent harness: one editable JSONL file is the conversation
+state, one shell tool is the model's only capability, and stdout carries only
+the requested output (the final answer by default); diagnostics go to stderr.
 
 Usage:
   gish [OPTIONS] [MESSAGE...]
-  gish --init [OPTIONS] [SYSTEM_PROMPT_FILE]
-  gish --version
+  gish --init [OPTIONS] [PROMPT_FILE]
 
 Input:
-  MESSAGE...                 Text, or path to an existing file (joined with spaces);
-                             with --init: file whose contents become the system prompt
-  --input <VALUE>            Same as MESSAGE... (no short form)
-  stdin                      Piped input when MESSAGE and --input are absent
+  MESSAGE...                Text or existing file path; with --init, a system prompt file
+  --input <TEXT|PATH>       Same as MESSAGE...
 
-Core options:
-  -c, --context-jsonl <PATH> Context JSONL file (default: gish.jsonl)
-  -f, --config <PATH>        Config TOML (default: nearest gish.toml, then user config)
-  -j, --json                 Output one JSON object instead of text
-  --show-tools <MODE>        Tool output: off (default), call_only, all
-  --show-thinking            Include model reasoning_content
-  --show-metadata            Include aggregate usage in JSON output only
-  -nt, --no-tools            Disable shell tool calls (pure text chat)
-  --color <MODE>             Color: auto (default), always, never
+Files:
+  -c, --context <PATH>      JSONL conversation file (default: gish.jsonl)
+  -f, --config <PATH>       TOML config file (default: nearest gish.toml)
+  -i, --init                Create context and config templates; exit
 
-Other options:
-  -i, --init                 Create gish.jsonl and gish.toml templates; exit
-  -v, --version              Print version; exit
-  -h, --help                 Print this help; exit
+Tools:
+  -nt, --no-tools           Disable shell tool calls (pure text chat)
 
-Options may appear before or after MESSAGE; use -- to end option parsing.
+Output:
+  -j, --json                Print one JSON object instead of text
+  --show-tools <MODE>       Tool output: off (default), call_only, all
+  --show-thinking           Include model reasoning in output
+  --show-metadata           Include aggregate usage in JSON output only
+  --color <MODE>            Color: auto (default), always, never
 
-Examples:
-  gish --init                                    create starter context and config
-  gish --init prompt.txt                         seed context with prompt.txt as system prompt
-  gish \"fix the failing test\"                    run a task (final answer on stdout)
-  gish --json --show-tools all --show-metadata \"summarize this repo\" > out.json
+Info:
+  -v, --version             Print version; exit
+  -h, --help                Print this help; exit
+
+stdin is read when MESSAGE and --input are absent.
+Options may come before or after MESSAGE; use -- before a message starting with -.
 "
     );
 }
@@ -195,7 +193,7 @@ fn main() -> ExitCode {
     }
 
     let context_path = args
-        .context_jsonl
+        .context
         .clone()
         .unwrap_or_else(|| PathBuf::from(DEFAULT_CONTEXT_FILE));
 
@@ -286,7 +284,7 @@ fn main() -> ExitCode {
             UiError::new(
                 2,
                 format!(
-                    "context file not found: {}; run `gish --init` (or `gish --init --context-jsonl <path>`) first",
+                    "context file not found: {}; run `gish --init` (or `gish --init -c <path>`) first",
                     context_path.display()
                 ),
             ),

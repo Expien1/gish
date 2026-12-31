@@ -2,7 +2,7 @@
 
 环境：Windows 10 + PowerShell 5.1（Git Bash 下运行 gish）、`deepseek-flash`、release 二进制。所有数据来自真实 API 或本地 mock 服务器，未做模拟数据预测。
 
-> 说明：实验执行时的 CLI/配置名较旧（`--context-file`、`.gish.toml`、环境变量 API key）；当前版本对应 `-c/--context-jsonl`、`gish.toml`（`api_key` 字段）、`--config`，实验结论仍适用。
+> 说明：实验执行时的 CLI/配置名较旧（`--context-file`、`.gish.toml`、环境变量 API key）；当前版本对应 `-c/--context`、`gish.toml`（`api_key` 字段）、`--config`，实验结论仍适用。
 
 ## 1. 手工修改上下文
 

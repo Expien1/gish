@@ -14,7 +14,7 @@ gish.jsonl ──► 读取整个文件作为对话历史
                └─ 打印模型最终文本到 stdout 后退出
 ```
 
-- 唯一持久状态是上下文 JSONL（默认 `gish.jsonl`，`-c/--context-jsonl` 可换路径），可随时编辑、删行、备份；没有 session 数据库或隐藏状态。
+- 唯一持久状态是上下文 JSONL（默认 `gish.jsonl`，`-c/--context` 可换路径），可随时编辑、删行、备份；没有 session 数据库或隐藏状态。
 - 每次运行就是“继续这段对话”。模型只有 `shell` 工具，工具定义硬编码在程序中，修改 JSONL 无法改变模型能力边界。
 
 ## 2. 安装
@@ -89,7 +89,7 @@ echo "解释 src/main.rs" | gish
 
 ### 5.4 常用简写
 
-`-c/--context-jsonl`、`-f/--config`、`-i/--init`、`-j/--json`、`-nt/--no-tools`、`-v/--version`、`-h/--help`。完整参数见 [cli.md](cli.md)。
+`-c/--context`、`-f/--config`、`-i/--init`、`-j/--json`、`-nt/--no-tools`、`-v/--version`、`-h/--help`。完整参数见 [cli.md](cli.md)。
 
 ## 6. 编辑上下文 JSONL
 

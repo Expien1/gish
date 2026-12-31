@@ -2,7 +2,7 @@
 
 **语言**：Rust（edition 2024+）
 **首要 Provider**：DeepSeek（OpenAI Chat Completions 兼容格式）
-**唯一持久状态**：上下文 JSONL 文件（默认 `gish.jsonl`，可用 `--context-jsonl` 指定）
+**唯一持久状态**：上下文 JSONL 文件（默认 `gish.jsonl`，可用 `--context` 指定）
 
 设计参考与取舍见 [design-notes.md](design-notes.md)。
 
@@ -92,7 +92,7 @@ codegen-units = 1
 
 ## 4. 上下文 JSONL 规范
 
-默认文件名为 `gish.jsonl`（cwd 下）；`-c/--context-jsonl <path>` 可指定其他路径。下文以默认名 `gish.jsonl` 指代该文件。
+默认文件名为 `gish.jsonl`（cwd 下）；`-c/--context <path>` 可指定其他路径。下文以默认名 `gish.jsonl` 指代该文件。
 
 ### 4.1 文件结构
 
@@ -137,7 +137,7 @@ shell 工具的 schema 由代码生成（`provider/openai_compat.rs`），用户
 
 ### 4.5 初始化模板
 
-`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context-jsonl <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[runtime]` / `[output]` / `[repair]` 四个表：`[runtime]`、`[output]`、`[repair]` 显式填入 gish 全部默认值（绝对 shell 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`、`invalid_lines=true`、`tool_pairing=true`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。`gish --init <file>` 可额外传入一个位置参数：读取该文件全文（去掉可能的 UTF-8 BOM）作为 system prompt；不提供时使用下面的默认**极简 system prompt**；文件不可读时报错退出 2 且不创建任何文件。默认模板例如：
+`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[runtime]` / `[output]` / `[repair]` 四个表：`[runtime]`、`[output]`、`[repair]` 显式填入 gish 全部默认值（绝对 shell 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`、`invalid_lines=true`、`tool_pairing=true`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。`gish --init <file>` 可额外传入一个位置参数：读取该文件全文（去掉可能的 UTF-8 BOM）作为 system prompt；不提供时使用下面的默认**极简 system prompt**；文件不可读时报错退出 2 且不创建任何文件。默认模板例如：
 
 ```json
 {"role":"system","content":"You are gish, a terminal assistant. Complete the user's request accurately and efficiently however you judge best, and be concise."}
@@ -149,13 +149,13 @@ shell 工具的 schema 由代码生成（`provider/openai_compat.rs`），用户
 
 ```text
 gish [OPTIONS] [MESSAGE...]
-gish --init [--context-jsonl <path>] [SYSTEM_PROMPT_FILE]
+gish --init [--context <path>] [SYSTEM_PROMPT_FILE]
 gish --version
 ```
 
 | 参数 | 简写 | 必填 | 说明 |
 |---|---|---|---|
-| `--context-jsonl <path>` | `-c` | 否 | JSONL 上下文文件路径；默认 `gish.jsonl` |
+| `--context <path>` | `-c` | 否 | JSONL 上下文文件路径；默认 `gish.jsonl` |
 | `--config <path>` | `-f` | 否 | 指定 TOML 配置文件；给出后不再自动查找 `gish.toml` / 用户配置，仅使用内置默认值 + 该文件；文件缺失或非法退出 2 |
 | `--input <value>` | 无 | 否 | 一条 user 输入：值为已存在文件路径时读取文件全文，否则按字面文本 |
 | `--init` | `-i` | 否 | 生成上下文模板（未指定 `-c` 时 `gish.jsonl`；已存在退出 2）与 `gish.toml` 配置模板（`--config` 路径或默认 `gish.toml`；已存在保留原文件并提示）；stderr 输出下一步提示（填写 `[provider] api_key`、运行 `gish "your task"`、查看 `--help`），stdout 为空，退出 0；可附带位置参数 `SYSTEM_PROMPT_FILE` 读取文件全文作为新上下文的 system 消息（不提供时用内置模板，文件不可读退出 2 且不创建文件） |
