@@ -1,9 +1,20 @@
 [package]
-name = "gish"
+name = "gish-agent"
 version = "0.1.0"
 edition = "2024"
-description = "A single-command terminal agent harness backed by an editable JSONL context file"
+description = "A Unix-philosophy terminal agent harness backed by an editable JSONL context file"
 license = "Apache-2.0"
+readme = "README.md"
+keywords = ["agent", "llm", "cli", "shell", "deepseek"]
+categories = ["command-line-utilities", "development-tools"]
+# 创建 GitHub 仓库后填写（crates.io 展示需要）：
+# repository = "https://github.com/<owner>/gish"
+# homepage = "https://github.com/<owner>/gish"
+# documentation = "https://docs.rs/gish-agent"
+
+[[bin]]
+name = "gish"
+path = "src/main.rs"
 
 [dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }

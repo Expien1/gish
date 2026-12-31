@@ -242,7 +242,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "gish"
+name = "gish-agent"
 version = "0.1.0"
 dependencies = [
  "anyhow",
