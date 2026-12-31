@@ -22,7 +22,7 @@ echo "解释这个项目" | gish
 
 `gish.toml` 分 `[provider]`（模型/端点/密钥）、`[runtime]`（shell、`max_turns`、`obfuscate_api_key`、`enable_tools`）、`[output]`（输出策略）、`[repair]`（上下文自动修复开关）；模板显式填默认值，`[provider]` 默认注释，手动填入 `api_key` 即可（明文首次运行默认混淆写回）。
 
-常用参数：`-c` 上下文路径、`-f` 配置文件、`-i` 初始化、`-j` JSON 输出、`-nt/--no-tools` 关闭工具（纯文本聊天）、`-v` 版本、`-h` 帮助；输出粒度由 `--show-tools off|call_only|all`、`--show-thinking`、`--show-metadata`（仅 JSON）控制，`--color auto|always|never` 控制终端着色。完整参数见 [docs/cli.md](docs/cli.md)。
+常用参数：`-c` 上下文路径、`-f` 配置文件、`-i` 初始化、`-j` JSON 输出、`-nt/--no-tools` 关闭工具（纯文本聊天）、`--obfuscate-key` 单独混淆配置中的 `api_key`、`-v` 版本、`-h` 帮助；输出粒度由 `--show-tools off|call_only|all`、`--show-thinking`、`--show-metadata`（仅 JSON）控制，`--color auto|always|never` 控制终端着色。完整参数见 [docs/cli.md](docs/cli.md)。
 
 stdout 只输出用户选择的内容（默认最终文本，可直接接管道）；警告、修复通知、错误写入 stderr。模型可多轮调用 `shell`（默认无限轮，`[runtime] max_turns` 可设正整数上限），每轮的 assistant 与 tool 消息都追加回同一个 JSONL。
 
@@ -47,7 +47,7 @@ stdout 只输出用户选择的内容（默认最终文本，可直接接管道�
 - 直接依赖 8 个：`ureq` 3.x（`rustls`+`json`）、`serde`、`serde_json`、`argh`、`anyhow`、`machine-uid`、`sha2`、`base64`；无禁止列表中的 crate。
 - `cargo tree -e normal --prefix none | sed 's/ v[0-9].*//' | sort -u`：**49** 个唯一 crate（含 6 个 proc-macro/derive；剥离后 **43** 个运行时 crate）。ureq 的 `rustls` 实际拉入 `aws-lc-rs` 及约 20 个传递 crate，故 SPEC 的“传递依赖 ≤ 10”目标无法在允许依赖集合内达成，已按允许列表实现并记录偏差。
 - release 二进制（Windows x86_64 MSVC，`lto=true, strip=true, codegen-units=1`）：`target/release/gish.exe` **3.3M**（`gish.pdb` 2.4M；其他平台以本地 `ls -lh` 为准）。
-- 测试：`cargo test` 全部通过（60 单元 + 23 CLI + 21 本地 mock；真实 API 集成测试默认门控跳过）。
+- 测试：`cargo test` 全部通过（60 单元 + 25 CLI + 21 本地 mock；真实 API 集成测试默认门控跳过）。
 
 ## 真实运行示例
 

@@ -45,7 +45,7 @@ tools = "off"               # off | call_only | all
 
 - 未给 `-f/--config` 时按“内置默认值 → 用户配置 → 最近的项目 `gish.toml`（向上到 git 根）”叠加；`-f` 只用内置默认值 + 指定文件。想换模型就准备多个配置文件：`gish -f pro.toml "任务"`。
 - 配置里缺 `api_key`（或为空）会在写文件、发请求前以退出码 2 退出。
-- 明文 `api_key` 首次运行默认会混淆写回为 `gish-enc:...`（绑定当前机器，`[runtime] obfuscate_api_key = false` 可关闭）；换机后需重填明文 key，见 [config.md](config.md#api_key-混淆)。
+- 明文 `api_key` 首次运行默认会混淆写回为 `gish-enc:...`（绑定当前机器，`[runtime] obfuscate_api_key = false` 可关闭）；换机后需重填明文 key。也可用 `gish --obfuscate-key` 只执行混淆立即返回。见 [config.md](config.md#api_key-混淆)。
 - 配置含密钥：加入 `.gitignore`，不要提交。
 - `gish --init` 生成配置模板（已存在不覆盖）：`[runtime]`、`[output]`、`[repair]` 显式写默认值，`[provider]` 注释留白供手动填写。
 

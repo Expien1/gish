@@ -44,6 +44,9 @@ struct Args {
     /// create gish.jsonl and gish.toml templates; exit
     #[argh(switch, short = 'i')]
     init: bool,
+    /// obfuscate a plaintext api_key in its config file and exit
+    #[argh(switch)]
+    obfuscate_key: bool,
     /// print version; exit
     #[argh(switch, short = 'v')]
     version: bool,
@@ -104,6 +107,7 @@ Files:
   -c, --context <PATH>      JSONL conversation file (default: gish.jsonl)
   -f, --config <PATH>       TOML config file (default: nearest gish.toml)
   -i, --init                Create context and config templates using PROMPT/stdin (default prompt if absent); exit
+  --obfuscate-key           Obfuscate plaintext api_key in its config file; exit
 
 Tools:
   -nt, --no-tools           Disable shell tool calls (pure text chat)
@@ -180,9 +184,12 @@ fn main() -> ExitCode {
     };
     let mut style = Styler::new(args.color.unwrap_or(ColorChoice::Auto));
 
-    if args.json && (args.init || args.version) {
+    if args.json && (args.init || args.version || args.obfuscate_key) {
         return fail(
-            UiError::new(2, "--json cannot be combined with --init or --version"),
+            UiError::new(
+                2,
+                "--json cannot be combined with --init, --version, or --obfuscate-key",
+            ),
             &style,
         );
     }
@@ -192,6 +199,18 @@ fn main() -> ExitCode {
     {
         return fail(
             UiError::new(2, format!("{option} cannot be combined with --init")),
+            &style,
+        );
+    }
+
+    if args.obfuscate_key
+        && let Some(option) = obfuscate_conflict(&args)
+    {
+        return fail(
+            UiError::new(
+                2,
+                format!("{option} cannot be combined with --obfuscate-key"),
+            ),
             &style,
         );
     }
@@ -269,6 +288,10 @@ fn main() -> ExitCode {
         };
     }
 
+    if args.obfuscate_key {
+        return obfuscate_key(args.config.as_deref(), &style);
+    }
+
     let mut loaded_cfg = match config::resolve(args.config.as_deref()) {
         Ok(c) => c,
         Err(e) => {
@@ -326,6 +349,9 @@ fn init_conflict(args: &Args) -> Option<&'static str> {
     if args.version {
         return Some("--version");
     }
+    if args.obfuscate_key {
+        return Some("--obfuscate-key");
+    }
     if args.input.is_some() {
         return Some("--input");
     }
@@ -342,6 +368,81 @@ fn init_conflict(args: &Args) -> Option<&'static str> {
         return Some("--no-tools");
     }
     None
+}
+
+/// Return the first option that cannot be combined with `--obfuscate-key`.
+fn obfuscate_conflict(args: &Args) -> Option<&'static str> {
+    if args.init {
+        return Some("--init");
+    }
+    if args.version {
+        return Some("--version");
+    }
+    if args.input.is_some() {
+        return Some("--input");
+    }
+    if args.show_tools.is_some() {
+        return Some("--show-tools");
+    }
+    if args.show_thinking {
+        return Some("--show-thinking");
+    }
+    if args.show_metadata {
+        return Some("--show-metadata");
+    }
+    if args.no_tools {
+        return Some("--no-tools");
+    }
+    if !args.message.is_empty() {
+        return Some("MESSAGE");
+    }
+    None
+}
+
+/// Obfuscate a plaintext `api_key` in the config file that supplies it and exit.
+fn obfuscate_key(config_file: Option<&Path>, style: &Styler) -> ExitCode {
+    let loaded = match config::resolve(config_file) {
+        Ok(c) => c,
+        Err(e) => {
+            return fail(
+                UiError::new(2, format!("invalid configuration: {e}")),
+                style,
+            );
+        }
+    };
+    let Some(raw) = loaded
+        .config
+        .provider
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    else {
+        return fail(UiError::new(2, "api_key not set in config"), style);
+    };
+    let Some(source) = &loaded.api_key_source else {
+        return fail(UiError::new(2, "api_key not set in config"), style);
+    };
+    let machine = match secret::machine_id() {
+        Ok(m) => m,
+        Err(e) => return fail(UiError::new(2, e), style),
+    };
+    if secret::is_obfuscated(raw) {
+        if let Err(e) = secret::deobfuscate(raw, &machine) {
+            return fail(UiError::new(2, e), style);
+        }
+        eprintln!(
+            "gish: api_key in {} is already obfuscated; unchanged",
+            source.display()
+        );
+        return ExitCode::SUCCESS;
+    }
+    let stored = secret::obfuscate(raw, &machine);
+    if let Err(e) = config::write_api_key(source, &stored) {
+        return fail(UiError::new(1, e), style);
+    }
+    eprintln!("gish: obfuscated api_key in {}", source.display());
+    ExitCode::SUCCESS
 }
 
 /// Resolve the `--init` system prompt from positional text/file or stdin,

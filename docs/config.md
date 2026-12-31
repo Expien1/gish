@@ -81,7 +81,7 @@ tool_pairing = true           # 删除不配对的 tool / tool_calls 并写回
 - **算法**：`seed = SHA256(machine_id || salt)`；密钥流每块 `SHA256(seed || counter_be_u64)`，截取到与明文等长后逐字节 XOR；`machine_id` 由 `machine-uid` 读取本机系统 ID。解密使用完全相同的过程。已混淆的 key 只能在生成它的同一台机器上解密。
 - **定位与错误**：`api_key` 以 `gish-enc:` 开头但格式非法时退出 2（`malformed obfuscated api_key`），不会当作明文；解密结果不是有效 UTF-8 时退出 2（`api_key cannot be decrypted on this machine (machine_id changed or config edited); replace it with the plaintext key`）。若换机/重装后碰巧解出有效 UTF-8 乱码，则表现为 API 返回 HTTP 401（退出 4）。
 - **开关**：`obfuscate_api_key = false` 时不写回混淆（保持明文）；但如果文件里已经是混淆值，仍会解密使用且不会改回明文。对已混淆 key 无需也不能用开关跳过解密。
-- **恢复/轮换**：把明文 key 填回配置（覆盖混淆串或另起一行），下次运行会按开关自动重新混淆。`--config` 指定的只读文件写回失败只 stderr 警告，本次仍用明文运行。
+- **恢复/轮换**：把明文 key 填回配置（覆盖混淆串或另起一行），下次运行会按开关自动重新混淆；也可立即执行 `gish --obfuscate-key` 单独完成混淆（忽略 `obfuscate_api_key` 开关、不发请求；已混淆则校验后保持不变）。`--config` 指定的只读文件写回失败只 stderr 警告，本次仍用明文运行。
 - **`machine_id` 不确定性**：无法读取时，混淆会放弃写回并 stderr 警告（仍用明文运行）；解密已混淆 key 则退出 2。
 - **威胁模型**：只防止肩窥、截图、误把配置提交或粘贴导致明文泄露，并让 key 绑定当前机器；**不是加密**——同机能读取 `machine_id` 的人可以还原明文。
 

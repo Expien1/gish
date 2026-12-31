@@ -18,6 +18,7 @@ gish --version
 | `--config <path>` | `-f` | 指定 TOML 配置文件；给出后不再自动查找 `gish.toml`/用户配置，仅使用默认值 + 该文件；缺失/非法退出 2 |
 | `--input <value>` | 无 | 一条 user 输入：值为已存在文件路径时读取全文，否则按字面文本 |
 | `--init` | `-i` | 生成上下文模板（默认 `gish.jsonl`；已存在退出 2）与 `gish.toml` 模板（已存在保留并在 stderr 提示），stdout 为空，退出 0；system 提示词来自位置参数（已存在文件路径读全文，否则字面文本，多个参数空格连接）或管道 stdin（空 stdin 忽略），都没有时用内置默认提示词；两种来源同时给出退出 2；不能与 `--input`/`--json`/`--version`/`--show-*`/`--no-tools` 同用（退出 2） |
+| `--obfuscate-key` | 无 | 仅混淆配置中的明文 `api_key` 并写回来源文件后退出 0（不读上下文、不发请求；忽略 `[runtime] obfuscate_api_key` 开关；已混淆则校验后保持不变）；缺 `api_key` 退出 2；不能与 `--init`/`--version`/`--input`/`--show-*`/`--no-tools`/位置参数同用（退出 2） |
 | `--version` | `-v` | 打印 `gish <version>` 后退出 0 |
 | `--json` | `-j` | 输出格式设为 JSON（等价 `[output] format = "json"`）；不能与 `--init`/`--version` 同用 |
 | `--show-metadata` | 无 | 仅 JSON 格式有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
@@ -52,7 +53,7 @@ gish --version
 |---|---|
 | 0 | 成功：模型返回最终文本、`--init` 成功、`--version`、或无待处理输入 |
 | 1 | 运行时错误：I/O、context 解析、provider 解析/传输失败 |
-| 2 | 配置/使用错误：缺 `api_key`、配置缺失/非法、上下文文件不存在、多输入来源、`--init` 目标已存在、`--init` 与运行参数冲突或多个提示词来源、`--show-metadata` 配合纯文本、`--json` 与 `--init`/`--version` 冲突等 |
+| 2 | 配置/使用错误：缺 `api_key`、配置缺失/非法、上下文文件不存在、多输入来源、动作参数（`--init`/`--obfuscate-key`）与运行参数冲突、`--init` 目标已存在或多个提示词来源、`--show-metadata` 配合纯文本、`--json` 与动作参数冲突等 |
 | 3 | 配置了正整数 `[runtime] max_turns` 并达到上限仍未获得纯文本回答（默认无限不触发） |
 | 4 | Provider 返回 HTTP 非 2xx |
 
@@ -66,7 +67,8 @@ gish --version
 - `gish: invalid configuration: <原因>`
 - `gish: context file not found: <path>; run \`gish --init\` (or \`gish --init --context <path>\`) first`
 - `gish: multiple input sources provided; provide exactly one of --input, positional argument, or stdin`
-- `gish: --json cannot be combined with --init or --version`
+- `gish: --json cannot be combined with --init, --version, or --obfuscate-key`
+- `gish: <option> cannot be combined with --obfuscate-key`
 - `gish: <option> cannot be combined with --init`（`option` 为 `--input`/`--version`/`--show-tools`/`--show-thinking`/`--show-metadata`/`--no-tools`）
 - `gish: multiple system prompt sources provided; provide positional text/file or stdin, not both`
 - `gish: --show-metadata requires JSON output (--json or [output] format = "json")`

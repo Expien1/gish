@@ -67,6 +67,7 @@ fn help_via_h_and_long_flag() {
         assert!(text.contains("--show-thinking"), "{text}");
         assert!(text.contains("--show-metadata"), "{text}");
         assert!(text.contains("-nt, --no-tools"), "{text}");
+        assert!(text.contains("--obfuscate-key"), "{text}");
         assert!(text.contains("--color"), "{text}");
         assert!(!text.contains("-t, --show-tools"), "{text}");
         assert!(!text.contains("-T, --show-thinking"), "{text}");
@@ -271,6 +272,7 @@ fn init_rejects_run_only_options() {
         (&["--init", "--show-metadata"], "--show-metadata"),
         (&["--init", "--no-tools"], "--no-tools"),
         (&["--init", "--version"], "--version"),
+        (&["--init", "--obfuscate-key"], "--obfuscate-key"),
     ];
     for (args, option) in cases {
         let out = gish(args, &dir);
@@ -294,6 +296,101 @@ fn init_with_custom_context_path() {
     assert!(dir.join("custom.jsonl").is_file());
     assert!(dir.join("gish.toml").is_file());
     assert!(!dir.join("gish.jsonl").exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn obfuscate_key_rewrites_plaintext_and_is_idempotent() {
+    let dir = temp_dir("obfkey");
+    let cfg = dir.join("gish.toml");
+    fs::write(
+        &cfg,
+        "# keep\n[provider]\napi_key = \"sk-test\"  # mine\nmodel = \"m\"\n[runtime]\nobfuscate_api_key = false\n",
+    )
+    .unwrap();
+    let out = gish(&["--obfuscate-key"], &dir);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert!(
+        stderr(&out).contains("obfuscated api_key in"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(stdout(&out).is_empty());
+    assert!(!dir.join("gish.jsonl").exists());
+    let text = fs::read_to_string(&cfg).unwrap();
+    assert!(text.contains("# keep"), "{text}");
+    assert!(text.contains("model = \"m\""), "{text}");
+    assert!(text.contains("obfuscate_api_key = false"), "{text}");
+    let key_line = text
+        .lines()
+        .find(|l| l.trim_start().starts_with("api_key = \""))
+        .unwrap();
+    assert!(key_line.contains("gish-enc:"), "{key_line}");
+    assert!(!key_line.contains("sk-test"), "{key_line}");
+    assert!(key_line.contains("# mine"), "{key_line}");
+
+    // Second run validates and leaves the file unchanged.
+    let out = gish(&["--obfuscate-key"], &dir);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert!(
+        stderr(&out).contains("already obfuscated; unchanged"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(fs::read_to_string(&cfg).unwrap(), text);
+
+    // Custom config path via -f.
+    let dir2 = temp_dir("obfkey-f");
+    let custom = dir2.join("my.toml");
+    fs::write(&custom, "[provider]\napi_key = \"sk-other\"\n").unwrap();
+    let out = gish(&["--obfuscate-key", "-f", "my.toml"], &dir2);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    let text2 = fs::read_to_string(&custom).unwrap();
+    assert!(text2.contains("gish-enc:"), "{text2}");
+    assert!(!text2.contains("sk-other"), "{text2}");
+    fs::remove_dir_all(dir).unwrap();
+    fs::remove_dir_all(dir2).unwrap();
+}
+
+#[test]
+fn obfuscate_key_errors_and_conflicts() {
+    let dir = temp_dir("obfkey-err");
+    // Missing key.
+    fs::write(dir.join("gish.toml"), "[provider]\nmodel = \"m\"\n").unwrap();
+    let out = gish(&["--obfuscate-key"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("api_key not set in config"),
+        "{}",
+        stderr(&out)
+    );
+
+    // Conflicts with run/help options and positional input.
+    let cases: &[(&[&str], &str)] = &[
+        (&["--obfuscate-key", "--version"], "--version"),
+        (&["--obfuscate-key", "--input", "x"], "--input"),
+        (&["--obfuscate-key", "--show-tools", "all"], "--show-tools"),
+        (&["--obfuscate-key", "--show-thinking"], "--show-thinking"),
+        (&["--obfuscate-key", "--show-metadata"], "--show-metadata"),
+        (&["--obfuscate-key", "--no-tools"], "--no-tools"),
+        (&["--obfuscate-key", "hello"], "MESSAGE"),
+    ];
+    for (args, option) in cases {
+        let out = gish(args, &dir);
+        assert_eq!(out.status.code(), Some(2), "args: {args:?}");
+        let err = stderr(&out);
+        assert!(
+            err.contains(&format!("{option} cannot be combined with --obfuscate-key")),
+            "args: {args:?}, stderr: {err}"
+        );
+    }
+    let out = gish(&["--obfuscate-key", "--json"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("--json cannot be combined"),
+        "{}",
+        stderr(&out)
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 

@@ -137,7 +137,7 @@ shell 工具的 schema 由代码生成（`provider/openai_compat.rs`），用户
 
 ### 4.5 初始化模板
 
-`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[runtime]` / `[output]` / `[repair]` 四个表：`[runtime]`、`[output]`、`[repair]` 显式填入 gish 全部默认值（绝对 shell 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`、`invalid_lines=true`、`tool_pairing=true`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。`--init` 的 system prompt 来源与 `--input` 规则一致：位置参数（已存在文件路径读全文，否则按字面文本，多个参数以空格连接）或管道 stdin（空 stdin 不算），两者同时给出报错退出 2；都没有时使用下面的默认**极简 system prompt**（文件/stdin 均去掉开头的 UTF-8 BOM）。`--input` 用于运行输入，不能与 `--init` 同用；`--json`、`--version`、`--show-tools`、`--show-thinking`、`--show-metadata`、`--no-tools` 也不能与 `--init` 同用（均退出 2，不创建文件）。默认模板例如：
+`gish --init` 默认生成当前目录的 `gish.jsonl`（若指定 `--context <path>` 则生成该路径；文件已存在则报错退出，不覆盖），同时生成 `gish.toml` 配置模板（目标为 `--config` 指定路径或默认 `gish.toml`；已存在则保留原文件并在 stderr 提示）。模板使用 `[provider]` / `[runtime]` / `[output]` / `[repair]` 四个表：`[runtime]`、`[output]`、`[repair]` 显式填入 gish 全部默认值（绝对 shell 路径、`max_turns=0`、`obfuscate_api_key=true`、`enable_tools=true`、`format="text"`、`metadata=false`、`tools="off"`、`thinking=false`、`color="auto"`、`invalid_lines=true`、`tool_pairing=true`），`[provider]` 字段默认全部注释掉（含 `# api_key`，表示 provider 侧设置而非 gish 运行默认值，需用户手动填写）。不提供 `--api-key` 参数以避免密钥留在 shell 历史/进程列表。`--init` 的 system prompt 来源与 `--input` 规则一致：位置参数（已存在文件路径读全文，否则按字面文本，多个参数以空格连接）或管道 stdin（空 stdin 不算），两者同时给出报错退出 2；都没有时使用下面的默认**极简 system prompt**（文件/stdin 均去掉开头的 UTF-8 BOM）。`--input` 用于运行输入，不能与 `--init` 同用；`--json`、`--version`、`--obfuscate-key`、`--show-tools`、`--show-thinking`、`--show-metadata`、`--no-tools` 也不能与 `--init` 同用（均退出 2，不创建文件）。默认模板例如：
 
 ```json
 {"role":"system","content":"You are gish, a terminal assistant. Complete the user's request accurately and efficiently however you judge best, and be concise."}
@@ -159,6 +159,7 @@ gish --version
 | `--config <path>` | `-f` | 否 | 指定 TOML 配置文件；给出后不再自动查找 `gish.toml` / 用户配置，仅使用内置默认值 + 该文件；文件缺失或非法退出 2 |
 | `--input <value>` | 无 | 否 | 一条 user 输入：值为已存在文件路径时读取文件全文，否则按字面文本 |
 | `--init` | `-i` | 否 | 生成上下文模板（未指定 `-c` 时 `gish.jsonl`；已存在退出 2）与 `gish.toml` 配置模板（`--config` 路径或默认 `gish.toml`；已存在保留原文件并提示）；stderr 输出下一步提示，stdout 为空，退出 0；system 提示词由位置参数（文本或已存在文件路径）或管道 stdin 提供，缺省用内置模板；不能与 `--input`、`--json`、`--version`、`--show-*`、`--no-tools` 同用（退出 2） |
+| `--obfuscate-key` | 无 | 否 | 仅混淆配置中的明文 `api_key` 并写回来源文件，stderr 提示，stdout 为空，退出 0；不发请求、不读上下文；已混淆则校验并保持不变；缺 `api_key` 退出 2；与 `--init`/`--version`/`--input`/`--show-*`/`--no-tools`/位置参数互斥（退出 2） |
 | `--version` | `-v` | 否 | 打印版本号，退出 0 |
 | `--json` | `-j` | 否 | 输出格式设为 JSON（等价 `[output] format = "json"`）；正常结束时 stdout 输出 `{"messages":[...], "usage":{...}?}`；错误只写 stderr；与 `--init`/`--version` 互斥（退出 2） |
 | `--show-metadata` | 无 | 否 | 仅 JSON 有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
@@ -241,7 +242,7 @@ DeepSeek 当前正式模型名：`deepseek-flash`（对应 DeepSeek-V4.1-Flash�
 
 API key 保存在配置文件的 `api_key` 字段中，**不再从环境变量读取**（`DEEPSEEK_API_KEY` 被忽略）；不提供 `--api-key` 参数，也不允许写入 JSONL。配置缺少 `api_key` 时在写文件、发起任何网络请求前以退出码 2 退出，stderr 输出 `gish: api_key not set in config`。API key 不得出现在 stdout、JSONL 或日志中。配置文件含密钥，建议加入 `.gitignore`。
 
-**api_key 混淆**（默认开启，`[runtime] obfuscate_api_key = true`）：`api_key` 为明文且开关开启时，在发起请求前混淆并写回**提供该 key 的配置文件**（只替换 `api_key` 行，保留其他内容与注释）。存储格式 `gish-enc:<salt>:<base64url(ciphertext)>`：`salt` 为 Unix 纳秒时间戳，`seed = SHA256(machine_id || salt)`，`keystream_block[i] = SHA256(seed || i_be_u64)`，明文与截断到等长的密钥流逐字节 XOR 后做 Base64URL（无填充）；`machine_id` 由 `machine-uid` 读取。带前缀的值总是解密后使用（开关关闭时也解密且不写回明文）；前缀存在但格式非法退出 2，解密结果非 UTF-8 退出 2 并提示重填明文。该机制是混淆/机器绑定而非加密，同机可还原；详见 [config.md](config.md#api_key-混淆)。
+**api_key 混淆**（默认开启，`[runtime] obfuscate_api_key = true`）：`api_key` 为明文且开关开启时，在发起请求前混淆并写回**提供该 key 的配置文件**（只替换 `api_key` 行，保留其他内容与注释）。存储格式 `gish-enc:<salt>:<base64url(ciphertext)>`：`salt` 为 Unix 纳秒时间戳，`seed = SHA256(machine_id || salt)`，`keystream_block[i] = SHA256(seed || i_be_u64)`，明文与截断到等长的密钥流逐字节 XOR 后做 Base64URL（无填充）；`machine_id` 由 `machine-uid` 读取。带前缀的值总是解密后使用（开关关闭时也解密且不写回明文）；前缀存在但格式非法退出 2，解密结果非 UTF-8 退出 2 并提示重填明文。该机制是混淆/机器绑定而非加密，同机可还原；`gish --obfuscate-key` 可单独触发混淆并退出；详见 [config.md](config.md#api_key-混淆)。
 
 ## 7. 输入处理
 
@@ -446,7 +447,7 @@ Persona Persistence Attacks 论文把“模型修改自己的持久化身份文�
 | `api_key` 混淆串格式非法或无法在本机解密 | stderr 说明，不发起请求、不改写文件 | 2 |
 | 写回混淆 `api_key` 或 shell 失败 | stderr 警告，本次继续 | 继续 |
 | 配置缺少 `api_key` | stderr `gish: api_key not set in config`，不写文件、不发起网络请求 | 2 |
-| `--json` 与 `--init`/`--version` 同用，或 `--init` 与 `--input`/`--version`/`--show-*`/`--no-tools` 同用 | stderr 说明用法错误（stdout 不输出，不创建文件） | 2 |
+| `--json` 与 `--init`/`--version`/`--obfuscate-key` 同用，或动作参数与运行参数同用 | stderr 说明用法错误（stdout 不输出，不创建文件） | 2 |
 | `--init` 同时提供位置参数和 stdin 提示词 | stderr 说明多来源，不创建文件 | 2 |
 | `--show-metadata` 与纯文本输出同时生效 | stderr `gish: --show-metadata requires JSON output (--json or [output] format = "json")` | 2 |
 | 上下文文件不存在且未 `--init` | stderr 提示，建议 `--init` | 2 |
