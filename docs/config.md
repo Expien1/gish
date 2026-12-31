@@ -60,6 +60,12 @@ tool_pairing = true           # 删除不配对的 tool / tool_calls 并写回
 - CLI 的 `--show-metadata` / `--show-tools` / `--show-thinking` 与 `[output]` 对应字段合并：`--show-tools` 显式给出时覆盖配置；bool 开关为逻辑或。
 - 解析器支持 `[provider]`/`[runtime]`/`[output]`/`[repair]` 表、`#` 注释、字符串（`\"` `\\` `\n` `\t` 转义）、`true|false`、非负整数；旧表名 `[gish]` 不再识别。
 
+## 模型名称与 reasoning_effort
+
+DeepSeek 当前正式模型名：`deepseek-flash`（DeepSeek-V4.1-Flash）与 `deepseek-v4-pro`（DeepSeek-V4-Pro）；旧名 `deepseek-v4-flash`、`deepseek-v4-flash-vision-exp` 已退役但仍被接受。默认 `model = "deepseek-flash"`；使用其他模型请准备不同配置文件并用 `--config` 选择。
+
+`reasoning_effort` 传入值到实际推理强度的映射：`minimal→low`、`low→low`、`medium→high`、`high→high`、`xhigh→high`、`max→max`、`ultra→max`。DeepSeek 思考模式默认开启、默认 effort 为 `high`；gish 不填该字段时不传，让厂商默认生效。
+
 ## 模板与初始化
 
 `gish --init` 在配置不存在时生成模板（已存在不覆盖并在 stderr 提示；`-f` 可指定模板路径）：

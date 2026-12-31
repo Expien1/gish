@@ -39,7 +39,6 @@ stdout 只输出用户选择的内容（默认最终文本，可直接接管道�
 | [docs/architecture.md](docs/architecture.md) | 模块职责、依赖方向、数据流 |
 | [docs/testing.md](docs/testing.md) | 测试分层与检查命令 |
 | [docs/design-notes.md](docs/design-notes.md) | 参考来源、采用与未采用的设计取舍 |
-| [docs/experiments.md](docs/experiments.md) | 实测记录：编辑上下文、多 agent、递归、system prompt 对比 |
 | [docs/SPEC.md](docs/SPEC.md) | 权威需求与完成定义 |
 
 ## 构建与度量
@@ -72,7 +71,7 @@ gish -j --show-tools all --show-thinking --show-metadata "列出当前目录的 
 
 JSONL 变化摘要（1 行 → 7 行）：`+ user`、`+ assistant`（`content=null`、带 `reasoning_content` 与 `tool_calls`）、`+ tool`（退出码 0）、`+ assistant`（再次调用 shell）、`+ tool`（`stdout="demo.rs\r\n"`）、`+ assistant`（最终文本 + `reasoning_content`）。同一上下文续聊首请求 usage `prompt_tokens=845`、`prompt_cache_hit_tokens=640`、`prompt_cache_miss_tokens=205`（历史前缀与 `reasoning_content`/`tool_calls` 原样回传并命中缓存）。
 
-更多验证记录见 [docs/testing.md](docs/testing.md) 与 [docs/experiments.md](docs/experiments.md)。
+测试分层与验证命令见 [docs/testing.md](docs/testing.md)。
 
 ## 已知风险与边界
 

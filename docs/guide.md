@@ -140,19 +140,10 @@ stdout 只输出用户选择的内容，stderr 只输出诊断（警告、修复
 ## 10. 多 agent 与递归派发
 
 - **并行**：每个 agent 用独立的上下文文件和工作目录（各自读取自己的 `gish.toml` 或用 `-f`）。不要共享同一上下文文件：无文件锁，并发结果不可靠。
-- **递归**：模型可通过 shell 直接运行 gish 派发子 agent；子进程读取其目录向上找到的 `gish.toml`（或命令中 `-f`）。实测两级递归可用，但没有递归深度或预算限制，需在 prompt 中明确子任务边界。实测数据见 [experiments.md](experiments.md)。
+- **递归**：模型可通过 shell 直接运行 gish 派发子 agent；子进程读取其目录向上找到的 `gish.toml`（或命令中 `-f`）。可以多级递归，但没有递归深度或预算限制，需在 prompt 中明确子任务边界。
 
 ## 11. 安全边界与限制
 
 - 模型可执行任意 shell 命令（包括修改上下文文件）；system 哈希检查只警告，不阻止、不还原。请只在信任的环境使用。
 - 上下文历史会全部发送给 API，不要放入不希望外传的敏感信息。`gish.toml` 注意权限与版本控制。
 - 不做流式输出、并行工具调用（多个 `tool_calls` 只执行第一个并警告）、沙箱/审批流、session 恢复。完整限制见 [README](../README.md#已知风险与边界)。
-
-## 12. 验证
-
-```bash
-cargo test                    # 不消耗 API 配额
-GISH_INTEGRATION=1 DEEPSEEK_API_KEY=... cargo test --test integration -- --nocapture   # 真实 API 闭环
-```
-
-覆盖范围见 [testing.md](testing.md)。

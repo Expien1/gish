@@ -20,7 +20,7 @@
 | `assistant`（工具调用） | `content: null`、`tool_calls`、可选 `reasoning_content` | `tool_calls` 各项含 `id`、`type`、`function.name`、`function.arguments`（JSON 字符串） |
 | `tool` | `tool_call_id`、`content` | `content` 为 shell 合并输出 + 状态行 |
 
-`reasoning_content` 在思考模式 + `tools` 的请求中必须完整回传（否则 DeepSeek 返回 HTTP 400）；序列化时缺失则省略字段，`content` 字段始终存在（工具调用时为 `null`）。
+`reasoning_content` 在思考模式 + `tools` 的请求中必须完整回传（否则 DeepSeek 返回 HTTP 400）；序列化时缺失则省略字段，`content` 字段始终存在（工具调用时为 `null`）。实测当前 DeepSeek 接受历史缺少 `reasoning_content` 的请求，但 gish 仍始终保存并回传（规范要求，防止厂商策略变化）。
 
 ## 追加与初始化
 
@@ -46,7 +46,7 @@
 
 **修复开关**（`[repair]`，默认均 `true`）：`invalid_lines = false` 时首行后的非法 JSON 行不再删除，而是带行号报错退出 1；`tool_pairing = false` 时任何上述配对问题都不删除，而是列出所有问题行报错退出 1。两种情况都不修改文件、不发起请求。非第一行 `system` 的忽略警告不属于修复开关范围。
 
-修复是幂等的：修复后文件再加载不会产生新的警告。空行会被忽略（不写回）。
+手工编辑建议删除整组失败的 `assistant(tool_calls)` + `tool` 消息后继续任务；只删其中一半由 `[repair]` 自动修复（关闭修复时则报错退出 1）。修复是幂等的：修复后文件再加载不会产生新的警告。空行会被忽略（不写回）。
 
 ## System 哈希检查
 
