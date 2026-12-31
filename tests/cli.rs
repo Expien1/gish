@@ -176,6 +176,19 @@ fn init_keeps_existing_config_and_supports_custom_config_path() {
     );
     assert!(dir.join("gish.jsonl").is_file());
 
+    // Existing config is a non-fatal warning (yellow, exit 0).
+    let dir_warn = temp_dir("init-cfg-warn");
+    fs::write(dir_warn.join("gish.toml"), "[provider]\n").unwrap();
+    let out = gish(&["--init", "--color", "always"], &dir_warn);
+    assert_eq!(out.status.code(), Some(0));
+    let err_warn = stderr(&out);
+    assert!(err_warn.contains("\x1b[33m"), "{err_warn:?}");
+    assert!(
+        err_warn.contains("already exists; left unchanged"),
+        "{err_warn}"
+    );
+    fs::remove_dir_all(dir_warn).unwrap();
+
     let dir2 = temp_dir("init-cfg-custom");
     let out = gish(&["--init", "-f", "my.toml"], &dir2);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
@@ -418,6 +431,27 @@ fn no_pending_input_exits_0_with_message_without_requiring_config() {
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
     assert!(stderr(&out).contains("no pending user input"));
     assert!(stdout(&out).is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn color_option_applies_to_parse_errors_and_status_messages() {
+    let dir = temp_dir("color-semantics");
+    // `--color` is honored even when argument parsing itself fails.
+    let out = gish(&["--color", "always", "--definitely-invalid"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("\x1b[1;31m"), "{:?}", stderr(&out));
+    let out = gish(&["--color=never", "--definitely-invalid"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!stderr(&out).contains("\x1b["), "{:?}", stderr(&out));
+
+    // Status message for no pending input uses the default color (no ANSI even with always).
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    let out = gish(&["--color", "always"], &dir);
+    assert_eq!(out.status.code(), Some(0));
+    let err = stderr(&out);
+    assert!(err.contains("no pending user input"), "{err}");
+    assert!(!err.contains("\x1b["), "{err:?}");
     fs::remove_dir_all(dir).unwrap();
 }
 

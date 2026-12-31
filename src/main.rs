@@ -89,6 +89,31 @@ impl UiError {
     }
 }
 
+/// Best-effort `--color` lookup for styling argument-parse errors.
+fn prescan_color_choice(argv: &[String]) -> ColorChoice {
+    let mut choice = ColorChoice::Auto;
+    let mut iter = argv.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--" {
+            break;
+        }
+        let raw = if arg == "--color" {
+            match iter.next() {
+                Some(value) => value.as_str(),
+                None => break,
+            }
+        } else if let Some(value) = arg.strip_prefix("--color=") {
+            value
+        } else {
+            continue;
+        };
+        if let Ok(parsed) = raw.parse::<ColorChoice>() {
+            choice = parsed;
+        }
+    }
+    choice
+}
+
 fn print_help() {
     print!(
         "A Unix-philosophy agent harness: one editable JSONL file is the conversation
@@ -169,7 +194,7 @@ fn main() -> ExitCode {
                 print!("{}", exit.output);
                 return ExitCode::SUCCESS;
             }
-            let style = Styler::new(ColorChoice::Auto);
+            let style = Styler::new(prescan_color_choice(&argv));
             let first = exit.output.lines().next().unwrap_or("invalid arguments");
             eprintln!(
                 "{}",
@@ -621,11 +646,7 @@ fn run_with_pending_input(
         .unwrap_or(false);
     if !pending {
         eprintln!(
-            "{}",
-            output.style.paint_stderr(
-                DIM,
-                "gish: no pending user input. Append a user message to the context file, or provide input via --input, positional argument, or stdin."
-            )
+            "gish: no pending user input. Append a user message to the context file, or provide input via --input, positional argument, or stdin."
         );
         if output.json {
             print_json_output(&JsonCollector::default(), metadata);

@@ -122,7 +122,7 @@ stdout 只输出用户选择的内容，stderr 只输出诊断（警告、修复
 
 - 纯文本（默认）：最终回答；`--show-thinking` 加 reasoning；`--show-tools call_only|all` 加工具命令 / 工具命令 + 模型可见结果（实时输出、无自造装饰）。`--show-metadata` 仅 JSON 有效。
 - JSON（`-j/--json` 或 `[output] format = "json"`）：结束时输出单个对象 `{"messages":[...],"usage":...?}`；`messages` 只含本次运行模型生成的消息，按 tools/thinking 过滤；`--show-metadata` 才含汇总 `usage`。结构见 [json.md](json.md)。
-- 颜色：`--color auto`（默认，仅终端着色；`NO_COLOR`/`TERM=dumb` 关闭）、`always`、`never`；JSON stdout 永不着色。
+- 颜色：`--color auto`（默认，仅终端着色；`NO_COLOR`/`TERM=dumb` 关闭）、`always`、`never`；JSON stdout 永不着色。stdout 按内容着色（最终回答/工具结果默认色、reasoning 暗色、工具调用青色）；stderr 按级别着色（错误红 → 警告黄 → 通知默认色 → 次要提示暗色，均含退出码边界说明）。详见 [cli.md](cli.md#输出与诊断)。
 - `reasoning_content` 无论是否显示都保存并回传上下文。
 
 ## 9. 退出码与排错
