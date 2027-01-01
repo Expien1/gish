@@ -20,6 +20,8 @@ pub struct ChatRequest<'a> {
     /// Stable shell description (executable path and family) embedded in the
     /// shell tool definition so the model knows which shell will run commands.
     pub shell_info: &'a str,
+    /// Provider passthrough fields merged into the request body top level.
+    pub body_extras: &'a serde_json::Map<String, serde_json::Value>,
 }
 
 /// Parsed model reply.
@@ -33,6 +35,8 @@ pub struct ChatResponse {
     pub tool_calls: Vec<ToolCall>,
     /// Token usage, if reported.
     pub usage: Option<Usage>,
+    /// Unknown message-level fields returned by the provider, preserved verbatim.
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Anything that can answer a [`ChatRequest`].

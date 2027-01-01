@@ -6,6 +6,7 @@ mod provider;
 mod secret;
 mod shell;
 mod style;
+mod tools;
 mod types;
 
 #[path = "loop.rs"]

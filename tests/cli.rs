@@ -533,7 +533,7 @@ fn environment_api_key_is_ignored() {
 fn invalid_config_exits_2() {
     let dir = temp_dir("badcfg");
     assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
-    fs::write(dir.join("gish.toml"), "[provider]\nunknown_key = \"x\"\n").unwrap();
+    fs::write(dir.join("gish.toml"), "[runtime]\nunknown_key = 1\n").unwrap();
 
     let out = gish(&["hello"], &dir);
     assert_eq!(out.status.code(), Some(2));
@@ -546,7 +546,7 @@ fn explicit_config_replaces_default_config_lookup() {
     let dir = temp_dir("explicitcfg");
     assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
     // Broken project gish.toml must be ignored when --config is given.
-    fs::write(dir.join("gish.toml"), "[provider]\nbroken = \"x\"\n").unwrap();
+    fs::write(dir.join("gish.toml"), "[runtime]\nbroken = 1\n").unwrap();
     fs::write(
         dir.join("other.toml"),
         "[provider]\nmodel = \"deepseek-flash\"\n",

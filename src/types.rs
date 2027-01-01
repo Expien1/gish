@@ -23,6 +23,10 @@ pub struct Message {
     /// Id of the assistant tool call this tool message answers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
+    /// Provider-specific fields preserved verbatim across disk round-trips
+    /// (e.g. Doubao `encrypted_content`) and replayed on later requests.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Message {
@@ -34,6 +38,7 @@ impl Message {
             reasoning_content: None,
             tool_calls: None,
             tool_call_id: None,
+            extra: serde_json::Map::new(),
         }
     }
 
@@ -45,6 +50,7 @@ impl Message {
             reasoning_content: None,
             tool_calls: None,
             tool_call_id: None,
+            extra: serde_json::Map::new(),
         }
     }
 
@@ -60,6 +66,7 @@ impl Message {
             reasoning_content,
             tool_calls,
             tool_call_id: None,
+            extra: serde_json::Map::new(),
         }
     }
 
@@ -71,6 +78,7 @@ impl Message {
             reasoning_content: None,
             tool_calls: None,
             tool_call_id: Some(tool_call_id.into()),
+            extra: serde_json::Map::new(),
         }
     }
 }

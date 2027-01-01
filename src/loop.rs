@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::config::{Config, ToolOutputMode};
 use crate::context;
-use crate::provider::openai_compat::parse_shell_args;
+use crate::tools::parse_shell_args;
 use crate::provider::{ChatRequest, Provider};
 use crate::shell::{self, ShellKind};
 use crate::style::{BOLD_CYAN, DIM, Styler, YELLOW};
@@ -118,6 +118,7 @@ pub fn run(
             enable_tools: config.runtime.enable_tools,
             max_tokens: config.provider.max_tokens,
             shell_info: &shell_info,
+            body_extras: &config.provider.body_extras,
         };
         let response = provider.chat(&request).map_err(anyhow::Error::new)?;
         if let Some(usage) = &response.usage
@@ -146,15 +147,14 @@ pub fn run(
         if response.tool_calls.is_empty() || !config.runtime.enable_tools {
             let content = response.content.unwrap_or_default();
             let reasoning = response.reasoning_content;
-            let message = Message::assistant(Some(content.clone()), reasoning.clone(), None);
+            let mut message = Message::assistant(Some(content.clone()), reasoning.clone(), None);
+            message.extra = response.extra.clone();
             context::append(context_path, &message).map_err(anyhow::Error::msg)?;
             if let Some(c) = collector.as_deref_mut() {
                 let shown_reasoning = if output.thinking { reasoning } else { None };
-                c.messages.push(Message::assistant(
-                    Some(content.clone()),
-                    shown_reasoning,
-                    None,
-                ));
+                let mut shown = Message::assistant(Some(content.clone()), shown_reasoning, None);
+                shown.extra = response.extra;
+                c.messages.push(shown);
             }
             outcome = Some(Outcome::Final(content));
             break;
@@ -175,16 +175,19 @@ pub fn run(
             .next()
             .expect("non-empty tool_calls");
         let reasoning = response.reasoning_content;
-        let assistant = Message::assistant(None, reasoning.clone(), Some(vec![tool_call.clone()]));
+        let mut assistant = Message::assistant(None, reasoning.clone(), Some(vec![tool_call.clone()]));
+        assistant.extra = response.extra.clone();
         context::append(context_path, &assistant).map_err(anyhow::Error::msg)?;
         if let Some(c) = collector.as_deref_mut()
             && output.tools != ToolOutputMode::Off
         {
-            c.messages.push(Message::assistant(
+            let mut shown = Message::assistant(
                 None,
                 if output.thinking { reasoning } else { None },
                 Some(vec![tool_call.clone()]),
-            ));
+            );
+            shown.extra = response.extra;
+            c.messages.push(shown);
         }
 
         let parsed = parse_shell_args(&tool_call.function.arguments);

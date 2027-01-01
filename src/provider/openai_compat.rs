@@ -1,113 +1,78 @@
 //! OpenAI-compatible Chat Completions request/response handling (DeepSeek primary).
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 
 use crate::provider::{ChatRequest, ChatResponse, Provider, ProviderError};
-use crate::types::{Message, ToolCall, Usage};
+use crate::tools::shell_tool_schema;
+#[cfg(test)]
+use crate::tools::parse_shell_args;
+use crate::types::{ToolCall, Usage};
+#[cfg(test)]
+use crate::types::Message;
 
 /// Global HTTP timeout for one chat request (covers long reasoning turns).
 const HTTP_TIMEOUT_S: u64 = 600;
 
-/// Build the `shell` tool schema. The tool definition is generated in code
-/// (never read from JSONL) so the model cannot widen its own capabilities;
-/// `shell_info` adds the resolved shell path/family to the description.
-pub fn shell_tool_schema(shell_info: &str) -> Value {
-    let mut description = String::from(
-        "Execute one shell command locally. Returns the merged stdout/stderr followed by a final status line `[exit: <code>, <time>s]` or `[timeout: killed after <n>s]`; tool errors are `gish: <message>` with `[exit: -1]`. Working directory inherits gish's cwd. stdin is closed.",
-    );
-    if !shell_info.trim().is_empty() {
-        description.push('\n');
-        description.push_str(shell_info);
-    }
-    json!({
-        "type": "function",
-        "function": {
-            "name": "shell",
-            "description": description,
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string", "description": "Shell command to execute"},
-                    "timeout_s": {
-                        "type": "number",
-                        "description": "Optional timeout in seconds (not milliseconds). Defaults to 600; max 3600."
-                    }
-                },
-                "required": ["command"]
-            }
-        }
-    })
-}
+/// Keys gish always computes itself; passthrough must not override them.
+const GISH_OWNED_BODY_KEYS: &[&str] = &[
+    "model",
+    "messages",
+    "tools",
+    "tool_choice",
+    "stream",
+    "reasoning_effort",
+    "max_tokens",
+];
 
-/// Arguments of the `shell` tool after parsing the model's JSON string.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ShellArgs {
-    /// Command passed to the shell.
-    pub command: String,
-    /// Optional timeout in seconds.
-    pub timeout_s: Option<f64>,
-}
-
-/// Parse `function.arguments` (a JSON string) into [`ShellArgs`].
+/// A fully assembled HTTP request (endpoint, ordered headers, JSON body).
 ///
-/// Fails if the string is not a JSON object, lacks a string `command`, or has a
-/// non-numeric `timeout_s`.
-pub fn parse_shell_args(arguments: &str) -> Result<ShellArgs, String> {
-    let value: Value =
-        serde_json::from_str(arguments).map_err(|e| format!("invalid JSON arguments: {e}"))?;
-    let obj = value
-        .as_object()
-        .ok_or_else(|| "tool arguments must be a JSON object".to_string())?;
-    let command = obj
-        .get("command")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "missing string field `command`".to_string())?
-        .to_string();
-    let timeout_s = match obj.get("timeout_s") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(
-            v.as_f64()
-                .ok_or_else(|| "field `timeout_s` must be a number".to_string())?,
-        ),
-    };
-    Ok(ShellArgs { command, timeout_s })
-}
-
-#[derive(Serialize)]
-struct RequestBody<'a> {
-    model: &'a str,
-    messages: &'a [Message],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tools: Option<Vec<Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tool_choice: Option<&'static str>,
-    stream: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reasoning_effort: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max_tokens: Option<u32>,
+/// Pure data so `--print-request` and the real send path share one builder.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreparedRequest {
+    /// Full request URL.
+    pub url: String,
+    /// Headers in display/send order: Authorization, Content-Type, then user headers.
+    pub headers: Vec<(String, String)>,
+    /// Request body JSON.
+    pub body: Value,
 }
 
 /// Build the JSON request body for `/chat/completions`.
 ///
-/// Deliberately omits `temperature`, `presence_penalty`, `frequency_penalty`,
-/// and `thinking`: they are ignored or out of scope in thinking mode.
+/// Merge order: passthrough extras first, typed fields second, gish-owned
+/// fields last (typo/wrong values in extras can never override gish decisions).
 pub fn build_request_body(request: &ChatRequest<'_>) -> Value {
-    let body = RequestBody {
-        model: request.model,
-        messages: request.messages,
-        tools: request
-            .enable_tools
-            .then(|| vec![shell_tool_schema(request.shell_info)]),
-        tool_choice: request.enable_tools.then_some("auto"),
-        stream: false,
-        reasoning_effort: request.reasoning_effort,
-        max_tokens: request.max_tokens,
-    };
-    serde_json::to_value(body).expect("request body is serializable")
+    let mut body = Map::new();
+    for (key, value) in request.body_extras {
+        if GISH_OWNED_BODY_KEYS.contains(&key.as_str()) {
+            continue;
+        }
+        body.insert(key.clone(), value.clone());
+    }
+    body.insert("model".into(), Value::String(request.model.to_string()));
+    if let Some(effort) = request.reasoning_effort {
+        body.insert("reasoning_effort".into(), Value::String(effort.to_string()));
+    }
+    if let Some(max_tokens) = request.max_tokens {
+        body.insert("max_tokens".into(), Value::from(max_tokens));
+    }
+    body.insert(
+        "messages".into(),
+        serde_json::to_value(request.messages).expect("messages are serializable"),
+    );
+    body.insert("stream".into(), Value::Bool(false));
+    if request.enable_tools {
+        body.insert(
+            "tools".into(),
+            json!([shell_tool_schema(request.shell_info)]),
+        );
+        body.insert("tool_choice".into(), json!("auto"));
+    }
+    Value::Object(body)
 }
 
 #[derive(Deserialize)]
@@ -124,12 +89,19 @@ struct ApiChoice {
 
 #[derive(Deserialize)]
 struct ApiMessage {
+    /// Declared explicitly so `role` never leaks into the flattened extras map.
+    #[serde(default)]
+    #[allow(dead_code)]
+    role: Option<String>,
     #[serde(default)]
     content: Option<String>,
     #[serde(default)]
     reasoning_content: Option<String>,
     #[serde(default)]
     tool_calls: Option<Vec<ToolCall>>,
+    /// Unknown fields (e.g. Doubao `encrypted_content`) preserved verbatim.
+    #[serde(flatten)]
+    extra: Map<String, Value>,
 }
 
 /// Parse a chat-completions response body into a [`ChatResponse`].
@@ -155,6 +127,7 @@ pub fn parse_response(body: &str) -> Result<ChatResponse, ProviderError> {
         reasoning_content: msg.reasoning_content,
         tool_calls: msg.tool_calls.unwrap_or_default(),
         usage: parsed.usage,
+        extra: msg.extra,
     })
 }
 
@@ -162,6 +135,7 @@ pub fn parse_response(body: &str) -> Result<ChatResponse, ProviderError> {
 pub struct OpenAiCompat {
     base_url: String,
     api_key: String,
+    headers: BTreeMap<String, String>,
 }
 
 impl OpenAiCompat {
@@ -170,28 +144,54 @@ impl OpenAiCompat {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             api_key: api_key.into(),
+            headers: BTreeMap::new(),
         }
+    }
+
+    /// Attach extra user headers (gish-managed names must already be filtered out).
+    pub fn with_headers(mut self, headers: BTreeMap<String, String>) -> Self {
+        self.headers = headers;
+        self
     }
 
     fn endpoint(&self) -> String {
         format!("{}/chat/completions", self.base_url)
     }
+
+    /// Assemble the exact request that [`Provider::chat`] would send.
+    pub fn prepare(&self, request: &ChatRequest<'_>) -> PreparedRequest {
+        let mut headers = Vec::with_capacity(2 + self.headers.len());
+        headers.push((
+            "Authorization".to_string(),
+            format!("Bearer {}", self.api_key),
+        ));
+        headers.push(("Content-Type".to_string(), "application/json".to_string()));
+        for (name, value) in &self.headers {
+            headers.push((name.clone(), value.clone()));
+        }
+        PreparedRequest {
+            url: self.endpoint(),
+            headers,
+            body: build_request_body(request),
+        }
+    }
 }
 
 impl Provider for OpenAiCompat {
     fn chat(&self, request: &ChatRequest<'_>) -> Result<ChatResponse, ProviderError> {
-        let body = build_request_body(request);
+        let prepared = self.prepare(request);
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(HTTP_TIMEOUT_S)))
             .build()
             .new_agent();
 
-        let mut response = agent
-            .post(&self.endpoint())
-            .header("Authorization", &format!("Bearer {}", self.api_key))
-            .header("Content-Type", "application/json")
-            .send_json(&body)
+        let mut builder = agent.post(&prepared.url);
+        for (name, value) in &prepared.headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        let mut response = builder
+            .send_json(&prepared.body)
             .map_err(|e| ProviderError::Transport(e.to_string()))?;
 
         let status = response.status().as_u16();
@@ -219,7 +219,14 @@ mod tests {
             enable_tools: true,
             max_tokens: None,
             shell_info: "",
+            body_extras: empty_extras(),
         }
+    }
+
+    fn empty_extras() -> &'static Map<String, Value> {
+        use std::sync::LazyLock;
+        static EMPTY: LazyLock<Map<String, Value>> = LazyLock::new(Map::new);
+        &EMPTY
     }
 
     #[test]
@@ -275,15 +282,6 @@ mod tests {
             "loop warns and executes only the first"
         );
         assert_eq!(resp.tool_calls[0].id, "call_1");
-    }
-
-    #[test]
-    fn invalid_arguments_degrade_to_error() {
-        assert!(parse_shell_args("{not json").is_err());
-        assert!(parse_shell_args("{\"timeout_s\": 5}").is_err());
-        assert!(parse_shell_args("{\"command\": 123}").is_err());
-        assert!(parse_shell_args("{\"command\": \"ls\", \"timeout_s\": \"soon\"}").is_err());
-        assert!(parse_shell_args("[]").is_err());
     }
 
     #[test]
@@ -365,5 +363,130 @@ mod tests {
         let body = build_request_body(&request(&msgs));
         assert_eq!(body["messages"][1]["reasoning_content"], "why");
         assert_eq!(body["messages"][1]["content"], "ok");
+    }
+
+    #[test]
+    fn passthrough_extras_merge_and_cannot_override_gish_fields() {
+        let msgs = vec![Message::system("s"), Message::user("hi")];
+        let mut extras = Map::new();
+        extras.insert(
+            "thinking".into(),
+            json!({"type": "enabled", "clear_thinking": false}),
+        );
+        extras.insert("enable_thinking".into(), json!(true));
+        extras.insert("temperature".into(), json!(0.7));
+        extras.insert("stop".into(), json!(["###", "END"]));
+        extras.insert("stream".into(), json!(true));
+        extras.insert("model".into(), json!("hijack"));
+        extras.insert("tools".into(), json!([{"type": "function"}]));
+        extras.insert("messages".into(), json!([]));
+        let req = ChatRequest {
+            model: "deepseek-flash",
+            messages: &msgs,
+            reasoning_effort: Some("high"),
+            enable_tools: true,
+            max_tokens: Some(1024),
+            shell_info: "",
+            body_extras: &extras,
+        };
+        let body = build_request_body(&req);
+        assert_eq!(body["thinking"], json!({"type": "enabled", "clear_thinking": false}));
+        assert_eq!(body["enable_thinking"], json!(true));
+        assert_eq!(body["temperature"], json!(0.7));
+        assert_eq!(body["stop"], json!(["###", "END"]));
+        // gish-owned fields always win.
+        assert_eq!(body["stream"], json!(false));
+        assert_eq!(body["model"], json!("deepseek-flash"));
+        assert_eq!(body["reasoning_effort"], json!("high"));
+        assert_eq!(body["max_tokens"], json!(1024));
+        assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+        assert_eq!(body["tools"][0]["function"]["name"], json!("shell"));
+        assert_eq!(body["tool_choice"], json!("auto"));
+
+        // tools disabled: extras cannot reintroduce tools/tool_choice.
+        let mut extras_no_tools = Map::new();
+        extras_no_tools.insert("tools".into(), json!([]));
+        extras_no_tools.insert("tool_choice".into(), json!("none"));
+        extras_no_tools.insert("thinking".into(), json!({"type": "disabled"}));
+        let req = ChatRequest {
+            model: "m",
+            messages: &msgs,
+            reasoning_effort: None,
+            enable_tools: false,
+            max_tokens: None,
+            shell_info: "",
+            body_extras: &extras_no_tools,
+        };
+        let body = build_request_body(&req);
+        assert!(body.get("tools").is_none());
+        assert!(body.get("tool_choice").is_none());
+        assert!(body.get("reasoning_effort").is_none());
+        assert!(body.get("max_tokens").is_none());
+        assert_eq!(body["thinking"], json!({"type": "disabled"}));
+    }
+
+    #[test]
+    fn response_extra_fields_are_preserved_and_replayed() {
+        let body = r#"{
+            "choices": [{"message": {
+                "role": "assistant",
+                "content": "hello",
+                "reasoning_content": "why",
+                "encrypted_content": "enc-blob"
+            }}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}
+        }"#;
+        let resp = parse_response(body).unwrap();
+        assert_eq!(resp.extra["encrypted_content"], json!("enc-blob"));
+        assert!(!resp.extra.contains_key("role"));
+        assert!(!resp.extra.contains_key("content"));
+
+        let mut msg = Message::assistant(Some("hello".into()), Some("why".into()), None);
+        msg.extra = resp.extra;
+        let value = serde_json::to_value(&msg).unwrap();
+        let obj = value.as_object().unwrap();
+        assert_eq!(obj["encrypted_content"], json!("enc-blob"));
+        // `role` must appear exactly once (no flattened duplicate).
+        assert_eq!(obj["role"], json!("assistant"));
+        let line = serde_json::to_string(&msg).unwrap();
+        assert_eq!(line.matches("\"role\"").count(), 1, "{line}");
+
+        // Empty extra leaves serialization unchanged.
+        let plain = Message::assistant(Some("x".into()), None, None);
+        let value = serde_json::to_value(&plain).unwrap();
+        let keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys, vec!["content", "role"]);
+    }
+
+    #[test]
+    fn prepare_builds_endpoint_headers_and_masks_nothing_but_orders() {
+        let msgs = vec![Message::system("s")];
+        let mut extras = Map::new();
+        extras.insert("thinking".into(), json!({"type": "enabled"}));
+        let req = ChatRequest {
+            model: "m",
+            messages: &msgs,
+            reasoning_effort: None,
+            enable_tools: false,
+            max_tokens: None,
+            shell_info: "",
+            body_extras: &extras,
+        };
+        let mut headers = BTreeMap::new();
+        headers.insert("X-Custom".to_string(), "v".to_string());
+        let provider = OpenAiCompat::new("https://example.test/api/v4/", "sk-test")
+            .with_headers(headers);
+        let prepared = provider.prepare(&req);
+        assert_eq!(prepared.url, "https://example.test/api/v4/chat/completions");
+        assert_eq!(
+            prepared.headers,
+            vec![
+                ("Authorization".to_string(), "Bearer sk-test".to_string()),
+                ("Content-Type".to_string(), "application/json".to_string()),
+                ("X-Custom".to_string(), "v".to_string()),
+            ]
+        );
+        assert_eq!(prepared.body["model"], json!("m"));
+        assert_eq!(prepared.body["thinking"], json!({"type": "enabled"}));
     }
 }
