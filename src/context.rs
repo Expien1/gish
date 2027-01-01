@@ -44,10 +44,19 @@ pub struct Loaded {
 /// missing its counterpart, the orphaned half is removed and the repaired file
 /// is written back atomically (with warnings describing every change).
 pub fn load(path: &Path, repair: &Repair) -> Result<Loaded, String> {
+    load_internal(path, repair, true)
+}
+
+/// Like [`load`], but apply repairs in memory only and never write the file.
+pub fn load_readonly(path: &Path, repair: &Repair) -> Result<Loaded, String> {
+    load_internal(path, repair, false)
+}
+
+fn load_internal(path: &Path, repair: &Repair, write_back: bool) -> Result<Loaded, String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let parsed = parse_internal(&text, repair)?;
-    if parsed.repaired {
+    if parsed.repaired && write_back {
         write_repaired(path, &parsed.kept_lines)?;
     }
     Ok(Loaded {
@@ -424,6 +433,40 @@ mod tests {
         let json = serde_json::to_string(&assistant).unwrap();
         assert!(json.contains("\"content\":null"));
         assert!(json.contains("\"reasoning_content\":\"thinking\""));
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn load_readonly_repairs_in_memory_without_writing() {
+        let path = temp_file("readonly");
+        let original = format!(
+            "{}\n{{broken\n{}\n",
+            system_line(),
+            r#"{"role":"user","content":"hi"}"#
+        );
+        fs::write(&path, &original).unwrap();
+        let repair = Repair::default();
+
+        let loaded = load_readonly(&path, &repair).unwrap();
+        assert_eq!(loaded.messages.len(), 2);
+        assert_eq!(loaded.messages[1].content.as_deref(), Some("hi"));
+        assert_eq!(loaded.warnings.len(), 1);
+        assert!(loaded.warnings[0].contains("removed invalid JSON line"));
+        // File must stay byte-for-byte identical.
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+        // Repair disabled still errors and leaves the file untouched.
+        let repair_off = Repair {
+            invalid_lines: false,
+            tool_pairing: true,
+        };
+        let err = load_readonly(&path, &repair_off).unwrap_err();
+        assert!(err.contains("repair.invalid_lines is false"), "{err}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+        // Warnings match the writing loader.
+        let written = load(&path, &repair).unwrap();
+        assert_eq!(written.warnings, loaded.warnings);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
