@@ -998,7 +998,7 @@ fn color_modes_apply_only_to_text_output() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("\x1b[2mthink-1\x1b[0m"), "{stdout:?}");
     assert!(stdout.contains("\x1b[1;36mecho hi\x1b[0m"), "{stdout:?}");
-    assert!(stdout.contains("\x1b[2mhi"), "{stdout:?}");
+    assert!(stdout.contains("\x1b[2;90mhi"), "{stdout:?}");
     assert!(stdout.ends_with("done\n"), "{stdout:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("\x1b[33m"), "{stderr:?}");
@@ -1599,6 +1599,8 @@ fn stream_text_and_reasoning_with_flag_and_config() {
         &[
             "-s",
             "--show-thinking",
+            "--color",
+            "always",
             "-c",
             ctx.to_str().unwrap(),
             "go",
@@ -1615,6 +1617,11 @@ fn stream_text_and_reasoning_with_flag_and_config() {
     let content_pos = stdout.find("hello").expect("content printed");
     assert!(reasoning_pos < content_pos, "{stdout}");
     assert!(stdout.ends_with("hello\n"), "{stdout:?}");
+    // Reasoning streams in DIM and is reset before plain content.
+    assert!(
+        stdout.contains("\x1b[2mthink-1\x1b[0m\nhello"),
+        "{stdout:?}"
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         !stderr.contains("stream_options"),
@@ -1688,7 +1695,16 @@ fn stream_tool_call_runs_and_continues() {
     let (dir, ctx) = setup(&server, "streamtool", "");
     let out = run_gish(
         &dir,
-        &["--stream", "--show-tools", "all", "-c", ctx.to_str().unwrap(), "go"],
+        &[
+            "--stream",
+            "--show-tools",
+            "all",
+            "--color",
+            "always",
+            "-c",
+            ctx.to_str().unwrap(),
+            "go",
+        ],
     );
     assert_eq!(
         out.status.code(),
@@ -1700,6 +1716,9 @@ fn stream_tool_call_runs_and_continues() {
     assert!(stdout.contains("echo hi"), "{stdout}");
     assert!(stdout.contains("[exit: 0,"), "{stdout}");
     assert!(stdout.ends_with("done\n"), "{stdout:?}");
+    // Tool command cyan, tool result faint gray (distinct from dim reasoning).
+    assert!(stdout.contains("\x1b[1;36mecho hi\x1b[0m"), "{stdout:?}");
+    assert!(stdout.contains("\x1b[2;90mhi"), "{stdout:?}");
     let msgs = load_messages(&ctx);
     let tool_turn = msgs
         .iter()

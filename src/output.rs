@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use crate::config::ToolOutputMode;
 use crate::provider::openai_compat::PreparedRequest;
-use crate::style::{BOLD_CYAN, DIM, Styler};
+use crate::style::{BOLD_CYAN, DIM, FAINT_GRAY, Styler};
 use crate::types::{Message, Usage};
 
 /// Effective stdout output behavior (CLI merged with `[output]` config).
@@ -173,11 +173,11 @@ impl<'a> RunOutput<'a> {
         }
     }
 
-    /// Emit the model-visible tool result.
+    /// Emit the model-visible tool result (faint gray, distinct from dim reasoning).
     pub(crate) fn tool_result(&mut self, text: &str) {
         if !self.options.json && self.options.tools == ToolOutputMode::All {
             self.close_reasoning();
-            emit_stdout(&self.options.style, Some(DIM), text);
+            emit_stdout(&self.options.style, Some(FAINT_GRAY), text);
         }
     }
 

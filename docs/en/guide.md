@@ -238,7 +238,7 @@ No `exit_code:`/`stdout:` header lines; when output is empty only the status lin
 ### 9.2 Plain-text output controls
 
 - Default prints only the final answer; `--show-thinking` outputs `reasoning_content` (dim).
-- `--show-tools off` (default) prints no tool info; `call_only` prints tool commands (cyan, raw arguments when parsing fails); `all` additionally prints model-visible tool results (dim, with status line/truncation marker).
+- `--show-tools off` (default) prints no tool info; `call_only` prints tool commands (cyan, raw arguments when parsing fails); `all` additionally prints model-visible tool results (faint gray, distinct from dim reasoning; with status line/truncation marker).
 - These switches only affect output, not shell execution or JSONL persistence; `reasoning_content` is always saved and replayed whether shown or not.
 
 ### 9.3 JSON output
@@ -257,7 +257,7 @@ With `-j/--json` or `[output] format = "json"`, normal completion (final answer 
 ### 9.4 Colors
 
 - `color = "auto"` (default): color only when the corresponding stream is a terminal (redirected/piped streams automatic off; off when `NO_COLOR` non-empty or `TERM=dumb`); `always` forces; `never` disables; JSON stdout never colored; argument-parse errors also honor `--color`.
-- stdout by content type: final answer default; reasoning and tool results dim; tool calls (including raw arguments) cyan.
+- stdout by content type: final answer default; reasoning dim; tool results faint gray (darker than dim); tool calls (including raw arguments) cyan.
 - stderr by severity: errors red (non-zero exit), warnings yellow (can continue/degrade; `max_turns` warns with exit 3), notices/status default (`created ...`, `obfuscated api_key ...`, `no pending user input...`), hints/details dim (`Try 'gish --help' for usage.`, `last tool result: ...`). Usage errors print the error line plus that single hint; `--init` notices end with `(see \`gish --help\`)`; neither prints the full help automatically.
 - Tool execution failures are dim model-visible tool results (`gish: ...` + `[exit: -1]`), not stderr errors.
 

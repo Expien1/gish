@@ -12,6 +12,8 @@ use crate::config::ColorChoice;
 pub const RESET: &str = "\x1b[0m";
 /// Dim text (used for reasoning).
 pub const DIM: &str = "\x1b[2m";
+/// Faint gray (used for tool results; darker than [`DIM`]).
+pub const FAINT_GRAY: &str = "\x1b[2;90m";
 /// Bold cyan (used for tool commands).
 pub const BOLD_CYAN: &str = "\x1b[1;36m";
 /// Bold red (used for errors).

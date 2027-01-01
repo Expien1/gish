@@ -50,7 +50,7 @@ When none of the three is provided: if the last JSONL line has `role:"user"`, it
 - Plain text streams in real time (tool calls/results/thinking in event order); JSON prints one object at the end (also when configured `max_turns` is reached, with collected messages/usage).
 - Plain text never outputs metadata; `--show-metadata` works only with JSON.
 - Colors (`color=auto` and per-stream terminal detection; redirected/piped streams have no color; `--color=always` forces, `--color=never` disables; JSON stdout never colored; argument-parse errors also honor `--color`):
-  - stdout by content type: final answer default color; process content (reasoning, tool results) dim; tool calls (including raw arguments when parsing fails) cyan.
+  - stdout by content type: final answer default color; reasoning dim; tool results faint gray (darker than dim, so reasoning and tool output stay distinguishable); tool calls (including raw arguments when parsing fails) cyan.
   - stderr by diagnostic severity (high to low):
     1. **Error** (red): operation cannot continue, non-zero exit (config/usage/parse mismatch/decrypt failure/HTTP non-2xx, etc.).
     2. **Warning** (yellow): recoverable/degraded anomalies and auto-repair notices (context repair, modified system, ignored extra `tool_calls`, write-back failures, etc.); warnings do not always exit 0—reaching `max_turns` warns and exits 3.
