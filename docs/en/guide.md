@@ -316,6 +316,6 @@ For representative error messages see [cli.md](cli.md#key-error-messages).
 
 - No parallel tool calls (only the first `tool_calls` entry runs); no automatic context compaction; no session database/TUI; no sandbox/approval; no cost/budget control.
 - Streaming is plain-text only; JSON output is buffered; interrupted streams may leave partial stdout and never append a partial message.
-- Ctrl+C has no cleanup handlers: on Unix a running shell command continues in the background; DIM styling may remain active after interruption during reasoning (`reset` to recover).
+- Ctrl+C has no cleanup handlers: on Unix a running shell command continues in the background; the dim reasoning styling may remain active after interruption during reasoning (`reset` to recover).
 - Only OpenAI Chat Completions-compatible providers are supported (no Anthropic/Gemini native or Responses API); provider quirks beyond passthrough/headers require manual verification.
 - See [limitations.md](limitations.md) for the complete list and caveats.

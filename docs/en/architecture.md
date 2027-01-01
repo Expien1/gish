@@ -63,7 +63,7 @@ main: resolve config (--config/default layers), apply --no-tools, resolve color 
   ├─ --print-request: require base_url/endpoint + model; load context with repair disabled;
   │                   build PreparedRequest via shared prepare_preview (placeholder key); print; exit
   ├─ --dry-run: gather input; require base_url/endpoint + model; load context read-only with [repair]
-  │             (in-memory repairs + warnings); append input/pending user in memory; prepare/pint; exit
+  │             (in-memory repairs + warnings); append input/pending user in memory; prepare/print; exit
   ▼
 normal run: compute effective json/stream (reject both), validate --show-metadata requires JSON
   ├─ gather_input (one of: --input / positional args / piped stdin)

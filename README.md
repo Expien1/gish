@@ -160,7 +160,7 @@ See [docs/en/shell.md](docs/en/shell.md) for the full contract, timeouts, and Po
 
 ```sh
 gish --show-thinking "task"                # include reasoning
-gish --stream "task"                       # stream plain-text output incrementally
+gish --stream "task"                       # or -s: stream plain-text output incrementally
 gish --show-tools call_only "task"         # show tool commands
 gish -j --show-metadata "task"             # JSON output for this run
 gish -j --show-metadata "task" | jq .usage # extract aggregate usage for this run
@@ -212,8 +212,9 @@ At its core, gish sends requests to an LLM provider, receives responses, and doe
 - The full context history is sent to the configured API; do not put sensitive data in it. `gish.toml` contains your key—add it to `.gitignore` and restrict permissions.
 - `api_key` obfuscation is not encryption (recoverable on the same machine); after moving machines or reinstalling, you must re-enter the plaintext key (`obfuscate_api_key = false` only disables automatic write-back and cannot decrypt existing ciphertext).
 - Currently unsupported: streaming with JSON output (streaming is plain-text only), parallel tool calls (only the first `tool_calls` entry runs), automatic context compaction, session database, TUI; trim long contexts manually. Streaming flags: `--stream` / `[output] stream`; interrupted streams may leave partial text on stdout and never append a partial message to the context.
-- Provider adaptation is configuration-only: any extra `[provider]` key is passed through into the request body, extra HTTP headers go in `headers`, and unknown message-level response fields are preserved verbatim in the JSONL. gish-managed fields (`messages`, `tools`, `tool_choice`, `stream`, `Authorization`, `Content-Type`) cannot be overridden; see [docs/en/config.md](docs/en/config.md) and the vendor fragments in [`templates/providers/`](templates/providers/). Preview a request with `--print-request` (current context) or `--dry-run` (with pending input, no writes).
+- Provider adaptation is configuration-only: any extra `[provider]` key is passed through into the request body, extra HTTP headers go in `headers`, and unknown response fields (message/tool-call/function) are preserved verbatim in the JSONL. gish-managed fields (`messages`, `tools`, `tool_choice`, `stream`, `Authorization`, `Content-Type`) cannot be overridden; see [docs/en/config.md](docs/en/config.md) and the vendor fragments in [`templates/providers/`](templates/providers/). Preview a request with `--print-request` (current context) or `--dry-run` (with pending input, no writes).
 - Concurrent runs on the same context file have no file lock and results are not guaranteed; use separate context files and working directories for multiple agents. Models can recursively invoke gish through shell, but there is no recursion depth or budget limit.
+- Ctrl+C has no signal handling; Unix shell commands keep running in their own process group, and interrupted streams may leave partial stdout (never a partial context message). See [docs/en/limitations.md](docs/en/limitations.md#interruption-ctrlc--sigint).
 - Tested only with DeepSeek; other [OpenAI](https://platform.openai.com/docs/api-reference/chat)-compatible providers require you to verify authentication, endpoint paths, and field support — start from the fragments in [`templates/providers/`](templates/providers/) (each links official docs and a verified date). Linux/macOS code paths are implemented but this repository was tested on Windows.
 
 See [docs/en/limitations.md](docs/en/limitations.md) for the complete list of known boundaries, caveats, and notes.
@@ -222,9 +223,9 @@ See [docs/en/limitations.md](docs/en/limitations.md) for the complete list of kn
 
 | Document | Contents |
 |---|---|
-| [docs/en/guide.md](docs/en/guide.md) | Comprehensive tutorial: all options, input modes, init, config, context, output, multi-agent |
+| [docs/en/guide.md](docs/en/guide.md) | Complete tutorial: all options, preview modes, streaming, config/context/shell, output, multi-agent |
 | [docs/en/cli.md](docs/en/cli.md) | CLI options, conflict rules, input handling, colors, exit codes, error messages |
-| [docs/en/config.md](docs/en/config.md) | Config lookup/layering, four tables, template, model names, `api_key` obfuscation |
+| [docs/en/config.md](docs/en/config.md) | Config lookup/layering, four tables, passthrough/headers/endpoint, template, `api_key` obfuscation |
 | [docs/en/context.md](docs/en/context.md) | Context JSONL format, message fields, auto-repair and `[repair]`, system hash |
 | [docs/en/shell.md](docs/en/shell.md) | Shell tool contract, timeouts, process tree, truncation, cross-platform detection, PowerShell 5.1 layer |
 | [docs/en/json.md](docs/en/json.md) | JSON output structure, messages filter rules, aggregate usage |
