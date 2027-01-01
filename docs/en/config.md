@@ -23,6 +23,13 @@ base_url = "https://api.deepseek.com"
 model = "deepseek-flash"
 reasoning_effort = "high"     # optional: minimal|low|medium|high|xhigh|max|ultra
 max_tokens = 4096             # optional: positive completion token cap; omitted when unset
+# Any other key in [provider] is merged into the request body as-is (passthrough),
+# e.g. provider-specific switches:
+# thinking = { type = "enabled", clear_thinking = false }
+# enable_thinking = true
+# temperature = 0.7
+# stop = ["###"]
+headers = { "X-Custom" = "value" }   # optional: extra HTTP headers (inline table of strings)
 
 # Runtime environment (gish's own runtime defaults)
 [runtime]
@@ -58,7 +65,23 @@ tool_pairing = true           # drop unpaired tool / tool_calls messages and wri
 - `thinking`: whether to include model `reasoning_content`; the final reply is always output.
 - `color`: `auto` decides per stream TTY (off for non-terminal, non-empty `NO_COLOR`, or `TERM=dumb`); `always` forces color (except JSON stdout); `never` disables. No extra dependencies (raw ANSI; Windows terminals try enabling VT mode).
 - CLI `--show-metadata` / `--show-tools` / `--show-thinking` merge with `[output]`: `--show-tools` overrides config when given; bool flags OR with config.
-- Parser supports `[provider]`/`[runtime]`/`[output]`/`[repair]`, `#` comments, strings (`\"` `\\` `\n` `\t` escapes), `true|false`, non-negative integers; legacy table `[gish]` is no longer recognized.
+- Parser supports `[provider]`/`[runtime]`/`[output]`/`[repair]`, `#` comments, double-quoted strings (`\"` `\\` `\n` `\t` escapes), `true|false`, integers (negative allowed for passthrough), floats, single-line arrays, single-line inline tables; legacy table `[gish]` is no longer recognized. Unsupported syntax errors with a line number: single-quoted/multiline strings, dates, `nan`/`inf`, dotted keys, nested sections such as `[provider.headers]`, duplicate keys within a section. There is no JSON `null` (TOML has none).
+
+## Provider passthrough fields and headers
+
+Any key in `[provider]` that gish does not recognize is passed through unchanged to the **top level of the request body**. This adapts gish to provider-specific switches without code changes, for example `thinking = { type = "enabled", clear_thinking = false }` (GLM/Doubao/Spark), `enable_thinking = true` (Qwen/Kimi), `temperature = 0.7`, `top_p = 0.95`, `stop = ["###"]`, `max_completion_tokens = 2048`, `stream_options = { include_usage = true }`.
+
+Merge order for one request body (per key; later wins):
+
+1. passthrough entries (project `gish.toml` overrides user config per key; nested objects are replaced wholesale, not deep-merged);
+2. typed fields (`model`, `reasoning_effort`, `max_tokens`, only when set);
+3. gish-owned fields (`messages`; `tools` + `tool_choice` only when `enable_tools`; `stream: false`).
+
+Keys gish owns are **ignored with a stderr warning** if the user writes them: `messages`, `tools`, `tool_choice`, `stream`. `preset` and `endpoint` are reserved for future features and also ignored with a warning (they never reach the body). `stream_options` is passed through with a warning because gish sends non-streaming requests and some providers may reject it.
+
+`headers = { "X-Custom" = "value" }` adds extra HTTP headers (inline table of string values; header names must be valid HTTP tokens; values must not contain CR/LF). `Authorization` and `Content-Type` are managed by gish (`Bearer <api_key>` / `application/json`) and are ignored with a warning if the user sets them; `api_key` remains required. Header names merge per key across layers.
+
+Layering notes: there is no way to **remove** an inherited passthrough key in a higher layer (TOML has no null; edit the lower layer or use `--config <file>`). Warnings are collected once per run and printed to stderr; use `--print-request` to see the exact merged endpoint, headers (masked), and body before sending. Unknown passthrough keys are sent verbatim, so a typo is silently accepted by gish (the provider may ignore it) — check with `--print-request` or `--show-thinking`/`-j --show-metadata`.
 
 ## Model names and reasoning_effort
 
@@ -110,6 +133,6 @@ By default (`[runtime] obfuscate_api_key = true`), when `api_key` is still plain
 | `runtime.shell` / `max_turns` / `enable_tools` | Pin the actual shell (also written into the tool description), cap turns per run, enable/disable the shell tool (plain-text chat) |
 | `output.format` / `metadata` / `tools` / `thinking` / `color` | Choose plain text/JSON, output granularity, and terminal color; see [guide.md](guide.md#9-output-and-exit-codes) and [json.md](json.md) |
 
-Not supported: `temperature`/`top_p`/`presence_penalty`/`frequency_penalty` (no effect in DeepSeek thinking mode), `thinking` (not a field of this protocol), `tools`/`tool_choice`/parallel `n` (tool schema hard-coded, v1 not parallel), `stream` (v1 no streaming).
+Still gish-managed (cannot be overridden through passthrough): `messages`, `tools`/`tool_choice` (hard-coded single `shell` tool, not parallel), `stream` (always `false`; streaming is not supported), `Authorization`/`Content-Type` headers. `temperature`/`top_p`/`presence_penalty`/`frequency_penalty` are not sent by default (no effect in DeepSeek thinking mode) but can be passed through per provider.
 
-> These fields are not universal across OpenAI-compatible providers (auth headers, endpoint paths, `max_tokens` naming, `reasoning_effort` support all vary); verify before switching.
+> OpenAI-compatible providers still differ in base URL paths, model names, thinking switch names (`reasoning_effort` vs `enable_thinking` vs `thinking.type`), and response fields (e.g. Doubao `encrypted_content`); passthrough + `headers` handles these without code changes, but verify each provider with `--print-request` and keep provider templates in your own notes/docs.

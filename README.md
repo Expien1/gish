@@ -78,6 +78,9 @@ base_url = "https://api.deepseek.com"
 model = "deepseek-flash"      # other option: deepseek-v4-pro
 reasoning_effort = "high"     # optional: minimal|low|medium|high|xhigh|max|ultra
 max_tokens = 4096             # optional
+# Any other [provider] key is merged into the request body as-is (provider-specific
+# switches, e.g. thinking = { type = "enabled" }); extra headers via:
+# headers = { "X-Custom" = "value" }
 
 [runtime]                     # execution environment
 shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # auto-detected if omitted
@@ -160,6 +163,7 @@ gish --show-thinking "task"                # include reasoning
 gish --show-tools call_only "task"         # show tool commands
 gish -j --show-metadata "task"             # JSON output for this run
 gish -j --show-metadata "task" | jq .usage # extract aggregate usage for this run
+gish --print-request                       # preview endpoint, masked headers, body (no network)
 ```
 
 - stdout/stderr separation: stdout carries only the output you requested (the final answer by default) and is pipe-friendly; errors, warnings, and repair notices go to stderr.
@@ -206,6 +210,7 @@ At its core, gish sends requests to an LLM provider, receives responses, and doe
 - The full context history is sent to the configured API; do not put sensitive data in it. `gish.toml` contains your key—add it to `.gitignore` and restrict permissions.
 - `api_key` obfuscation is not encryption (recoverable on the same machine); after moving machines or reinstalling, you must re-enter the plaintext key (`obfuscate_api_key = false` only disables automatic write-back and cannot decrypt existing ciphertext).
 - Currently unsupported: streaming output, parallel tool calls (only the first `tool_calls` entry runs), automatic context compaction, session database, TUI; trim long contexts manually.
+- Provider adaptation is configuration-only: any extra `[provider]` key is passed through into the request body, extra HTTP headers go in `headers`, and unknown message-level response fields are preserved verbatim in the JSONL. gish-managed fields (`messages`, `tools`, `tool_choice`, `stream`, `Authorization`, `Content-Type`) cannot be overridden; see [docs/en/config.md](docs/en/config.md).
 - Concurrent runs on the same context file have no file lock and results are not guaranteed; use separate context files and working directories for multiple agents. Models can recursively invoke gish through shell, but there is no recursion depth or budget limit.
 - Tested only with DeepSeek; other [OpenAI](https://platform.openai.com/docs/api-reference/chat)-compatible providers require you to verify authentication, endpoint paths, and field support. Linux/macOS code paths are implemented but this repository was tested on Windows.
 

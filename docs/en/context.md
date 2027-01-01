@@ -20,6 +20,8 @@ The context JSONL is gish's only persistent state; the default filename is `gish
 | `assistant` (tool call) | `content: null`, `tool_calls`, optional `reasoning_content` | Each `tool_calls` entry has `id`, `type`, `function.name`, `function.arguments` (JSON string) |
 | `tool` | `tool_call_id`, `content` | `content` is the merged shell output + status line |
 
+Unknown message-level fields returned by the provider (for example Doubao `encrypted_content`) are preserved verbatim in the JSONL line and replayed on every later request; gish never interprets or repairs them. They also appear in `--json` output for the producing run.
+
 `reasoning_content` must be replayed completely in thinking-mode requests with `tools` (otherwise DeepSeek returns HTTP 400); when absent it is omitted on serialization, while `content` is always present (`null` for tool-call messages). Empirically today's DeepSeek accepts history missing `reasoning_content`, but gish always saves and replays it anyway (required by spec, guards against provider policy changes).
 
 ## Appending and initialization

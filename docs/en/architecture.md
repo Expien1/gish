@@ -6,28 +6,41 @@ See [SPEC.md](SPEC.md) for authoritative requirements. This document explains mo
 
 ```text
 src/
-  main.rs                  CLI parsing, action modes (--init/--obfuscate-key), input source merging,
-                           config/key/repair switch mapping, exit codes
-  config.rs                config loading and layered overrides ([provider]/[runtime]/[output]/[repair]),
-                           template generation, write-back of shell/api_key
+  main.rs                  Orchestration: action modes (--init/--obfuscate-key), run flow, config warnings,
+                           --print-request handling, key/shell resolution, exit codes
+  cli.rs                   Args, help text, conflict rules, UiError
+  input.rs                 Input gathering (--input / positional / stdin), BOM stripping
+  output.rs                JSON output formatting, --print-request preview, header masking
+  config/
+    mod.rs                 Config types, defaults, layered resolve, apply, provider warnings
+    parse.rs               Hand-written TOML-subset parser (typed fields, passthrough values, headers)
+    template.rs            `gish --init` config template generation/writing
+    write.rs               Line-preserving write-back of shell/api_key
+    paths.rs               Project/user config discovery
+    tests.rs               Config unit tests
   context.rs               JSONL parsing/appending/init, auto-repair and switches, system hash
   secret.rs                machine-bound api_key obfuscation/decryption (only std/sha2/base64/machine-uid)
   shell.rs                 shell resolution, command execution, timeout process-tree kill, output truncation,
                            model-visible shell description
+  tools.rs                 Hard-coded `shell` tool schema and argument parsing
   provider/
     mod.rs                 Provider trait with ChatRequest/ChatResponse/ProviderError
-    openai_compat.rs       OpenAI-compatible request building, response parsing, shell tool schema
+    openai_compat.rs       Request assembly (passthrough + typed + gish-owned), PreparedRequest,
+                           response parsing with unknown-field preservation, HTTP transport
   loop.rs                  Agent loop; the only module that calls both provider and shell
-  types.rs                 Message, ToolCall, ShellOutput, Usage
+  types.rs                 Message (with passthrough `extra`), ToolCall, ShellOutput, Usage
   style.rs                 optional ANSI styling
 ```
 
 Dependency direction (one-way, acyclic):
 
 ```text
-main -> {config, context, provider, secret, loop, shell, style, types}
-loop -> {config, context, provider, shell, style, types}
-provider -> types
+main -> {cli, input, output, config, context, provider, secret, loop, shell, style, tools, types}
+loop -> {config, context, provider, shell, style, tools, types}
+provider -> {tools, types}
+input -> {cli, context}
+output -> {loop, provider}
+cli -> {config, style}
 shell -> types              (no HTTP / JSON / CLI dependency; independently testable)
 context -> types
 secret -> (third-party crates only)
@@ -63,7 +76,9 @@ main: stdout outputs only user-selected content; stderr outputs all diagnostics;
 
 - Reload JSONL from disk every turn: exercises the `reasoning_content`/`tool_calls` round-trip for real on every turn and stays in sync with manual edits; repair rules in [context.md](context.md#context-auto-repair-delete-first).
 - `shell.rs` depends only on `types.rs`, so timeout, truncation, and process-tree cleanup are independently testable.
-- No TOML crate: the hand-written parser supports a small subset (four tables + strings/booleans/non-negative integers), smaller and predictable.
+- No TOML crate: the hand-written parser supports a small subset (four tables + one-line strings/booleans/numbers/arrays/inline tables), smaller and predictable.
+- Request assembly is pure and single-sourced: `build_request_body` (extras -> typed -> gish-owned) and `OpenAiCompat::prepare` (endpoint + ordered headers + body) are shared by the real send path and `--print-request`, so the preview cannot drift from what is sent.
+- Config validation/warnings are pure functions over the merged config (`filter_managed_headers`, `provider_warnings`), collected once in `LoadedConfig::warnings` and printed by `main`.
 - Appending uses `OpenOptions::append + sync_all` to avoid Windows rename file-lock issues.
 - stdout/stderr are read by threads into one channel and merged; the main thread drains with a timeout so background grandchildren holding pipes open cannot hang gish.
 - CLI `-nt` is mapped to `--no-tools` before parsing (argh short options support only one character).
