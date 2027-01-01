@@ -4,8 +4,7 @@ use std::path::PathBuf;
 
 use argh::FromArgs;
 
-use crate::config::ToolOutputMode;
-use crate::style::ColorChoice;
+use crate::config::{ColorChoice, ToolOutputMode};
 
 /// Default context file name when `--context` is not given.
 pub(crate) const DEFAULT_CONTEXT_FILE: &str = "gish.jsonl";

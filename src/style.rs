@@ -5,7 +5,8 @@
 //! `NO_COLOR` is unset/empty, and `TERM` is not `dumb`.
 
 use std::io::IsTerminal;
-use std::str::FromStr;
+
+use crate::config::ColorChoice;
 
 /// ANSI reset sequence.
 pub const RESET: &str = "\x1b[0m";
@@ -17,33 +18,6 @@ pub const BOLD_CYAN: &str = "\x1b[1;36m";
 pub const BOLD_RED: &str = "\x1b[1;31m";
 /// Yellow (used for warnings and context repair notices).
 pub const YELLOW: &str = "\x1b[33m";
-
-/// When to emit ANSI color sequences.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ColorChoice {
-    /// Color only on terminals that support/expect color (default).
-    #[default]
-    Auto,
-    /// Always emit ANSI color sequences (never colors JSON stdout).
-    Always,
-    /// Never emit ANSI color sequences.
-    Never,
-}
-
-impl FromStr for ColorChoice {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "auto" => Ok(ColorChoice::Auto),
-            "always" => Ok(ColorChoice::Always),
-            "never" => Ok(ColorChoice::Never),
-            other => Err(format!(
-                "invalid color mode `{other}` (expected `auto`, `always`, or `never`)"
-            )),
-        }
-    }
-}
 
 /// Per-stream color decision, computed once at startup.
 #[derive(Debug, Clone, Copy)]
@@ -164,17 +138,6 @@ mod tests {
             no_color,
             term_dumb,
         }
-    }
-
-    #[test]
-    fn color_choice_parses() {
-        assert_eq!(ColorChoice::from_str("auto").unwrap(), ColorChoice::Auto);
-        assert_eq!(
-            ColorChoice::from_str("always").unwrap(),
-            ColorChoice::Always
-        );
-        assert_eq!(ColorChoice::from_str("never").unwrap(), ColorChoice::Never);
-        assert!(ColorChoice::from_str("sometimes").is_err());
     }
 
     #[test]

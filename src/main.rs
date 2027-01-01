@@ -24,14 +24,14 @@ use crate::cli::{
     Args, DEFAULT_CONTEXT_FILE, UiError, eprint_help, init_conflict, obfuscate_conflict,
     prescan_color_choice, print_help, print_request_conflict,
 };
-use crate::config::{Config, OutputFormat};
+use crate::config::{ColorChoice, Config, OutputFormat};
 use crate::input::{gather_init_prompt, gather_input};
 use crate::output::{print_json_output, print_prepared_request};
 use crate::provider::ProviderError;
 use crate::provider::ChatRequest;
 use crate::provider::openai_compat::OpenAiCompat;
 use crate::shell::ShellKind;
-use crate::style::{BOLD_RED, ColorChoice, Styler, YELLOW};
+use crate::style::{BOLD_RED, Styler, YELLOW};
 use crate::types::Message;
 
 fn fail(err: UiError, style: &Styler) -> ExitCode {

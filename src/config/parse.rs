@@ -14,9 +14,8 @@ use std::str::FromStr;
 
 use serde_json::{Map, Value};
 
-use crate::style::ColorChoice;
 
-use super::{FileConfig, OutputFormat, ToolOutputMode};
+use super::{ColorChoice, FileConfig, OutputFormat, ToolOutputMode};
 
 /// Request-body keys gish computes itself; user values are ignored with a warning.
 pub(crate) const GISH_OWNED_BODY_KEYS: &[&str] = &["messages", "tools", "tool_choice", "stream"];

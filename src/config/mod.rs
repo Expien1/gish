@@ -17,7 +17,6 @@ use std::str::FromStr;
 
 use serde_json::{Map, Value};
 
-use crate::style::ColorChoice;
 
 mod parse;
 mod paths;
@@ -36,6 +35,33 @@ pub use write::{write_api_key, write_shell_setting};
 
 /// Default project config file name.
 pub const DEFAULT_CONFIG_FILE: &str = "gish.toml";
+
+/// When to emit ANSI color sequences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColorChoice {
+    /// Color only on terminals that support/expect color (default).
+    #[default]
+    Auto,
+    /// Always emit ANSI color sequences (never colors JSON stdout).
+    Always,
+    /// Never emit ANSI color sequences.
+    Never,
+}
+
+impl FromStr for ColorChoice {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "auto" => Ok(ColorChoice::Auto),
+            "always" => Ok(ColorChoice::Always),
+            "never" => Ok(ColorChoice::Never),
+            other => Err(format!(
+                "invalid color mode `{other}` (expected `auto`, `always`, or `never`)"
+            )),
+        }
+    }
+}
 
 /// Output format for stdout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

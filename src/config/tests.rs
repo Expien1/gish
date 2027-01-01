@@ -19,6 +19,14 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 #[test]
+fn color_choice_parses() {
+    assert_eq!(ColorChoice::from_str("auto").unwrap(), ColorChoice::Auto);
+    assert_eq!(ColorChoice::from_str("always").unwrap(), ColorChoice::Always);
+    assert_eq!(ColorChoice::from_str("never").unwrap(), ColorChoice::Never);
+    assert!(ColorChoice::from_str("sometimes").is_err());
+}
+
+#[test]
 fn defaults_when_no_files() {
     let loaded = resolve_layered(None, None).unwrap();
     let cfg = loaded.config;
