@@ -258,7 +258,7 @@ With `-j/--json` or `[output] format = "json"`, normal completion (final answer 
 
 - `color = "auto"` (default): color only when the corresponding stream is a terminal (redirected/piped streams automatic off; off when `NO_COLOR` non-empty or `TERM=dumb`); `always` forces; `never` disables; JSON stdout never colored; argument-parse errors also honor `--color`.
 - stdout by content type: final answer default; reasoning and tool results dim; tool calls (including raw arguments) cyan.
-- stderr by severity: errors red (non-zero exit), warnings yellow (can continue/degrade; `max_turns` warns with exit 3), notices/status default (`created ...`, `obfuscated api_key ...`, `no pending user input...`), hints/details dim (`last tool result: ...`); usage errors (unknown arguments, option conflicts, multiple input sources, `--show-metadata` without JSON) and `--init` success notices print the full help text on stderr automatically.
+- stderr by severity: errors red (non-zero exit), warnings yellow (can continue/degrade; `max_turns` warns with exit 3), notices/status default (`created ...`, `obfuscated api_key ...`, `no pending user input...`), hints/details dim (`Try 'gish --help' for usage.`, `last tool result: ...`). Usage errors print the error line plus that single hint; `--init` notices end with `(see \`gish --help\`)`; neither prints the full help automatically.
 - Tool execution failures are dim model-visible tool results (`gish: ...` + `[exit: -1]`), not stderr errors.
 
 ### 9.5 Exit codes

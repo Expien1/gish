@@ -67,8 +67,8 @@ pub(crate) struct Args {
 pub(crate) struct UiError {
     pub(crate) exit: u8,
     pub(crate) message: String,
-    /// Whether to print the full help text to stderr after the error message.
-    pub(crate) help: bool,
+    /// Whether to print the short `Try 'gish --help' for usage.` hint after the error.
+    pub(crate) hint: bool,
 }
 
 impl UiError {
@@ -76,16 +76,16 @@ impl UiError {
         Self {
             exit,
             message: message.into(),
-            help: false,
+            hint: false,
         }
     }
 
-    /// Usage error (exit 2) that also prints the full help text to stderr.
+    /// Usage error (exit 2) that also prints the short help hint to stderr.
     pub(crate) fn usage(message: impl Into<String>) -> Self {
         Self {
             exit: 2,
             message: message.into(),
-            help: true,
+            hint: true,
         }
     }
 }
@@ -158,11 +158,6 @@ Options may come before or after MESSAGE; use -- before a message starting with 
 
 pub(crate) fn print_help() {
     print!("{}", help_text());
-}
-
-/// Print the full help text to stderr (used after usage errors and `--init` hints).
-pub(crate) fn eprint_help() {
-    eprint!("{}", help_text());
 }
 
 /// Return the first option that cannot be combined with `--init`, if any.

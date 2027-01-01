@@ -21,8 +21,8 @@ use argh::FromArgs;
 
 use crate::agent_loop::Outcome;
 use crate::cli::{
-    Args, DEFAULT_CONTEXT_FILE, UiError, dry_run_conflict, eprint_help, init_conflict,
-    obfuscate_conflict, prescan_color_choice, print_help, print_request_conflict, stream_conflict,
+    Args, DEFAULT_CONTEXT_FILE, UiError, dry_run_conflict, init_conflict, obfuscate_conflict,
+    prescan_color_choice, print_help, print_request_conflict, stream_conflict,
 };
 use crate::config::{ColorChoice, Config, OutputFormat};
 use crate::input::{gather_init_prompt, gather_input};
@@ -33,7 +33,7 @@ use crate::provider::ProviderError;
 use crate::provider::ChatRequest;
 use crate::provider::openai_compat::{OpenAiCompat, PreparedRequest};
 use crate::shell::ShellKind;
-use crate::style::{BOLD_RED, Styler, YELLOW};
+use crate::style::{BOLD_RED, DIM, Styler, YELLOW};
 use crate::types::Message;
 
 fn fail(err: UiError, style: &Styler) -> ExitCode {
@@ -41,10 +41,18 @@ fn fail(err: UiError, style: &Styler) -> ExitCode {
         "{}",
         style.paint_stderr(BOLD_RED, &format!("gish: {}", err.message))
     );
-    if err.help {
-        eprint_help();
+    if err.hint {
+        print_help_hint(style);
     }
     ExitCode::from(err.exit)
+}
+
+/// Print the concise "try --help" hint (dim) after usage errors.
+fn print_help_hint(style: &Styler) {
+    eprintln!(
+        "{}",
+        style.paint_stderr(DIM, "Try 'gish --help' for usage.")
+    );
 }
 
 fn main() -> ExitCode {
@@ -85,7 +93,7 @@ fn main() -> ExitCode {
                 "{}",
                 style.paint_stderr(BOLD_RED, &format!("gish: {first}"))
             );
-            eprint_help();
+            print_help_hint(&style);
             return ExitCode::from(2);
         }
     };
@@ -189,8 +197,7 @@ fn main() -> ExitCode {
                     "gish: created {} (template; uncomment and set [provider] api_key)",
                     config_path.display()
                 );
-                eprintln!("gish: next: gish \"your task\"");
-                eprint_help();
+                eprintln!("gish: next: gish \"your task\"    (see `gish --help`)");
                 ExitCode::SUCCESS
             }
             Ok(false) => {
@@ -205,10 +212,9 @@ fn main() -> ExitCode {
                     )
                 );
                 eprintln!(
-                    "gish: next: ensure [provider] api_key is set in {}, then run: gish \"your task\"",
+                    "gish: next: ensure [provider] api_key is set in {}, then run: gish \"your task\" (see `gish --help`)",
                     config_path.display()
                 );
-                eprint_help();
                 ExitCode::SUCCESS
             }
             Err(e) => {

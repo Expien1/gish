@@ -1829,7 +1829,11 @@ fn stream_conflicts_and_preview_reflects_stream_flag() {
         stderr.contains("streaming output cannot be combined with JSON output"),
         "{stderr}"
     );
-    assert!(stderr.contains("Usage:"), "{stderr}");
+    assert!(
+        stderr.contains("Try 'gish --help' for usage."),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("Usage:"), "{stderr}");
     assert!(server.requests.lock().unwrap().is_empty());
     fs::remove_dir_all(dir).unwrap();
 
