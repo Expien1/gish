@@ -148,7 +148,7 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - os: macos-13
+          - os: macos-15-intel
             target: x86_64-apple-darwin
           - os: macos-latest
             target: aarch64-apple-darwin
@@ -216,7 +216,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Check whether version is already published
+        id: check
+        shell: bash
+        run: |
+          ver=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          if curl -fsSL -A "gish-release-workflow" "https://crates.io/api/v1/crates/gish-agent/${ver}" >/dev/null; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "gish-agent ${ver} is already on crates.io; skipping publish"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
       - run: cargo publish --locked
+        if: steps.check.outputs.published != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 ```
@@ -225,7 +237,7 @@ Notes:
 
 - Manual `workflow_dispatch` has no tag, so `verify/build` still run as a dry run while `release` and `publish` are skipped.
 - Release body comes from `CHANGELOG.md`: the workflow extracts the `## [<version>]` section matching the tag and fails if it is missing or empty. Only the latest release notes are kept in `CHANGELOG.md` (delete older sections when preparing a new release); older notes remain in git history and on the GitHub Releases page.
-- Optional: add `ubuntu-24.04-arm` for Linux arm64 (subject to arm64 runner availability on public repos); for Windows without VC++ runtime add `env: RUSTFLAGS: -C target-feature=+crt-static` to the build step; unsigned macOS binaries may be blocked by Gatekeeper on first run—document right-click open in the README or add codesign+notarization later.
+- Intel macOS uses `macos-15-intel` (`macos-13` is retired; the Intel label is available through August 2027—verify runner availability if that changes). Optional: add `ubuntu-24.04-arm` for Linux arm64 (subject to arm64 runner availability on public repos); for Windows without VC++ runtime add `env: RUSTFLAGS: -C target-feature=+crt-static` to the build step; unsigned macOS binaries may be blocked by Gatekeeper on first run—document right-click open in the README or add codesign+notarization later.
 - For Trusted Publishing: remove the `env` from the `publish` job, add `environment: crates-io` and `permissions: { id-token: write }` to that job, and bind the repo/workflow in crates.io settings.
 - For `cargo-binstall` later, keep the `gish-vX.Y.Z-<target>.tar.gz` naming (or follow binstall docs); Homebrew tap/Scoop/winget manifests can be maintained separately after stable releases.
 

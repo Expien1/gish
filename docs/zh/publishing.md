@@ -38,43 +38,43 @@
 6. 正式发布（二选一）：
 
    ```bash
-   cargo publish --locked                      # 本地已 cargo login
-   # 或在 Actions 里由 CARGO_REGISTRY_TOKEN 自动发布
+   cargo publish --locked                      # 本地 cargo login 后执行
+   # 或交给 Actions 用 CARGO_REGISTRY_TOKEN 自动发布
    ```
 
-   注意：crates.io 版本不可覆盖或删除（只能 yank），发布前确认 `Cargo.toml` 版本号。
+   注意：crates.io 的版本不能覆盖或删除（只能 yank），发布前先核对 `Cargo.toml` 的版本号。
 
 ### 1.3 版本号与 tag 约定
 
-- 遵循 SemVer；发布 tag 固定为 `v<version>`，例如 `0.1.0` 对应 tag `v0.1.0`。
+- 遵循 SemVer；发布 tag 为 `v<版本>`，例如 `0.1.0` → tag `v0.1.0`。
 
 - 手动发布流程：
 
   ```bash
   # 1) 修改 Cargo.toml 的 version 并提交
-  # 2) 打 tag 并推送（这一步才是发布开关）
+  # 2) 打 tag 并推送（这就是发布开关）
   git tag v0.1.0
   git push origin v0.1.0
   ```
 
-## 2. GitHub Actions 速览
+## 2. GitHub Actions 简述
 
-- **Workflow**：`.github/workflows/*.yml`，由 **event**（如 push tag、PR、手动 dispatch）触发。
-- **Job**：一组在指定 **runner**（`ubuntu-latest` / `macos-latest` / `windows-latest`）上运行的步骤；job 之间用 `needs` 串行/并行。
+- **Workflow**：`.github/workflows/*.yml`，由**事件**触发（push tag、PR、手动 dispatch）。
+- **Job**：在**runner**（`ubuntu-latest` / `macos-latest` / `windows-latest`）上执行的一组 step；job 之间用 `needs` 串行/并行。
 - **Step**：执行 shell 命令或调用 **Action**（如 `actions/checkout@v4`）。
-- **Secret**：在仓库 Settings 中保存的加密变量，工作流用 `${{ secrets.NAME }}` 读取。
-- **GITHUB_TOKEN**：Actions 自动提供；默认最小权限 `contents: read`，仅在 `release` job 声明 `permissions: contents: write` 用于创建 Release、上传资产。
-- **Artifact**：job 间传递构建产物（如各平台二进制）。
-- **触发控制**：只在 `push` tag 时发布；也可加 `workflow_dispatch` 手动触发（干跑构建）；或用 GitHub Environment 配置人工审批。
-- 调试：仓库页面 **Actions** 标签页查看每次运行日志，可 Re-run jobs、下载 artifacts。
+- **Secret**：存在仓库 Settings 中的加密变量，工作流通过 `${{ secrets.NAME }}` 读取。
+- **GITHUB_TOKEN**：由 Actions 自动提供；默认最小权限为 `contents: read`；只有 `release` job 声明 `permissions: contents: write` 来创建发布并上传产物。
+- **Artifact**：在 job 之间传递构建产物（如各平台二进制）。
+- **触发控制**：只在 tag `push` 时发布；`workflow_dispatch` 允许手动触发（dry-run 构建）；GitHub Environments 可要求人工审批。
+- 调试：打开仓库的 **Actions** 标签查看运行日志、重跑 job、下载 artifact。
 
-安全建议：锁定第三方 action 版本（或 commit SHA）；用 `--locked`；发布前先跑测试；`concurrency` 防止重复发布；版本已存在时 crates.io 会报错，直接升版本号重新打 tag。
+安全提示：将第三方 action 锁定到版本（或 commit SHA）；使用 `--locked`；发布前先跑测试；用 `concurrency` 避免重复发布；crates.io 拒绝已存在的版本，因此失败后要递增版本号并重新打 tag。
 
-## 3. 建议的两份 Workflow
+## 3. 推荐工作流
 
-仓库中已提供 `.github/workflows/ci.yml` 与 `.github/workflows/release.yml`，与下面的示例一致，可直接使用。
+仓库已提供 `.github/workflows/ci.yml` 和 `.github/workflows/release.yml`，与下面示例一致，可直接使用。
 
-### 3.1 CI（`ci.yml`，push/PR 都跑，不需要任何密钥）
+### 3.1 CI（`ci.yml`，push/PR 时运行，不需要 secret）
 
 ```yaml
 name: CI
@@ -104,7 +104,7 @@ jobs:
       - run: cargo test --locked
 ```
 
-### 3.2 Release（`release.yml`，tag 触发发布；也可手动 dry-run）
+### 3.2 Release（`release.yml`，tag 触发发布；支持手动 dry-run）
 
 ```yaml
 name: Release
@@ -148,7 +148,7 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - os: macos-13
+          - os: macos-15-intel
             target: x86_64-apple-darwin
           - os: macos-latest
             target: aarch64-apple-darwin
@@ -182,14 +182,32 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          python3 - "$tag" <<'PY'
+          import re, sys, pathlib
+          tag = sys.argv[1]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = rf"^## \[{re.escape(tag)}\][^\n]*\n(.*?)(?=^## \[|\Z)"
+          m = re.search(pattern, text, re.M | re.S)
+          if not m:
+              sys.exit(f"CHANGELOG.md has no section for [{tag}]; add it before tagging")
+          body = m.group(1).strip() + "\n"
+          if not body.strip():
+              sys.exit(f"CHANGELOG.md section for [{tag}] is empty")
+          pathlib.Path(".release-notes.md").write_text(body, encoding="utf-8")
+          PY
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
-          generate_release_notes: true
+          body_path: .release-notes.md
 
   publish:
     needs: verify
@@ -198,27 +216,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Check whether version is already published
+        id: check
+        shell: bash
+        run: |
+          ver=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          if curl -fsSL -A "gish-release-workflow" "https://crates.io/api/v1/crates/gish-agent/${ver}" >/dev/null; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "gish-agent ${ver} is already on crates.io; skipping publish"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
       - run: cargo publish --locked
+        if: steps.check.outputs.published != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 ```
 
 说明：
 
-- `workflow_dispatch` 手动触发时没有 tag，`verify/build` 仍可跑通做干跑，但 `release` 与 `publish` 会跳过。
-- 可选加 `ubuntu-24.04-arm` 构建 Linux arm64（公共仓库的 arm64 runner 视可用性而定）；Windows 想免 VC++ 运行库可在 build step 加 `env: RUSTFLAGS: -C target-feature=+crt-static`；macOS 二进制未签名时用户首次运行可能被 Gatekeeper 拦截，可在 README 说明右键打开/后续做 codesign+notarization。
-- 若使用 Trusted Publishing：删掉 `publish` job 的 `env`，并在 job 上加 `environment: crates-io`、`permissions: { id-token: write }`，在 crates.io 设置中绑定仓库/工作流。
-- 后续接 `cargo-binstall` 只需保持上面的 `gish-vX.Y.Z-<target>.tar.gz` 命名（或按 binstall 文档命名）；Homebrew tap/Scoop/winget 可在稳定发布后单独维护 manifest。
+- 手动 `workflow_dispatch` 没有 tag，因此 `verify/build` 仍会作为 dry-run 运行，而 `release` 和 `publish` 会被跳过。
+- Release 正文来自 `CHANGELOG.md`：工作流提取与 tag 匹配的 `## [<version>]` 段落，缺失或为空则失败。`CHANGELOG.md` 只保留最新版本的说明（准备新版本时删除旧段落）；更早的说明保留在 git 历史与 GitHub Releases 页面。
+- Intel macOS 使用 `macos-15-intel`（`macos-13` 已退役；该 Intel 标签可用至 2027 年 8 月，届时请核对 runner 可用性）。可选：为 Linux arm64 增加 `ubuntu-24.04-arm`（取决于公共仓库上 arm64 runner 的可用性）；为不带 VC++ 运行时的 Windows 在构建 step 加 `env: RUSTFLAGS: -C target-feature=+crt-static`；未签名的 macOS 二进制首次运行可能被 Gatekeeper 拦截——请在 README 说明右键打开，或之后加上 codesign + 公证。
+- 使用 Trusted Publishing：去掉 `publish` job 的 `env`，给该 job 加上 `environment: crates-io` 与 `permissions: { id-token: write }`，并在 crates.io 设置里绑定仓库/工作流。
+- 将来接入 `cargo-binstall` 时，保持 `gish-vX.Y.Z-<target>.tar.gz` 命名（或按 binstall 文档调整）；Homebrew tap/Scoop/winget 清单可在稳定发布后单独维护。
 
-## 4. 发布操作清单（每次发版）
+## 4. 发布检查清单（每次发布）
 
-1. 更新 `Cargo.toml` 的 `version`，更新 CHANGELOG（如有），提交并推送 `main`。
-2. 确认 CI 全绿（尤其 Linux/macOS 首次验证）。
+1. 修改 `Cargo.toml` 中的 `version`；把 `CHANGELOG.md` 替换为本次发布的 `## [X.Y.Z]` 段落（英文，按需要分 Added/Changed/Breaking；只保留最新版本——旧说明在 git 历史与 GitHub Releases 中；附上到上一个 tag 的 compare 链接）；提交并推送 `main`。
+2. 确认 CI 绿灯（尤其是首次 Linux/macOS 验证）。
 3. 打 tag：`git tag vX.Y.Z && git push origin vX.Y.Z`。
-4. 在仓库 Actions 查看 `Release` 流程：verify → build（4 平台）→ GitHub Release → crates.io publish。
-5. 首次使用前确认已配置 `CARGO_REGISTRY_TOKEN` secret。
+4. 在 Actions 中观察 `Release` 工作流：verify → build（4 个平台）→ GitHub Release → crates.io 发布。
+5. 首次发布前，确认已配置 `CARGO_REGISTRY_TOKEN` secret。
 6. 发布后验证：
-   - `cargo search gish-agent` 可见；
-   - GitHub Releases 页面有各平台 tar.gz；
-   - 在干净环境 `cargo install gish-agent --locked` 得到 `gish` 并运行 `gish --version`。
-7. 出错处理：crates.io 不可重发同版本——修复后升级版本号重新打 tag；GitHub Release 可删除/重传资产，因此发布顺序上 crates.io 失败时不要慌，修好流程后升版本即可（GitHub Release 后可手动重跑）。
+   - `cargo search gish-agent` 能找到它；
+   - GitHub Releases 页面有各平台 tar.gz 压缩包；
+   - 在干净环境中 `cargo install gish-agent --locked` 能安装 `gish`，并且 `gish --version` 可用。
+7. 失败处理：crates.io 不允许重新发布同一个版本——修复后递增版本并重新打 tag；GitHub Release 的产物可以删除/重传，所以如果 crates.io 失败，可修复工作流并递增版本（或在修复后重跑 GitHub release job）。

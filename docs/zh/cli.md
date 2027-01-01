@@ -1,6 +1,6 @@
 # CLI 接口
 
-需求依据见 [SPEC.md：CLI 接口](./SPEC.md#5-cli-接口)、[输入处理](./SPEC.md#7-输入处理)；完整上手教程见 [guide.md](guide.md)。
+需求见 [SPEC.md：CLI 接口](./SPEC.md#5-cli-接口) 与 [输入处理](./SPEC.md#7-输入处理)；完整教程见 [guide.md](guide.md)。
 
 ## 用法
 
@@ -9,78 +9,119 @@ gish [OPTIONS] [MESSAGE...]
 gish --init [OPTIONS] [PROMPT...]
 gish --obfuscate-key [OPTIONS]
 gish --version
+gish --help
 ```
 
-## 参数
+## 选项
 
-| 参数 | 简写 | 说明 |
+| 选项 | 简写 | 说明 |
 |---|---|---|
 | `--context <path>` | `-c` | JSONL 上下文文件；默认 `gish.jsonl` |
-| `--config <path>` | `-f` | 指定 TOML 配置文件；给出后不再自动查找 `gish.toml`/用户配置，仅使用默认值 + 该文件；缺失/非法退出 2 |
+| `--config <path>` | `-f` | 显式 TOML 配置文件；只用内置默认值 + 该文件（不做默认查找）；缺失/非法退出 2 |
 | `--input <value>` | 无 | 一条 user 输入：值为已存在文件路径时读取全文，否则按字面文本 |
-| `--init` | `-i` | 生成上下文模板（默认 `gish.jsonl`；已存在退出 2）与 `gish.toml` 模板（已存在保留并在 stderr 提示），stdout 为空，退出 0；system 提示词来自位置参数（已存在文件路径读全文，否则字面文本，多个参数空格连接）或管道 stdin（空 stdin 忽略），都没有时用内置默认提示词；两种来源同时给出退出 2；不能与 `--input`/`--json`/`--version`/`--obfuscate-key`/`--show-*`/`--no-tools` 同用（退出 2） |
-| `--obfuscate-key` | 无 | 仅混淆配置中的明文 `api_key` 并写回来源文件后退出 0（不读上下文、不发请求；忽略 `[runtime] obfuscate_api_key` 开关；已混淆则校验后保持不变）；缺 `api_key` 退出 2；不能与 `--init`/`--version`/`--input`/`--json`/`--show-*`/`--no-tools`/位置参数同用（退出 2） |
-| `--version` | `-v` | 打印 `gish <version>` 后退出 0 |
-| `--json` | `-j` | 输出格式设为 JSON（等价 `[output] format = "json"`）；不能与 `--init`/`--version`/`--obfuscate-key` 同用 |
-| `--show-metadata` | 无 | 仅 JSON 格式有效：输出汇总 `usage`（prompt/completion/cache）；纯文本下报错退出 2 |
-| `--show-tools <mode>` | 无 | 工具输出粒度：`off`（默认）/ `call_only`（仅命令）/ `all`（命令 + 模型可见结果）；显式给出时覆盖 `[output] tools` |
-| `--show-thinking` | 无 | 输出中包含模型 `reasoning_content`（默认不输出） |
-| `--no-tools` | `-nt` | 关闭 shell 工具调用（纯文本聊天）：请求省略 `tools`/`tool_choice`，不执行命令，一轮结束；覆盖 `[runtime] enable_tools = false`；与只控制显示的 `--show-tools` 不同 |
-| `--color <mode>` | 无 | 终端颜色：`auto`（默认，按 TTY/NO_COLOR/TERM 自动）、`always`、`never`；JSON stdout 永不着色 |
-| `--help` | `-h` | 打印用法说明后退出 0 |
-| `MESSAGE...` | — | 位置输入，与 `--input` 语义相同；与 `--init` 同用时为 system 提示词（文本或已存在文件路径） |
+| `--init` | `-i` | 创建上下文与配置模板后退出（见 [初始化](#初始化--init)） |
+| `--obfuscate-key` | 无 | 混淆配置中的明文 `api_key` 并写回来源文件，然后退出；不读上下文、不发请求 |
+| `--version` | `-v` | 打印 `gish <version>` 并以 0 退出 |
+| `--format <text\|json>` | 无 | 输出格式：`text`（默认）或 `json`；覆盖 `[output] format` |
+| `--stream` | `-s` | 增量流式输出纯文本；覆盖 `[output] stream`（与 JSON 输出冲突） |
+| `--no-stream` | 无 | 不流式；结束时一次性打印结果；覆盖 `[output] stream = true` |
+| `--thinking-output` | 无 | 输出中包含模型 `reasoning_content`；覆盖 `[output] thinking` |
+| `--no-thinking-output` | 无 | 不输出模型 `reasoning_content`；覆盖 `[output] thinking = true` |
+| `--metadata-output` | 无 | 仅 JSON：输出汇总 `usage`；覆盖 `[output] metadata`；纯文本下退出 2 |
+| `--no-metadata-output` | 无 | 不输出汇总 `usage`；覆盖 `[output] metadata = true` |
+| `--tool-output <mode>` | 无 | 工具输出：`off`（默认）/ `call_only` / `all`；覆盖 `[output] tools` |
+| `--print-request` | 无 | 打印当前上下文对应的请求（端点、打码请求头、格式化 JSON 请求体）并以 0 退出；只读、不联网 |
+| `--dry-run` | 无 | 打印模拟运行的首个请求（包含本次运行的输入）并以 0 退出；不写文件、不联网 |
+| `--tools` | 无 | 开启 shell 工具调用；覆盖 `[runtime] enable_tools = false` |
+| `--no-tools` | `-nt` | 关闭 shell 工具调用（纯文本聊天）：省略 `tools`/`tool_choice`，不执行命令，一轮后结束 |
+| `--color <mode>` | 无 | 终端颜色：`auto`（默认，按流 TTY/`NO_COLOR`/`TERM`）、`always`、`never`；JSON stdout 永不着色 |
+| `--help` | `-h` | 打印完整帮助并以 0 退出 |
+| `MESSAGE...` | — | 位置输入，语义与 `--input` 相同；与 `--init` 同用时为系统提示词（文本或已存在文件路径） |
 
-短选项只给常用参数：`-c`、`-f`、`-j`、`-i`、`-nt`、`-v`、`-h`（`-nt` 解析前映射为 `--no-tools`）；`--input`、`--obfuscate-key`、三个 `--show-*` 与 `--color` 无短选项。`--help` 以 Unix 哲学简述开头，按 Input / Files / Tools / Output / Info 分组，无示例段；参数解析错误只输出首行错误与 `Try 'gish --help' for usage.`。
+短选项只给常用参数：`-c`、`-f`、`-s`、`-i`、`-nt`、`-v`、`-h`（`-nt` 在解析前映射为 `--no-tools`）；`--format`、`--no-stream`、`--thinking-output`/`--no-thinking-output`、`--metadata-output`/`--no-metadata-output`、`--tool-output`、`--tools`、`--input`、`--obfuscate-key`、`--print-request`、`--dry-run` 和 `--color` 没有短选项。`--help` 按用户意图对选项分组：Conversation（`MESSAGE...`、`-c`、`--input`、`--tools`/`--no-tools`）、Setup（`-f`、`-i`、`--obfuscate-key`）、Output（`--format`、`-s`/`--stream`/`--no-stream`、`--thinking-output`/`--no-thinking-output`、`--metadata-output`/`--no-metadata-output`、`--tool-output`、`--color`）、Preview（`--print-request`、`--dry-run`）、Info（`-v`、`-h`）。
 
-`--input "hi"` 与 `"hi"` 等价；位置参数作为文件路径存在时读取文件内容。选项可写在消息前或后（消息以 `-` 开头时用 `--` 结束选项解析）。
+`--input "hi"` 等价于 `"hi"`；作为位置参数且是已存在文件路径时按文件读取。选项可以出现在 MESSAGE 之前或之后；当消息以 `-` 开头时，用 `--` 结束选项解析。
+
+## 冲突与覆盖
+
+**覆盖语义：** 每个输出/工具选项在命令行上都是三态的。若给出 CLI 参数，它会在**两个方向**上覆盖配置值（`--no-stream` 关闭 `[output] stream = true`，`--format text` 关闭 `[output] format = "json"`，`--tools` 开启 `[runtime] enable_tools = false`）；两边都没给时采用配置值。同一对的正反两侧同时给出（`--stream --no-stream`、`--thinking-output --no-thinking-output`、`--metadata-output --no-metadata-output`、`--tools --no-tools`）是用法错误。
+
+冲突会以退出码 2 退出，不创建/修改文件，打印首行错误，并在 stderr 附上一条暗色提示 `Try 'gish --help' for usage.`。
+
+| 选项 | 不能与以下选项组合 | 允许与以下选项组合 |
+|---|---|---|
+| `--init` | `--input`、`--format`、`--stream`/`--no-stream`、`--thinking-output`/`--no-thinking-output`、`--metadata-output`/`--no-metadata-output`、`--tool-output`、`--tools`/`--no-tools`、`--version`、`--obfuscate-key`、`--print-request`、`--dry-run` | `-c`、`-f`、`--color`、位置提示词参数、stdin |
+| `--obfuscate-key` | `--init`、`--version`、`--input`、`--format`、`--stream`/`--no-stream`、`--thinking-output`/`--no-thinking-output`、`--metadata-output`/`--no-metadata-output`、`--tool-output`、`--tools`/`--no-tools`、位置参数、`--print-request`、`--dry-run` | `-c`、`-f`、`--color` |
+| `--version` | `--init`、`--obfuscate-key`、`--format`、`--stream`/`--no-stream`、`--print-request`、`--dry-run`（其他运行选项被忽略） | `--color` 等（被忽略） |
+| `--format <text\|json>` | `--init`、`--version`、`--obfuscate-key`、`--print-request`、`--dry-run`；`--format json` 加生效的流式（`--stream` 或 `[output] stream = true`）在运行时出错（`streaming output cannot be combined with JSON output`） | 其他任何运行选项（`--stream` + json 除外） |
+| `--stream` / `--no-stream` | 彼此；`--init`、`--version`、`--obfuscate-key`、`--print-request`、`--dry-run`；生效的 JSON 格式（`--format json` 或 `[output] format = "json"` → `streaming output cannot be combined with JSON output`） | `-c`、`-f`、`--color`、`--tools`/`--no-tools`、`--tool-output`、`--thinking-output`/`--no-thinking-output`、输入选项（注意 `--metadata-output` 需要 JSON，因此在纯文本输出下与流式同用会出错） |
+| `--thinking-output` / `--no-thinking-output` | 彼此；`--init`、`--version`、`--obfuscate-key`、`--print-request`、`--dry-run` | 其他所有运行选项 |
+| `--metadata-output` / `--no-metadata-output` | 彼此；`--init`、`--version`、`--obfuscate-key`、`--print-request`、`--dry-run`；`--metadata-output` 要求生效的 JSON 输出（`--format json` 或 `[output] format = "json"`），否则退出 2 | JSON 输出相关设置 |
+| `--tool-output <mode>` | `--init`、`--version`、`--obfuscate-key`、`--print-request`、`--dry-run` | 其他所有运行选项 |
+| `--tools` / `--no-tools` | 彼此；`--init`、`--obfuscate-key` | `--version`（忽略）、预览、所有运行/输出选项 |
+| `--print-request` | `--init`、`--version`、`--obfuscate-key`、`--format`、`--stream`/`--no-stream`、`--thinking-output`/`--no-thinking-output`、`--metadata-output`/`--no-metadata-output`、`--tool-output`、`--input`、位置 `MESSAGE`、`--dry-run` | `-c`、`-f`、`--tools`/`--no-tools`、`--color` |
+| `--dry-run` | `--init`、`--version`、`--obfuscate-key`、`--format`、`--stream`/`--no-stream`、`--thinking-output`/`--no-thinking-output`、`--metadata-output`/`--no-metadata-output`、`--tool-output`、`--print-request` | `-c`、`-f`、`--tools`/`--no-tools`、`--color`、`--input`/位置参数/stdin |
+
+参数解析错误（未知选项、非法值）遵循同样的模式：首行错误加暗色提示，错误行会遵循 `--color`。
 
 ## 输入处理
 
-来源：`--input <value>`、位置参数 `MESSAGE...`、非终端 stdin（空 stdin 不算输入），三选一；同时提供多种退出 2。`--init` 时改用位置参数与 stdin 解析 system 提示词（规则同上，`--input` 不可用）。识别到的输入包装为 `{"role":"user","content":"..."}` 追加到上下文文件末尾（追加而非替换）。
+来源：`--input <value>`、位置 `MESSAGE...`、非终端 stdin（空 stdin 不算输入）——必须恰好选一种；提供多种以退出码 2 退出。使用 `--init` 时，位置参数和 stdin 用于解析系统提示词（规则相同；`--input` 不可用）。识别到的输入会包装成 `{"role":"user","content":"..."}`，并在 `api_key` 和 `base_url`/`model` 检查通过后追加到上下文文件末尾（追加而非替换）。
 
-三种都没有时：若 JSONL 最后一条为 `role:"user"` 则作为待处理输入运行；否则 stderr 输出提示并以退出码 0 退出（纯文本 stdout 为空；JSON 格式输出 `{"messages":[]}`，开启 metadata 时为 `{"messages":[],"usage":null}`）。
+三种都未提供时：如果 JSONL 最后一行是 `role:"user"`，就作为待处理输入运行；否则在 stderr 打印提示并以 0 退出（纯文本 stdout 为空；JSON 输出 `{"messages":[]}`，带 metadata 时为 `{"messages":[],"usage":null}`）。
+
+## 初始化（`--init`）
+
+`gish --init` 创建上下文模板（默认 `gish.jsonl`，`-c` 可改；已存在 → 退出 2）和配置模板（默认 `gish.toml`，`-f` 可改；已存在则保留并警告，退出 0）；stdout 保持为空。系统提示词来自位置参数（已存在文件读全文，否则字面文本，多个参数用空格连接）或管道 stdin（空 stdin 忽略），都没有时使用内置提示词；同时给出两种来源退出 2。
+
+模板内容：`[provider]` 只有三个必要字段，生效且为空（`api_key`、`base_url`、`model`）；`[runtime]`/`[output]`/`[repair]` 显式列出 gish 默认值并带行尾说明（包括 `stream = false`）；探测到的绝对 shell 路径会填入。厂商专属可选字段位于 `templates/providers/`。成功提示以简短的 `(see \`gish --help\`)` 结尾；不打印完整帮助。
+
+## 预览模式
+
+- **`--print-request`**：打印 `POST <url>`、打码后的请求头（`Authorization: Bearer ***` 或 `Bearer <unset>`）、一个空行，以及当前上下文的格式化 JSON 请求体，然后以 0 退出。只读：以禁用修复的方式加载上下文（需要修复的上下文报错，退出 1），从不写入/修复/持久化 shell 或 api_key，不发送请求。缺失 `base_url`（除非设置了 `endpoint`）或 `model` 退出 2；允许未设置 `api_key`。只展示当前上下文（无输入，仅首轮）；`stream` 反映 `[output] stream`。
+- **`--dry-run`**：输出格式相同，但模拟一次真实运行的首个请求：接受输入（`--input`/位置参数/stdin；多来源退出 2）并在内存中把它追加到预览的 `messages`；只在内存中应用 `[repair]` 修复（打印警告，文件不动）；从不写入/修复/持久化 shell 或 api_key；允许未设置 `api_key`；忽略 `[output]` 设置；无输入且无待处理 user 时打印无待处理输入提示并以 0 退出；只展示首轮。`stream` 反映 `[output] stream`。
 
 ## 输出与诊断
 
-- **stdout** 只输出用户选择的内容：默认是模型最终回答（纯文本）；开启 `--show-tools`/`--show-thinking` 时按事件顺序追加命令/模型可见结果/reasoning；`--json` 时输出一份 JSON（详见 [json.md](json.md)）。
-- **stderr** 输出所有诊断：警告、上下文修复通知、错误；**JSON 模式下错误也只写 stderr**，不污染 stdout。
-- 纯文本可实时输出（工具调用/结果/思考按发生顺序写入）；JSON 在运行结束时输出单个对象（配置的 `max_turns` 达到时也会输出已收集的 messages/usage）。
-- 纯文本不输出 metadata；`--show-metadata` 仅在 JSON 下可用。
-- 颜色（`color=auto` 且对应流为终端时生效；重定向/管道自动无色，`--color=always` 强制，`--color=never` 关闭；JSON stdout 始终无色；参数解析错误同样遵守 `--color`）：
-  - stdout 按内容类型：最终回答默认色；过程内容（reasoning、工具结果）暗色；工具调用（含解析失败时显示的原始 arguments）青色。
-  - stderr 按诊断级别（由重到轻）：
-    1. **错误**（红色）：操作无法继续、非零退出（配置/用法/解析失配/解密失败/HTTP 非 2xx 等）。
-    2. **警告**（黄色）：可继续或降级的异常与自动修复通知（上下文修复、system 被改、忽略多余 `tool_calls`、写回失败等）；警告不一定退出 0——达到 `max_turns` 为警告并退出 3。
-    3. **通知/状态**（默认色）：正常结果与确认（`created ...`、`obfuscated api_key ...`、`already obfuscated; unchanged`、`no pending user input`）。
-    4. **次要提示/细节**（暗色）：附属于错误或警告的补充信息（`Try 'gish --help' for usage.`、`last tool result`）。
-  - 边界：致命冲突是错误（如 `--init` 目标上下文已存在，退出 2），可保留并继续的是警告（如 `--init` 配置模板已存在，退出 0）；工具执行失败（非零退出、非法 arguments、spawn 失败）是暗色的模型可见 tool 结果（`gish: ...` + `[exit: -1]`），不是 gish 的 stderr 错误。
+- **stdout** 只输出用户选择的内容：默认是模型的最终回答（纯文本）；配合 `--tool-output`/`--thinking-output` 时按事件顺序输出命令/模型可见结果/推理；`--format json` 在结束时打印一份 JSON 文档（见 [json.md](json.md)）；`--stream` 增量打印纯文本。
+- **stderr** 承载全部诊断：警告、上下文修复提示、错误、状态提示、建议；**即使在 JSON 模式下错误也只在 stderr**，绝不污染 stdout。
+- 纯文本按事件顺序输出（工具调用/结果/思考）；使用 `--stream` 时，内容/推理以 SSE 增量到达（工具参数缓冲到流结束；中断的流退出 1，不追加部分消息）。JSON 在结束时打印一个对象（达到正整数 `max_turns` 时也一样，带已收集的 messages/usage），且从不流式。
+- 纯文本从不输出 metadata；`--metadata-output` 只对 JSON 有效。
+- 颜色（`color=auto` 按流判断 TTY；重定向/管道流无颜色；`--color=always` 强制，`--color=never` 禁用；JSON stdout 永不着色；参数解析错误遵循 `--color`）：
+  - stdout 按内容类型：最终回答默认色；推理暗色；工具结果暗灰（比暗色更深，使推理与工具输出保持可区分）；工具调用（包括解析失败时的原始 arguments）青色。
+  - stderr 按诊断严重级（从高到低）：
+    1. **错误（红色）**：操作无法继续，非零退出（配置/用法/解析不匹配/解密失败/HTTP 非 2xx 等）。
+    2. **警告（黄色）**：可恢复/降级的异常与自动修复提示（上下文修复、system 被修改、被忽略的多余 `tool_calls`、写回失败等）；警告不总是退出 0——达到 `max_turns` 会警告并退出 3。
+    3. **通知/状态（默认色）**：正常结果与确认（`created ...`、`obfuscated api_key ...`、`already obfuscated; unchanged`、`no pending user input`）。
+    4. **提示/细节（暗色）**：附在错误或警告后的补充信息（`Try 'gish --help' for usage.`、`last tool result`）。
+  - 边界：致命冲突是错误（例如 `--init` 目标上下文已存在，退出 2），可容忍项是警告（例如 `--init` 配置模板已存在，退出 0）；工具执行失败（非零退出、非法参数、spawn 失败）是模型可见的工具结果（`gish: ...` + `[exit: -1]`，暗灰），不是 gish 的 stderr 错误。
+- 完整帮助只由 `-h`/`--help` 打印；用法错误打印错误行加一条暗色提示；`--init` 的成功提示只包含 `(see \`gish --help\`)`。
 
 ## 退出码
 
-| 码 | 含义 |
+| 退出码 | 含义 |
 |---|---|
-| 0 | 成功：模型返回最终文本、`--init` 成功、`--version`、或无待处理输入 |
-| 1 | 运行时错误：I/O、context 解析、provider 解析/传输失败 |
-| 2 | 配置/使用错误：缺 `api_key`、配置缺失/非法、上下文文件不存在、多输入来源、动作参数（`--init`/`--obfuscate-key`）与运行参数冲突、`--init` 目标已存在或多个提示词来源、`--show-metadata` 配合纯文本、`--json` 与动作参数冲突等 |
-| 3 | 配置了正整数 `[runtime] max_turns` 并达到上限仍未获得纯文本回答（默认无限不触发） |
-| 4 | Provider 返回 HTTP 非 2xx |
+| 0 | 成功：模型返回最终文本、`--init`、`--obfuscate-key`、`--version`、`--help`、`--print-request`、`--dry-run`，或无待处理输入 |
+| 1 | 运行时错误：I/O、修复关闭时的上下文解析/修复错误、provider 解析/传输失败、流中断 |
+| 2 | 配置/用法错误：缺 `api_key`/`base_url`/`model`、配置缺失/非法、上下文文件缺失、多输入来源、选项冲突、`--init` 目标已存在或多系统提示词来源、`--metadata-output` 配纯文本、JSON+流式、非法/无法解密的混淆 key、对需要修复的上下文执行 `--print-request` 等 |
+| 3 | 达到配置的正整数 `[runtime] max_turns` 且未得到纯文本回答（默认无限，永不触发） |
+| 4 | provider 返回非 2xx HTTP |
 
-## 错误信息要点
+## 关键错误消息
 
 - `gish: api_key not set in config`
-- `gish: line N: invalid JSON line (...); repair.invalid_lines is false`（退出 1，不改文件）
-- `gish: broken tool pairing (...); repair.tool_pairing is false`（退出 1，不改文件）
-- `gish: malformed obfuscated api_key ...`（`api_key` 带 `gish-enc:` 前缀但格式非法，退出 2）
-- `gish: api_key cannot be decrypted on this machine (machine_id changed or config edited); replace it with the plaintext key`（退出 2）
-- `gish: invalid configuration: <原因>`
+- `gish: base_url not set in config` / `gish: model not set in config`（必填；设置 `endpoint` 时可省略 `base_url`；无厂商默认值；空字符串视为未设置）
+- `gish: streaming output cannot be combined with JSON output`
+- `gish: --metadata-output requires JSON output (--format json or [output] format = "json")`
+- `gish: <option> cannot be combined with --<option>`（选项冲突以及对立的参数对，如 `--stream` 与 `--no-stream`）
+- `gish: invalid configuration: <reason>`
 - `gish: context file not found: <path>; run \`gish --init\` (or \`gish --init --context <path>\`) first`
 - `gish: multiple input sources provided; provide exactly one of --input, positional argument, or stdin`
-- `gish: --json cannot be combined with --init, --version, or --obfuscate-key`
-- `gish: <option> cannot be combined with --obfuscate-key`（`option` 为 `--init`/`--version`/`--input`/`--show-*`/`--no-tools`/`MESSAGE`）
-- `gish: <option> cannot be combined with --init`（`option` 为 `--input`/`--version`/`--obfuscate-key`/`--show-tools`/`--show-thinking`/`--show-metadata`/`--no-tools`）
 - `gish: multiple system prompt sources provided; provide positional text/file or stdin, not both`
-- `gish: --show-metadata requires JSON output (--json or [output] format = "json")`
+- `gish: malformed obfuscated api_key ...` / `gish: api_key cannot be decrypted on this machine ...`（退出 2）
+- `gish: line N: invalid JSON line (...); repair.invalid_lines is false` / `gish: broken tool pairing (...); repair.tool_pairing is false`（退出 1，文件不动）
 - `gish: multiple tool_calls returned; only the first is executed`
 - `gish: tool_calls returned but tools are disabled; ignoring them`
 - `gish: tools are disabled but the context contains tool messages; providers may reject them`
-- `gish: MAX_TURNS reached without final answer`（仅在配置正整数 `max_turns` 并达到上限时，退出码 3）
+- `gish: MAX_TURNS reached without final answer`（仅在配置了正整数 `max_turns` 且达到时；退出 3）
+- 用法错误会附上暗色提示 `Try 'gish --help' for usage.`；`--init` 提示以 `(see \`gish --help\`)` 结尾。

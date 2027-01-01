@@ -1,59 +1,37 @@
 # 已知边界与注意事项
 
-本文列出 gish 的已知边界、注意事项与说明（参考清单）；具体契约见各专题文档（索引见 [README](README.md#文档索引)）。
+已知边界、注意事项与说明。本文只列出**限制**；行为契约位于 [README](README.md#文档索引) 中索引的各专题文档：[cli.md](cli.md)、[config.md](config.md)、[context.md](context.md)、[shell.md](shell.md)、[json.md](json.md)。
+
+## 中断（Ctrl+C / SIGINT）
+
+gish **不安装任何信号处理器**（不依赖 `ctrlc`/`libc`，没有清理钩子），因此 Ctrl+C 按操作系统默认动作立即终止进程。退出状态是 shell 通常的信号退出（Unix 130 = 128+SIGINT；Windows `STATUS_CONTROL_C_EXIT` / 0xC000013A）；gish 不打印自己的取消消息。
+
+- **不会持久化半条消息**：assistant 消息只在完整响应之后才追加；在请求期间（流式或非流式）按 Ctrl+C，当前轮不会写入。之前已完成的轮次以及已追加的 user 输入（`--input`/位置参数/stdin 运行）会留在磁盘上。无输入重新运行 `gish` 会从这条待处理 user 消息继续；再次传入相同输入会追加重复的 user 消息。
+- **非流式**：等待响应期间当前轮什么都还没打印（更早轮次的 `--tool-output`/`--thinking-output` 输出会保留）。如果在写入中途被中断，上下文行可能格式损坏；默认的 `[repair] invalid_lines = true` 会在下次加载时删除它（关闭修复则变成错误）。原子重写路径（上下文修复、配置写回）使用临时文件 + 重命名，因此中断可能留下 `.tmp` 文件，但绝不会留下写了一半的文件。
+- **流式**：已经打印到 stdout 的文本/推理增量会保留（不会补结尾换行）；流不会收尾，也不会追加 assistant 消息。如果在带颜色打印推理时按 Ctrl+C，DIM ANSI 序列永远不会被重置，终端可能一直保持暗色，直到另一条命令重置它（`reset`）。
+- **在 shell 工具调用期间（Unix）**：每条命令在独立的进程组中运行（`process_group(0)`），以便超时可以杀死整棵树。终端 Ctrl+C 只会到达 gish 的进程组，因此**子命令会在后台继续运行**（例如 `sleep 300` 仍会存活；服务器继续占用端口）。在 Windows 上子进程共享控制台，通常也会收到 Ctrl+C，但孙进程不保证。
+- 没有沙箱/回滚：更早轮次中已经发生的 shell 副作用不会因中断而撤销。
 
 ## 安全与信任边界
 
-- 模型可执行任意 shell 命令，包括修改上下文文件本身；system 哈希检查只在结束时 stderr 警告，不阻止、不还原、不做沙箱或审批流。
-- 上下文历史会全部发送给所配置的 API，不要放入不希望外传的敏感信息。
-- API key 存在 `gish.toml`：注意文件权限并加入 `.gitignore`；不读取 `DEEPSEEK_API_KEY` 等环境变量。
-- `api_key` 混淆**不是加密**：同一台机器上能读取 `machine_id` 的人可以还原；换机/重装后无法解密，需要把明文 key 重新填回配置（设 `[runtime] obfuscate_api_key = false` 只关闭自动写回，不能解密已有密文）。前缀非法退出 2；换机后若碰巧解出有效 UTF-8 乱码，表现可能只是 API 返回 401（退出 4）。显式 `--obfuscate-key` 在 `machine_id` 失败时退出 2，运行时则警告并保持明文。
-- Windows/macOS 发布二进制如未做代码签名/公证，系统可能拦截（见 `publishing.md`）。
+- 模型可以运行任意 shell 命令，包括修改上下文文件本身；system 哈希检查只在运行结束时于 stderr 警告——它不阻止也不还原，而且没有沙箱或审批流。
+- 完整上下文历史会发送给所配置的 API；不要在其中放置敏感数据。
+- API key 位于 `gish.toml`：限制文件权限并加入 `.gitignore`；不读取 `DEEPSEEK_API_KEY` 等环境变量。
+- `api_key` 混淆**不是加密**（格式/恢复见 [config.md](config.md#api_key-混淆)）：同一台机器上能读取 `machine_id` 的任何人都可以还原；换机器或重装后解密失败，必须重新输入明文 key。设置 `[runtime] obfuscate_api_key = false` 只禁用自动写回，不能解密已有密文。
+- 未签名/未公证的 Windows/macOS 发布二进制可能被操作系统拦截（见 [publishing.md](publishing.md)）。
 
-## 功能边界（当前不支持）
+## 功能边界（不支持）
 
-- 不做流式输出（长响应期间无中间进度）；不提供实时事件流 JSON。
-- 不支持并行工具调用：模型返回多个 `tool_calls` 时只执行第一个，其余忽略并 stderr 警告。
-- 不做自动上下文压缩：超长会话需用户手工编辑 JSONL 或缩短历史；`max_turns` 只是可选的轮数上限。
-- 无 session 数据库/恢复、无 TUI、无多 provider 抽象层、无成本/预算控制（可用 JSON usage 外部统计）、无 AGENTS.md/SYSTEM.md 自动加载。
-- 无沙箱/权限审批；无递归深度或 token 预算限制——模型可经 shell 递归调用 gish，每层都会增加请求和费用，需要在 prompt 中限定子任务范围。
-- 同一上下文文件并发运行没有文件锁，结果不保证；多个 agent 必须各用独立上下文文件与工作目录。
-- 不支持 Anthropic/Responses 等非 OpenAI Chat Completions 协议字段（如 `thinking`）；仅实测 DeepSeek，切换其它 OpenAI 兼容厂商需自行确认认证方式、端点路径、`max_tokens` 命名与 `reasoning_effort` 支持。
-- 超时/截断/HTTP 超时等常量（`DEFAULT_TIMEOUT_S=600`、`MAX_TIMEOUT_S=3600`、`OUTPUT_MAX_CHARS=100_000`、provider 请求全局超时 600s）为代码常量，不通过配置暴露。
-- Linux/macOS 代码路径已实现但本仓库在 Windows（Git Bash + PowerShell 5.1/7+）上测试；需要对应平台 `cargo test` 验证。
-
-## 工具与循环行为
-
-- 工具禁用（`-nt/--no-tools` 或 `enable_tools=false`）时请求不带 `tools`/`tool_choice`，循环一轮结束；若服务端仍返回 `tool_calls` 会被警告并忽略；若上下文含旧 `tool`/`tool_calls` 消息会启动时警告（不改文件，部分服务端可能拒绝）。
-- `max_turns` 默认 `0` = 无限；达到正整数上限时不再请求，stderr 打印最后 tool result 前 500 字符摘要与警告，退出 3；JSON 模式输出已收集的 messages/usage，不追加最终 assistant 文本。
-- 每个 shell 命令独立进程：工作目录继承 gish 的 cwd（`cd` 不持久化）、环境变量继承 gish 进程、stdin 指向空设备；非零退出码是正常结果交给模型判断，仅参数校验（如 `timeout_s` 越界）或 spawn 失败才返回错误 tool result。
-- shell 输出超过 100,000 字符时按字符中间截断（前/后各 50,000），完整输出存系统临时目录文件（路径附在 tool result）；临时文件不会自动清理。
-- 工具执行失败（非零退出、非法 arguments、spawn 失败）属于模型可见的 tool 结果（stdout 暗色；错误文本 `gish: ...` + `[exit: -1]`），不是 gish 的 stderr 诊断错误。
-- 运行期间模型通过 shell 修改 system 时，只在结束时 stderr 警告，下一次运行会使用修改后的 system。
-
-## 上下文 JSONL 与修复
-
-- 第一行必须是合法 `role:"system"` 消息；首行缺失/非法/不是 system 报错退出 1，不修改文件；上下文文件不存在且未 `--init` 报错退出 2。
-- 非第一行 `system` 被忽略并警告（不删文件行）；空行忽略；未知 `role` 不修复、原样发 API（API 拒绝则退出 4）。
-- 默认（`[repair]` 均 true）加载时自动删除：首行后的非法 JSON 行、孤儿 `tool` 消息、缺失配对的 `tool_call`（部分匹配保留成对项；assistant 无 tool_calls 后有文本保留为纯文本，否则删行），并原子写回、stderr 逐条警告；未改动行保留原文本。
-- 关闭某项修复时加载阶段报错退出 1（注明行号与 `repair.<name> is false`），不修改文件、不请求 API。
-- 手工编辑建议整对删除 `assistant(tool_calls)` 与对应 `tool` 消息；只删一半会被修复（或关闭修复时报错）。实测 DeepSeek 当前接受历史缺少 `reasoning_content`，但 gish 仍始终保存并回传。
-- `reasoning_content` 在思考模式 + tools 的请求中必须完整回传，否则 DeepSeek 可能 HTTP 400。
-- 追加消息使用 append + sync；若原文件末尾没有换行会先补换行。
-
-## CLI / 输入 / 配置注意事项
-
-- 位置参数或 `--input` 的值若是当前已存在的文件路径则读取文件全文，否则按字面文本；想发恰好等于现有文件名的字面文本请用管道 stdin 或手工追加 JSONL。
-- 一次运行只接受一种输入来源（`--input`、位置参数、管道 stdin）；同时提供退出 2；空 stdin 不算输入。
-- 无任何输入时：若末尾是 `user` 则运行，否则 stderr 提示无待处理输入并退出 0（不要求 `api_key`；JSON 模式输出 `{"messages":[]}`，metadata 时 `usage:null`）。
-- 缺少 `api_key` 时退出 2、不发起网络请求；新输入路径在追加 user 前检查，待处理输入路径会先加载上下文（可能触发 `[repair]` 修复）再检查。
-- 选项可写在消息前后；消息以 `-` 开头时用 `--` 结束解析；`-nt` 会被映射为 `--no-tools`。
-- 动作参数冲突（退出 2，不创建/修改文件）：`--init` 不能与 `--input`/`--json`/`--version`/`--obfuscate-key`/`--show-*`/`--no-tools` 同用；`--obfuscate-key` 不能与 `--init`/`--version`/`--input`/`--json`/`--show-*`/`--no-tools`/位置参数同用；`--json` 不能与 `--init`/`--version`/`--obfuscate-key` 同用。
-- `--init`：上下文已存在退出 2；配置模板已存在保留原文件并警告（退出 0）；system 提示词来自位置参数（已存在文件读全文，否则字面文本，多个参数空格连接）或 stdin（空 stdin 忽略），两者同时给出退出 2；都未给用默认提示词。
-- 写回 shell 路径/混淆 `api_key` 时只替换对应行并保留其它内容与注释；写回失败仅 stderr 警告并继续（显式 `--obfuscate-key` 写回失败退出 1）。没有配置文件来源时 shell 路径不会写回。
-- 配置未知 section/key、非法值退出 2；`--config` 指定文件必须存在且合法；未给 `-f` 时按“内置默认 → 用户配置 → 最近项目 `gish.toml`（向上到 git 根）”逐级覆盖；旧 `.gish.toml` 不再识别。
-- `[output] metadata` 或 `--show-metadata` 配纯文本输出报错退出 2；`--json` 错误也只写 stderr；JSON stdout 永不着色。
-- `--show-tools call_only` 在工具参数解析失败时输出原始 arguments（青色，归类工具调用内容）。
-- `--obfuscate-key` 忽略 `[runtime] obfuscate_api_key = false`（显式动作）；已混淆则校验本机可解密后保持不变。
-- 配置模板中 `[provider]` 字段默认注释只有 `# api_key` 占位；`--init` 探测的 shell 路径在探测失败时模板中为空字符串。
-- 上下文修复/配置写回/无待处理输入等提示语义与颜色分级见 `docs/cli.md`。
+- **流式**仅限纯文本；JSON 输出是缓冲的，并与流式互斥。工具调用参数缓冲到流结束，且只运行第一个工具调用；流式请求不带 `stream_options`/usage，因此流式模式下没有 usage 汇总。厂商 SSE 差异（`[DONE]` 可能缺失、注释式保活、未知 delta 字段按启发式合并——字符串拼接、数组扩展、对象浅合并、其他值后者胜、`Content-Type` JSON 回退）做了防御性处理，但未针对每个厂商验证。中断的流可能在 stdout 留下部分文本、退出 1，且绝不追加部分 assistant 消息；工具调用轮次中的中间 `content` 在流式模式下到达即打印（非流式模式抑制）。
+- **没有并行工具调用**：当模型返回多个 `tool_calls` 时，只运行第一个，其余忽略并在 stderr 警告。
+- **没有自动上下文压缩**：长会话需要手动编辑 JSONL 或缩短历史；`max_turns` 只是可选的轮数上限。
+- **没有多 provider 抽象 / 协议翻译**：只支持 OpenAI Chat Completions 线上格式（不支持 Anthropic Messages / Gemini 原生 / Responses API）。厂商特有的请求体字段通过 `[provider]` 透传和额外 `headers` 处理；只测试了 DeepSeek——请使用 `templates/providers/` 按厂商核对端点路径、模型名称和思考开关（每个文件链接官方文档与验证日期；模板是文档而非代码，可能过时）。
+- **没有请求签名认证**：URL query string（`?key=`、`?api-version=`）可以放在 `base_url` 或完整的 `endpoint` 上，但签名方案（AWS SigV4）无法通过透传表达。`Authorization`/`Content-Type` 请求头和 `messages`/`tools`/`tool_choice`/`stream` 请求体键不能被用户配置覆盖。
+- **配置限制**：透传键原样发送（gish 会静默接受拼写错误；厂商可能忽略它）；没有 JSON `null`，没有在上层配置中删除继承键的方法，嵌套对象跨层整体替换；解析器只支持单行 TOML 子集（不支持单引号/多行字符串、日期、`nan`/`inf`、点号键、嵌套 section、重复键）。`base_url`/`model` 没有内置厂商默认值。用 `--print-request`/`--dry-run` 检查请求。
+- **预览仅限首轮**：`--print-request`（当前上下文，无输入）与 `--dry-run`（包含输入的首个请求，不写文件/不联网）无法模拟后续轮次；`--dry-run` 忽略 `[output]` 设置。
+- **没有会话数据库/恢复、没有 TUI、没有成本/预算控制**（在外部用 JSON usage 计算）、**没有自动加载 AGENTS.md/SYSTEM.md**、**没有内置扩展机制**。
+- **没有沙箱/权限审批；没有递归深度或 token 预算**：模型可以经 shell 递归调用 gish，每层都会增加请求和成本；请在提示词中限定子任务范围。
+- **没有并发锁**：同一上下文文件上的并发运行没有文件锁，结果不保证；多个 agent 必须使用独立的上下文文件与工作目录。
+- **临时文件不清理**：超过截断限制的完整 shell 输出会写入系统临时文件，其路径返回给模型；gish 从不删除这些文件。
+- **常量是代码常量**：`DEFAULT_TIMEOUT_S=600`、`MAX_TIMEOUT_S=3600`、`OUTPUT_MAX_CHARS=100_000`、provider 全局 HTTP 超时 600s、工具 schema。
+- **平台覆盖**：Linux/macOS 代码路径已实现，但本仓库在 Windows（Git Bash + PowerShell 5.1/7+）上测试；请在其他平台运行 `cargo test` 验证。
