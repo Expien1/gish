@@ -12,6 +12,43 @@ Requirements in [SPEC.md: Configuration](./SPEC.md#6-configuration). Config has 
 
 Layer overriding: fields present in higher layers override lower layers; absent fields inherit. Missing default config files are ignored silently; unknown sections, unknown keys in `[runtime]`/`[output]`/`[repair]`, or invalid values exit 2 (unknown `[provider]` keys are valid passthrough). Missing/empty `base_url`/`model` error when a run would send a request.
 
+## Layering and inheritance (per key)
+
+Layers from low to high:
+
+1. built-in defaults (`[runtime]`/`[output]`/`[repair]` values; `[provider]` keys unset, no vendor defaults)
+2. user config (`$XDG_CONFIG_HOME/gish/config.toml` or `~/.config/gish/config.toml`)
+3. nearest project `gish.toml` (walking up to the git root)
+4. CLI overrides for a run (`-j`, `-s`/`--stream`, `--show-*`, `--color`, `-nt`/`--no-tools`)
+
+With `-f/--config <file>` only steps 1 + 4 apply (that file is the only config; user/project configs are ignored).
+
+**Every key is inherited and overridden independently**: a higher layer changes only the keys it actually sets; all other keys keep the lower-layer value (or default). There is no whole-table replacement.
+
+| Key kind | Merge rule | Can a higher layer clear/unset it? |
+|---|---|---|
+| Scalar `[provider]` strings (`api_key`, `base_url`, `model`, `endpoint`) | Higher layer overrides when non-empty | **No**: an empty string (`base_url = ""`) parses as "not set" and keeps the lower-layer value (this is what makes the `--init` template valid before filling it in). Edit the lower layer or use `-f` instead. |
+| `[provider] headers` | Merged per header name; higher layer overrides the same name, other headers inherit | No (no null/removal syntax) |
+| `[provider]` passthrough keys (`thinking`, `reasoning_effort`, `max_tokens`, `temperature`, …) | Merged per top-level key; a higher layer **replaces the whole value** (shallow: nested objects are not deep-merged) | No |
+| `[runtime]` `shell` | Higher layer overrides when non-empty | No (empty string keeps the inherited value) |
+| `[runtime]` / `[output]` / `[repair]` booleans (`obfuscate_api_key`, `enable_tools`, `metadata`, `thinking`, `stream`, `invalid_lines`, `tool_pairing`) | Higher layer overrides | Yes: `false` is a real value and overrides a lower `true` |
+| `[runtime] max_turns` | Higher layer overrides | Yes: `0` is a real value meaning unlimited and overrides a lower positive limit |
+| `[output]` enums (`format`, `tools`, `color`) | Higher layer overrides | n/a |
+
+Example: if user config sets `base_url` and `model`, and project `gish.toml` only sets `model`, the effective config uses project `model` + user `base_url`. If project also sets `thinking = { type = "disabled" }`, it replaces the whole user `thinking` object but leaves user `temperature` (a sibling key) inherited.
+
+CLI overrides (applied after config layering, run only):
+
+- `-j/--json` forces JSON output; `--show-tools <MODE>` overrides `[output] tools`; `--color <MODE>` overrides `[output] color`;
+- `--show-thinking`, `--show-metadata`, `-s/--stream` are **OR-ed** with the config booleans (CLI can turn them on but not off); `-nt/--no-tools` forces `enable_tools = false` for the run;
+- `-j` + effective `stream = true` is rejected (`streaming output cannot be combined with JSON output`), covering both `-j` with `[output] stream = true` and `--stream` with `[output] format = "json"`.
+
+Write-back targets:
+
+- `api_key` obfuscation writes back to the config file that supplied the effective key (highest layer that set `api_key`);
+- the auto-detected absolute shell path writes back to the highest-priority existing config file (project `gish.toml` over user config, or the `--config` file), not necessarily the layer that supplied `shell`;
+- both rewrite only the affected line and preserve everything else.
+
 ## Fields
 
 ```toml

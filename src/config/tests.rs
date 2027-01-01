@@ -596,3 +596,56 @@ fn provider_templates_parse_and_contain_required_fields() {
     }
     assert_eq!(count, 12, "expected 12 provider templates");
 }
+
+#[test]
+fn higher_layer_empty_strings_do_not_clear_lower_values() {
+    let dir = temp_dir("empty-inherit");
+    let user = dir.join("user.toml");
+    let project = dir.join("project.toml");
+    fs::write(
+        &user,
+        "[provider]\nbase_url = \"https://user.example\"\nmodel = \"user-model\"\nendpoint = \"https://user.example/ep\"\n[runtime]\nshell = \"/bin/sh\"\n",
+    )
+    .unwrap();
+    fs::write(
+        &project,
+        "[provider]\nbase_url = \"\"\nmodel = \"\"\nendpoint = \"\"\n[runtime]\nshell = \"\"\n",
+    )
+    .unwrap();
+    let loaded = resolve_layered(Some(&project), Some(&user)).unwrap();
+    let p = &loaded.config.provider;
+    assert_eq!(p.base_url, "https://user.example");
+    assert_eq!(p.model, "user-model");
+    assert_eq!(p.endpoint.as_deref(), Some("https://user.example/ep"));
+    assert_eq!(
+        loaded.config.runtime.shell,
+        Some(PathBuf::from("/bin/sh"))
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn false_and_zero_are_real_overrides_across_layers() {
+    let dir = temp_dir("bool-override");
+    let user = dir.join("user.toml");
+    let project = dir.join("project.toml");
+    fs::write(
+        &user,
+        "[runtime]\nenable_tools = true\nmax_turns = 100\nobfuscate_api_key = true\n[output]\nthinking = true\nstream = true\nmetadata = true\n",
+    )
+    .unwrap();
+    fs::write(
+        &project,
+        "[runtime]\nenable_tools = false\nmax_turns = 0\nobfuscate_api_key = false\n[output]\nthinking = false\nstream = false\nmetadata = false\n",
+    )
+    .unwrap();
+    let loaded = resolve_layered(Some(&project), Some(&user)).unwrap();
+    let cfg = &loaded.config;
+    assert!(!cfg.runtime.enable_tools);
+    assert_eq!(cfg.runtime.max_turns, None, "0 overrides to unlimited");
+    assert!(!cfg.runtime.obfuscate_api_key);
+    assert!(!cfg.output.thinking);
+    assert!(!cfg.output.stream);
+    assert!(!cfg.output.metadata);
+    fs::remove_dir_all(dir).unwrap();
+}
