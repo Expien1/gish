@@ -1,43 +1,19 @@
 //! CLI behavior tests that need no network access.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
+use common::{run_gish, stderr, stdout, temp_dir as common_temp_dir};
 
 fn temp_dir(tag: &str) -> PathBuf {
-    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!(
-        "gish-cli-test-{tag}-{}-{}-{n}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+    common_temp_dir(&format!("cli-{tag}"))
 }
 
 fn gish(args: &[&str], cwd: &PathBuf) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_gish"))
-        .args(args)
-        .current_dir(cwd)
-        .env_remove("DEEPSEEK_API_KEY")
-        .env("XDG_CONFIG_HOME", cwd.join("xdg-empty"))
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
-}
-
-fn stderr(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stderr).into_owned()
-}
-
-fn stdout(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    run_gish(cwd, args)
 }
 
 #[test]
