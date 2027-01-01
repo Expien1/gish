@@ -94,7 +94,8 @@ fn init_defaults_to_gish_jsonl_and_refuses_overwrite() {
     assert!(init_err.contains("created gish.toml"), "{init_err}");
     assert!(init_err.contains("api_key"), "{init_err}");
     assert!(init_err.contains("next: gish \"your task\""), "{init_err}");
-    assert!(init_err.contains("gish --help"), "{init_err}");
+    assert!(init_err.contains("Usage:"), "{init_err}");
+    assert!(init_err.contains("gish [OPTIONS] [MESSAGE...]"), "{init_err}");
     assert!(stdout(&out).is_empty());
     let ctx = dir.join("gish.jsonl");
     let text = fs::read_to_string(&ctx).unwrap();
@@ -170,7 +171,8 @@ fn init_keeps_existing_config_and_supports_custom_config_path() {
     let err_text = stderr(&out);
     assert!(err_text.contains("gish.toml already exists; left unchanged"));
     assert!(err_text.contains("next: ensure [provider] api_key is set in gish.toml"));
-    assert!(err_text.contains("gish --help"));
+    assert!(err_text.contains("Usage:"));
+    assert!(err_text.contains("-c, --context <PATH>"));
     assert_eq!(
         fs::read_to_string(dir.join("gish.toml")).unwrap(),
         "[provider]\nmodel = \"custom\"\n"
@@ -656,11 +658,15 @@ fn json_mode_errors_no_pending_and_conflicts() {
     assert!(stdout(&out).is_empty());
     assert!(stderr(&out).contains("--show-metadata requires JSON output"));
 
-    // Invalid --show-tools value is rejected by CLI parsing with concise help hint.
+    // Invalid --show-tools value is rejected by CLI parsing and prints the full help.
     let out = gish(&["--show-tools", "call"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stdout(&out).is_empty());
-    assert!(stderr(&out).contains("Try 'gish --help' for usage."));
+    let err = stderr(&out);
+    assert!(err.contains("invalid tools mode"), "{err}");
+    assert!(err.contains("Usage:"), "{err}");
+    assert!(err.contains("gish [OPTIONS] [MESSAGE...]"), "{err}");
+    assert!(err.contains("-c, --context <PATH>"), "{err}");
 
     // Show flags (no short forms) and -j parse correctly (no pending input => exit 0).
     let out = gish(

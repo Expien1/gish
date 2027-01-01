@@ -31,7 +31,7 @@ gish --version
 | `--help` | `-h` | Prints usage and exits 0 |
 | `MESSAGE...` | — | Positional input, same semantics as `--input`; with `--init` it is the system prompt (text or existing file path) |
 
-Short options exist only for common flags: `-c`, `-f`, `-j`, `-i`, `-nt`, `-v`, `-h` (`-nt` is mapped to `--no-tools` before parsing); `--input`, `--obfuscate-key`, the three `--show-*` flags and `--color` have no short form. `--help` starts with a Unix-philosophy summary and groups options as Input / Files / Tools / Output / Info, with no examples section; argument-parse errors print only the first error line plus `Try 'gish --help' for usage.`.
+Short options exist only for common flags: `-c`, `-f`, `-j`, `-i`, `-nt`, `-v`, `-h` (`-nt` is mapped to `--no-tools` before parsing); `--input`, `--obfuscate-key`, the three `--show-*` flags and `--color` have no short form. `--help` starts with a Unix-philosophy summary and groups options as Input / Files / Tools / Output / Info, with no examples section. Argument-parse errors print the first error line followed by the full help text on stderr (no manual `gish --help` needed); option-conflict errors, multiple-input-source errors, and `--show-metadata` without JSON output likewise print the full help after the error message. `--init` success notices end with the full help on stderr. Other errors (missing/invalid config, missing api_key, missing context file) print only the error message.
 
 `--input "hi"` equals `"hi"`; a positional argument that is an existing file path is read as a file. Options may appear before or after MESSAGE; use `--` to end option parsing when a message starts with `-`.
 
@@ -53,7 +53,7 @@ When none of the three is provided: if the last JSONL line has `role:"user"`, it
     1. **Error** (red): operation cannot continue, non-zero exit (config/usage/parse mismatch/decrypt failure/HTTP non-2xx, etc.).
     2. **Warning** (yellow): recoverable/degraded anomalies and auto-repair notices (context repair, modified system, ignored extra `tool_calls`, write-back failures, etc.); warnings do not always exit 0—reaching `max_turns` warns and exits 3.
     3. **Notice/status** (default): normal results and confirmations (`created ...`, `obfuscated api_key ...`, `already obfuscated; unchanged`, `no pending user input`).
-    4. **Hint/detail** (dim): supplementary info attached to errors or warnings (`Try 'gish --help' for usage.`, `last tool result`).
+    4. **Hint/detail** (dim): supplementary info attached to errors or warnings (`last tool result`; the full help text printed after usage errors is plain unstyled text on stderr).
   - Boundaries: fatal conflicts are errors (e.g. `--init` target context exists, exit 2) while tolerated items are warnings (e.g. `--init` config template exists, exit 0); tool execution failure (non-zero exit, invalid arguments, spawn failure) is a dim model-visible tool result (`gish: ...` + `[exit: -1]`), not a gish stderr error.
 
 ## Exit codes

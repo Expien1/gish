@@ -21,7 +21,7 @@ use argh::FromArgs;
 
 use crate::agent_loop::{JsonCollector, OutputOptions};
 use crate::cli::{
-    Args, DEFAULT_CONTEXT_FILE, UiError, init_conflict, obfuscate_conflict,
+    Args, DEFAULT_CONTEXT_FILE, UiError, eprint_help, init_conflict, obfuscate_conflict,
     prescan_color_choice, print_help, print_request_conflict,
 };
 use crate::config::{Config, OutputFormat};
@@ -31,7 +31,7 @@ use crate::provider::ProviderError;
 use crate::provider::ChatRequest;
 use crate::provider::openai_compat::OpenAiCompat;
 use crate::shell::ShellKind;
-use crate::style::{BOLD_RED, ColorChoice, DIM, Styler, YELLOW};
+use crate::style::{BOLD_RED, ColorChoice, Styler, YELLOW};
 use crate::types::Message;
 
 fn fail(err: UiError, style: &Styler) -> ExitCode {
@@ -39,6 +39,9 @@ fn fail(err: UiError, style: &Styler) -> ExitCode {
         "{}",
         style.paint_stderr(BOLD_RED, &format!("gish: {}", err.message))
     );
+    if err.help {
+        eprint_help();
+    }
     ExitCode::from(err.exit)
 }
 
@@ -80,10 +83,7 @@ fn main() -> ExitCode {
                 "{}",
                 style.paint_stderr(BOLD_RED, &format!("gish: {first}"))
             );
-            eprintln!(
-                "{}",
-                style.paint_stderr(DIM, "Try 'gish --help' for usage.")
-            );
+            eprint_help();
             return ExitCode::from(2);
         }
     };
@@ -91,10 +91,7 @@ fn main() -> ExitCode {
 
     if args.json && (args.init || args.version || args.obfuscate_key) {
         return fail(
-            UiError::new(
-                2,
-                "--json cannot be combined with --init, --version, or --obfuscate-key",
-            ),
+            UiError::usage("--json cannot be combined with --init, --version, or --obfuscate-key"),
             &style,
         );
     }
@@ -103,7 +100,7 @@ fn main() -> ExitCode {
         && let Some(option) = init_conflict(&args)
     {
         return fail(
-            UiError::new(2, format!("{option} cannot be combined with --init")),
+            UiError::usage(format!("{option} cannot be combined with --init")),
             &style,
         );
     }
@@ -112,10 +109,7 @@ fn main() -> ExitCode {
         && let Some(option) = obfuscate_conflict(&args)
     {
         return fail(
-            UiError::new(
-                2,
-                format!("{option} cannot be combined with --obfuscate-key"),
-            ),
+            UiError::usage(format!("{option} cannot be combined with --obfuscate-key")),
             &style,
         );
     }
@@ -124,10 +118,7 @@ fn main() -> ExitCode {
         && let Some(option) = print_request_conflict(&args)
     {
         return fail(
-            UiError::new(
-                2,
-                format!("{option} cannot be combined with --print-request"),
-            ),
+            UiError::usage(format!("{option} cannot be combined with --print-request")),
             &style,
         );
     }
@@ -178,7 +169,8 @@ fn main() -> ExitCode {
                     "gish: created {} (template; uncomment and set [provider] api_key)",
                     config_path.display()
                 );
-                eprintln!("gish: next: gish \"your task\"    (see `gish --help`)");
+                eprintln!("gish: next: gish \"your task\"");
+                eprint_help();
                 ExitCode::SUCCESS
             }
             Ok(false) => {
@@ -193,9 +185,10 @@ fn main() -> ExitCode {
                     )
                 );
                 eprintln!(
-                    "gish: next: ensure [provider] api_key is set in {}, then run: gish \"your task\" (see `gish --help`)",
+                    "gish: next: ensure [provider] api_key is set in {}, then run: gish \"your task\"",
                     config_path.display()
                 );
+                eprint_help();
                 ExitCode::SUCCESS
             }
             Err(e) => {
@@ -256,8 +249,7 @@ fn main() -> ExitCode {
     let metadata = args.show_metadata || cfg.output.metadata;
     if metadata && !output.json {
         return fail(
-            UiError::new(
-                2,
+            UiError::usage(
                 "--show-metadata requires JSON output (--json or [output] format = \"json\")",
             ),
             &style,

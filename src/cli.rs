@@ -62,6 +62,8 @@ pub(crate) struct Args {
 pub(crate) struct UiError {
     pub(crate) exit: u8,
     pub(crate) message: String,
+    /// Whether to print the full help text to stderr after the error message.
+    pub(crate) help: bool,
 }
 
 impl UiError {
@@ -69,6 +71,16 @@ impl UiError {
         Self {
             exit,
             message: message.into(),
+            help: false,
+        }
+    }
+
+    /// Usage error (exit 2) that also prints the full help text to stderr.
+    pub(crate) fn usage(message: impl Into<String>) -> Self {
+        Self {
+            exit: 2,
+            message: message.into(),
+            help: true,
         }
     }
 }
@@ -98,9 +110,8 @@ pub(crate) fn prescan_color_choice(argv: &[String]) -> ColorChoice {
     choice
 }
 
-pub(crate) fn print_help() {
-    print!(
-        "A Unix-philosophy agent harness: one editable JSONL file is the conversation
+pub(crate) fn help_text() -> &'static str {
+    "A Unix-philosophy agent harness: one editable JSONL file is the conversation
 state, one shell tool is the model's only capability, and stdout carries only
 the requested output (the final answer by default); diagnostics go to stderr.
 
@@ -136,7 +147,15 @@ Info:
 stdin is read when MESSAGE and --input are absent (with --init, as the system prompt).
 Options may come before or after MESSAGE; use -- before a message starting with -.
 "
-    );
+}
+
+pub(crate) fn print_help() {
+    print!("{}", help_text());
+}
+
+/// Print the full help text to stderr (used after usage errors and `--init` hints).
+pub(crate) fn eprint_help() {
+    eprint!("{}", help_text());
 }
 
 /// Return the first option that cannot be combined with `--init`, if any.

@@ -34,8 +34,7 @@ pub(crate) fn gather_init_prompt(args: &Args) -> Result<String, UiError> {
     match sources.len() {
         0 => Ok(context::INIT_SYSTEM_PROMPT.to_string()),
         1 => Ok(sources.pop().unwrap()),
-        _ => Err(UiError::new(
-            2,
+        _ => Err(UiError::usage(
             "multiple system prompt sources provided; provide positional text/file or stdin, not both",
         )),
     }
@@ -85,8 +84,7 @@ pub(crate) fn gather_input(args: &Args) -> Result<Option<String>, UiError> {
     match sources.len() {
         0 => Ok(None),
         1 => Ok(sources.pop()),
-        _ => Err(UiError::new(
-            2,
+        _ => Err(UiError::usage(
             "multiple input sources provided; provide exactly one of --input, positional argument, or stdin",
         )),
     }
