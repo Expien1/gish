@@ -38,7 +38,7 @@ Tool result structure:
 
 - No `exit_code:`/`stdout:` header lines; empty output leaves only the status line. The status line alone expresses the result and is always last.
 - Tool errors from invalid arguments / argument validation / spawn failure uniformly use `gish: <reason>\n[exit: -1]`.
-- In plain-text `--show-tools all`, tool results render in faint gray (darker than dim reasoning), tool commands in cyan, and the final answer in the default color.
+- In plain-text `--tool-output all`, tool results render in faint gray (darker than dim reasoning), tool commands in cyan, and the final answer in the default color.
 - Above `OUTPUT_MAX_CHARS = 100_000` characters, the middle is truncated: first 50_000 chars + `\n[gish: output truncated, middle omitted]\n` + last 50_000 chars; the full output is saved to a system temp file `gish-output-<pid>-<nanos>.txt`, with its path appended before the status line.
 
 ## Shell resolution and config

@@ -23,15 +23,20 @@ release workflow extracts the section matching the tag and fails if it is missin
   `--dry-run` (first request including this run's input; repairs applied in memory
   only; no writes, no network). Both share the real request builder and reflect
   `[output] stream`.
-- **Streaming output**: `[output] stream = true` and `-s/--stream` stream
-  plain-text output incrementally over SSE (with `--show-thinking`, reasoning
-  deltas stream dim before content); JSON responses fall back to normal parsing;
-  tool arguments are buffered until the stream ends; interrupted streams exit 1
-  without appending a partial message.
+- **Streaming output**: `[output] stream = true` and `-s/--stream` (or
+  `--no-stream`) stream plain-text output incrementally over SSE (with
+  `--thinking-output`, reasoning deltas stream dim before content); JSON
+  responses fall back to normal parsing; tool arguments are buffered until the
+  stream ends; interrupted streams exit 1 without appending a partial message.
 - **Lossless provider fields**: unknown fields on messages and inside
   `tool_calls`/`function` (e.g. Doubao `encrypted_content`) are preserved verbatim
   in JSONL and replayed on later requests via `#[serde(flatten)] extra`.
-- **CLI**: `-s` alias for `--stream`; help regrouped into Conversation / Setup /
+- **CLI**: output/tool options are tri-state overrides and cover both
+  directions: `--format <text|json>` (replaces `-j/--json`),
+  `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`,
+  `--metadata-output`/`--no-metadata-output`, `--tool-output <off|call_only|all>`
+  (replaces `--show-tools`), `--tools`/`-nt, --no-tools`; conflicting positive/
+  negative pairs are usage errors; help regrouped into Conversation / Setup /
   Output / Preview / Info; tool results use a faint gray distinct from dim
   reasoning.
 - **Docs**: `docs/en/guide.md` rewritten as a complete single-document tutorial;
@@ -65,5 +70,13 @@ release workflow extracts the section matching the tag and fails if it is missin
   active empty required fields (`api_key`, `base_url`, `model`); optional
   provider fields come from `templates/providers/` instead of commented examples.
 - Help behavior changed as described above (no automatic full help).
+- CLI output/tool flag names changed: `-j`/`--json` → `--format <text|json>`,
+  `--show-thinking` → `--thinking-output` / `--no-thinking-output`,
+  `--show-metadata` → `--metadata-output` / `--no-metadata-output`,
+  `--show-tools <mode>` → `--tool-output <mode>`; `--tools` was added as the
+  positive counterpart of `--no-tools`. Old names are removed (no aliases).
+- CLI flags now override config booleans in both directions (previously they
+  could only turn options on/off one-way: `--stream`, `--show-thinking`,
+  `--show-metadata` were OR-ed, `--no-tools` only forced false).
 
 **Full changelog**: https://github.com/Expien1/gish/compare/v0.1.0...v0.2.0

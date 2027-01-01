@@ -37,28 +37,38 @@ fn help_via_h_and_long_flag() {
         assert!(text.contains("Usage:"), "{text}");
         assert!(text.contains("-c, --context <PATH>"), "{text}");
         assert!(text.contains("-f, --config"), "{text}");
-        assert!(text.contains("-j, --json"), "{text}");
+        assert!(text.contains("--format <text|json>"), "{text}");
         assert!(text.contains("-v, --version"), "{text}");
-        assert!(text.contains("--show-tools"), "{text}");
-        assert!(text.contains("--show-thinking"), "{text}");
-        assert!(text.contains("--show-metadata"), "{text}");
+        assert!(text.contains("--tool-output"), "{text}");
+        assert!(
+            text.contains("--thinking-output / --no-thinking-output"),
+            "{text}"
+        );
+        assert!(
+            text.contains("--metadata-output / --no-metadata-output"),
+            "{text}"
+        );
+        assert!(text.contains("--tools / -nt, --no-tools"), "{text}");
+        assert!(text.contains("-s, --stream / --no-stream"), "{text}");
+        assert!(!text.contains("-j, --json"), "{text}");
+        assert!(!text.contains("--show-"), "{text}");
         assert!(text.contains("-nt, --no-tools"), "{text}");
         assert!(text.contains("--obfuscate-key"), "{text}");
         assert!(text.contains("--color"), "{text}");
         assert!(text.contains("--print-request"), "{text}");
-        assert!(!text.contains("-t, --show-tools"), "{text}");
+        assert!(!text.contains("-t, --tool-output"), "{text}");
         assert!(!text.contains("Input:"), "{text}");
         assert!(!text.contains("Files:"), "{text}");
         assert!(!text.contains("Tools:"), "{text}");
-        assert!(!text.contains("-T, --show-thinking"), "{text}");
-        assert!(!text.contains("-m, --show-metadata"), "{text}");
+        assert!(!text.contains("-T, --thinking-output"), "{text}");
+        assert!(!text.contains("-m, --metadata-output"), "{text}");
         assert!(!text.contains("Examples:"), "{text}");
         assert!(text.contains("Unix-philosophy agent harness"), "{text}");
         assert!(text.contains("Conversation:"), "{text}");
         assert!(text.contains("Setup:"), "{text}");
         assert!(text.contains("Output:"), "{text}");
         assert!(text.contains("Preview:"), "{text}");
-        assert!(text.contains("--show-tools <MODE>"), "{text}");
+        assert!(text.contains("--tool-output <MODE>"), "{text}");
         assert!(text.contains("-s, --stream"), "{text}");
         assert!(text.contains("-nt, --no-tools"), "{text}");
         assert!(text.contains("Info:"), "{text}");
@@ -268,9 +278,9 @@ fn init_rejects_run_only_options() {
     let dir = temp_dir("init-conflicts");
     let cases: &[(&[&str], &str)] = &[
         (&["--init", "--input", "x"], "--input"),
-        (&["--init", "--show-tools", "all"], "--show-tools"),
-        (&["--init", "--show-thinking"], "--show-thinking"),
-        (&["--init", "--show-metadata"], "--show-metadata"),
+        (&["--init", "--tool-output", "all"], "--tool-output"),
+        (&["--init", "--thinking-output"], "--thinking-output"),
+        (&["--init", "--metadata-output"], "--metadata-output"),
         (&["--init", "--no-tools"], "--no-tools"),
         (&["--init", "--version"], "--version"),
         (&["--init", "--obfuscate-key"], "--obfuscate-key"),
@@ -370,9 +380,18 @@ fn obfuscate_key_errors_and_conflicts() {
     let cases: &[(&[&str], &str)] = &[
         (&["--obfuscate-key", "--version"], "--version"),
         (&["--obfuscate-key", "--input", "x"], "--input"),
-        (&["--obfuscate-key", "--show-tools", "all"], "--show-tools"),
-        (&["--obfuscate-key", "--show-thinking"], "--show-thinking"),
-        (&["--obfuscate-key", "--show-metadata"], "--show-metadata"),
+        (
+            &["--obfuscate-key", "--tool-output", "all"],
+            "--tool-output",
+        ),
+        (
+            &["--obfuscate-key", "--thinking-output"],
+            "--thinking-output",
+        ),
+        (
+            &["--obfuscate-key", "--metadata-output"],
+            "--metadata-output",
+        ),
         (&["--obfuscate-key", "--no-tools"], "--no-tools"),
         (&["--obfuscate-key", "hello"], "MESSAGE"),
     ];
@@ -385,10 +404,10 @@ fn obfuscate_key_errors_and_conflicts() {
             "args: {args:?}, stderr: {err}"
         );
     }
-    let out = gish(&["--obfuscate-key", "--json"], &dir);
+    let out = gish(&["--obfuscate-key", "--format", "json"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(
-        stderr(&out).contains("--json cannot be combined"),
+        stderr(&out).contains("cannot be combined with --format"),
         "{}",
         stderr(&out)
     );
@@ -616,15 +635,15 @@ fn broken_tool_pairing_is_repaired_on_load() {
 #[test]
 fn json_mode_errors_no_pending_and_conflicts() {
     let dir = temp_dir("json-cli");
-    // --json with --version is rejected; errors stay on stderr, stdout is empty.
-    let out = gish(&["--json", "--version"], &dir);
+    // --format with --version is rejected; errors stay on stderr, stdout is empty.
+    let out = gish(&["--format", "json", "--version"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stdout(&out).is_empty());
-    assert!(stderr(&out).contains("--json cannot be combined"));
+    assert!(stderr(&out).contains("cannot be combined with --format"));
 
-    // No pending input with --json emits {"messages":[]} (no usage without metadata).
+    // No pending input with JSON format emits {"messages":[]} (no usage without metadata).
     assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
-    let out = gish(&["-j"], &dir);
+    let out = gish(&["--format", "json"], &dir);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let obj = report.as_object().unwrap();
@@ -632,19 +651,19 @@ fn json_mode_errors_no_pending_and_conflicts() {
     assert_eq!(report["messages"].as_array().unwrap().len(), 0);
 
     // Missing api_key: stderr only, stdout stays empty, exit 2.
-    let out = gish(&["--json", "hello"], &dir);
+    let out = gish(&["--format", "json", "hello"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stdout(&out).is_empty());
     assert!(stderr(&out).contains("api_key not set in config"));
 
-    // --show-metadata without JSON format is a usage error.
-    let out = gish(&["--show-metadata"], &dir);
+    // --metadata-output without JSON format is a usage error.
+    let out = gish(&["--metadata-output"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stdout(&out).is_empty());
-    assert!(stderr(&out).contains("--show-metadata requires JSON output"));
+    assert!(stderr(&out).contains("--metadata-output requires JSON output"));
 
-    // Invalid --show-tools value is rejected by CLI parsing with a concise hint (no full help).
-    let out = gish(&["--show-tools", "call"], &dir);
+    // Invalid --tool-output value is rejected by CLI parsing with a concise hint (no full help).
+    let out = gish(&["--tool-output", "call"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stdout(&out).is_empty());
     let err = stderr(&out);
@@ -652,14 +671,15 @@ fn json_mode_errors_no_pending_and_conflicts() {
     assert!(err.contains("Try 'gish --help' for usage."), "{err}");
     assert!(!err.contains("Usage:"), "{err}");
 
-    // Show flags (no short forms) and -j parse correctly (no pending input => exit 0).
+    // Output flags parse correctly together (no pending input => exit 0).
     let out = gish(
         &[
-            "-j",
-            "--show-tools",
+            "--format",
+            "json",
+            "--tool-output",
             "call_only",
-            "--show-thinking",
-            "--show-metadata",
+            "--thinking-output",
+            "--metadata-output",
         ],
         &dir,
     );
@@ -690,7 +710,7 @@ fn config_output_format_and_metadata_validation() {
     .unwrap();
     let out = gish(&[], &dir);
     assert_eq!(out.status.code(), Some(2));
-    assert!(stderr(&out).contains("--show-metadata requires JSON output"));
+    assert!(stderr(&out).contains("--metadata-output requires JSON output"));
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -779,20 +799,20 @@ fn dry_run_conflicts_and_multiple_input_sources() {
     )
     .unwrap();
     for args in [
-        vec!["--dry-run", "--json"],
+        vec!["--dry-run", "--format", "json"],
         vec!["--dry-run", "--init"],
         vec!["--dry-run", "--version"],
         vec!["--dry-run", "--obfuscate-key"],
         vec!["--dry-run", "--print-request"],
-        vec!["--dry-run", "--show-thinking"],
-        vec!["--dry-run", "--show-metadata"],
-        vec!["--dry-run", "--show-tools", "all"],
+        vec!["--dry-run", "--thinking-output"],
+        vec!["--dry-run", "--metadata-output"],
+        vec!["--dry-run", "--tool-output", "all"],
     ] {
         let out = gish(&args, &dir);
         assert_eq!(out.status.code(), Some(2), "args: {args:?}");
         let stderr = stderr(&out);
         assert!(
-            stderr.contains("cannot be combined with --dry-run"),
+            stderr.contains("cannot be combined") && stderr.contains("--dry-run"),
             "args: {args:?}, stderr: {stderr}"
         );
         assert!(stderr.contains("Try 'gish --help' for usage."), "{stderr}");
@@ -807,5 +827,44 @@ fn dry_run_conflicts_and_multiple_input_sources() {
         "{}",
         stderr(&out)
     );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn contradictory_flag_pairs_are_usage_errors() {
+    let dir = temp_dir("pairconflict");
+    fs::write(
+        dir.join("gish.jsonl"),
+        "{\"role\":\"system\",\"content\":\"s\"}\n",
+    )
+    .unwrap();
+    for (args, expected) in [
+        (
+            vec!["--stream", "--no-stream"],
+            "--stream cannot be combined with --no-stream",
+        ),
+        (
+            vec!["--thinking-output", "--no-thinking-output"],
+            "--thinking-output cannot be combined with --no-thinking-output",
+        ),
+        (
+            vec!["--metadata-output", "--no-metadata-output"],
+            "--metadata-output cannot be combined with --no-metadata-output",
+        ),
+        (
+            vec!["--tools", "--no-tools"],
+            "--tools cannot be combined with --no-tools",
+        ),
+    ] {
+        let out = gish(&args, &dir);
+        assert_eq!(out.status.code(), Some(2), "args: {args:?}");
+        let stderr = stderr(&out);
+        assert!(
+            stderr.contains(expected),
+            "args: {args:?}, stderr: {stderr}"
+        );
+        assert!(stderr.contains("Try 'gish --help' for usage."), "{stderr}");
+        assert!(stdout(&out).is_empty());
+    }
     fs::remove_dir_all(dir).unwrap();
 }

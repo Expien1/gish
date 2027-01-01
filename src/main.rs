@@ -21,8 +21,8 @@ use argh::FromArgs;
 
 use crate::agent_loop::Outcome;
 use crate::cli::{
-    Args, DEFAULT_CONTEXT_FILE, UiError, dry_run_conflict, init_conflict, obfuscate_conflict,
-    prescan_color_choice, print_help, print_request_conflict, stream_conflict,
+    Args, DEFAULT_CONTEXT_FILE, UiError, dry_run_conflict, format_conflict, init_conflict,
+    obfuscate_conflict, prescan_color_choice, print_help, print_request_conflict, stream_conflict,
 };
 use crate::config::{ColorChoice, Config, OutputFormat};
 use crate::input::{gather_init_prompt, gather_input};
@@ -99,9 +99,18 @@ fn main() -> ExitCode {
     };
     let mut style = Styler::new(args.color.unwrap_or(ColorChoice::Auto));
 
-    if args.json && (args.init || args.version || args.obfuscate_key) {
+    if let Some((on, off)) = args.flag_pair_conflict() {
         return fail(
-            UiError::usage("--json cannot be combined with --init, --version, or --obfuscate-key"),
+            UiError::usage(format!("{on} cannot be combined with {off}")),
+            &style,
+        );
+    }
+
+    if args.format.is_some()
+        && let Some(option) = format_conflict(&args)
+    {
+        return fail(
+            UiError::usage(format!("{option} cannot be combined with --format")),
             &style,
         );
     }
@@ -124,11 +133,16 @@ fn main() -> ExitCode {
         );
     }
 
-    if args.stream
+    if args.stream_override().is_some()
         && let Some(option) = stream_conflict(&args)
     {
+        let flag = if args.stream {
+            "--stream"
+        } else {
+            "--no-stream"
+        };
         return fail(
-            UiError::usage(format!("{option} cannot be combined with --stream")),
+            UiError::usage(format!("{option} cannot be combined with {flag}")),
             &style,
         );
     }
@@ -237,13 +251,17 @@ fn main() -> ExitCode {
             );
         }
     };
-    if args.no_tools {
-        loaded_cfg.config.runtime.enable_tools = false;
+    if let Some(enable) = args.tools_override() {
+        loaded_cfg.config.runtime.enable_tools = enable;
     }
     let cfg = &loaded_cfg.config;
     style = Styler::new(args.color.unwrap_or(cfg.output.color));
-    let effective_json = args.json || cfg.output.format == OutputFormat::Json;
-    let effective_stream = args.stream || cfg.output.stream;
+    let effective_format = args.format.unwrap_or(cfg.output.format);
+    let effective_json = effective_format == OutputFormat::Json;
+    let effective_stream = args.stream_override().unwrap_or(cfg.output.stream);
+    let effective_thinking = args.thinking_override().unwrap_or(cfg.output.thinking);
+    let effective_metadata = args.metadata_override().unwrap_or(cfg.output.metadata);
+    let effective_tool_output = args.tool_output.unwrap_or(cfg.output.tools);
     for warning in &loaded_cfg.warnings {
         // The stream_options note only applies to non-streaming requests.
         if effective_stream && warning.contains("`stream_options`") {
@@ -289,16 +307,16 @@ fn main() -> ExitCode {
 
     let output = OutputOptions {
         json: effective_json,
-        tools: args.show_tools.unwrap_or(cfg.output.tools),
-        thinking: args.show_thinking || cfg.output.thinking,
+        tools: effective_tool_output,
+        thinking: effective_thinking,
         style,
         stream: effective_stream,
     };
-    let metadata = args.show_metadata || cfg.output.metadata;
+    let metadata = effective_metadata;
     if metadata && !output.json {
         return fail(
             UiError::usage(
-                "--show-metadata requires JSON output (--json or [output] format = \"json\")",
+                "--metadata-output requires JSON output (--format json or [output] format = \"json\")",
             ),
             &style,
         );

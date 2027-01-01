@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use argh::FromArgs;
 
-use crate::config::{ColorChoice, ToolOutputMode};
+use crate::config::{ColorChoice, OutputFormat, ToolOutputMode};
 
 /// Default context file name when `--context` is not given.
 pub(crate) const DEFAULT_CONTEXT_FILE: &str = "gish.jsonl";
@@ -30,18 +30,24 @@ pub(crate) struct Args {
     /// print version; exit
     #[argh(switch, short = 'v')]
     pub(crate) version: bool,
-    /// output one JSON object instead of text
-    #[argh(switch, short = 'j')]
-    pub(crate) json: bool,
+    /// output format: text (default) or json
+    #[argh(option)]
+    pub(crate) format: Option<OutputFormat>,
     /// include aggregate usage in JSON output only
     #[argh(switch)]
-    pub(crate) show_metadata: bool,
+    pub(crate) metadata_output: bool,
+    /// do not include aggregate usage (overrides config)
+    #[argh(switch)]
+    pub(crate) no_metadata_output: bool,
     /// tool output: off (default), call_only, all
     #[argh(option)]
-    pub(crate) show_tools: Option<ToolOutputMode>,
+    pub(crate) tool_output: Option<ToolOutputMode>,
     /// include model reasoning_content in output
     #[argh(switch)]
-    pub(crate) show_thinking: bool,
+    pub(crate) thinking_output: bool,
+    /// do not include model reasoning_content in output (overrides config)
+    #[argh(switch)]
+    pub(crate) no_thinking_output: bool,
     /// print the request that would be sent (endpoint, masked headers, body) and exit
     #[argh(switch)]
     pub(crate) print_request: bool,
@@ -51,6 +57,12 @@ pub(crate) struct Args {
     /// stream plain-text output incrementally (not with JSON output)
     #[argh(switch, short = 's')]
     pub(crate) stream: bool,
+    /// do not stream output; print the result once at the end (overrides config)
+    #[argh(switch)]
+    pub(crate) no_stream: bool,
+    /// enable shell tool calls (overrides enable_tools=false)
+    #[argh(switch)]
+    pub(crate) tools: bool,
     /// disable shell tool calls (pure text chat)
     #[argh(switch)]
     pub(crate) no_tools: bool,
@@ -60,6 +72,51 @@ pub(crate) struct Args {
     /// input text or existing file path (joined with spaces)
     #[argh(positional)]
     pub(crate) message: Vec<String>,
+}
+
+impl Args {
+    /// Tri-state stream override (`--stream` / `--no-stream`).
+    pub(crate) fn stream_override(&self) -> Option<bool> {
+        tri(self.stream, self.no_stream)
+    }
+
+    /// Tri-state reasoning-output override (`--thinking-output` / `--no-thinking-output`).
+    pub(crate) fn thinking_override(&self) -> Option<bool> {
+        tri(self.thinking_output, self.no_thinking_output)
+    }
+
+    /// Tri-state metadata-output override (`--metadata-output` / `--no-metadata-output`).
+    pub(crate) fn metadata_override(&self) -> Option<bool> {
+        tri(self.metadata_output, self.no_metadata_output)
+    }
+
+    /// Tri-state tools override (`--tools` / `--no-tools`).
+    pub(crate) fn tools_override(&self) -> Option<bool> {
+        tri(self.tools, self.no_tools)
+    }
+
+    /// First contradictory positive/negative flag pair, if any.
+    pub(crate) fn flag_pair_conflict(&self) -> Option<(&'static str, &'static str)> {
+        if self.stream && self.no_stream {
+            Some(("--stream", "--no-stream"))
+        } else if self.thinking_output && self.no_thinking_output {
+            Some(("--thinking-output", "--no-thinking-output"))
+        } else if self.metadata_output && self.no_metadata_output {
+            Some(("--metadata-output", "--no-metadata-output"))
+        } else if self.tools && self.no_tools {
+            Some(("--tools", "--no-tools"))
+        } else {
+            None
+        }
+    }
+}
+
+fn tri(on: bool, off: bool) -> Option<bool> {
+    match (on, off) {
+        (true, _) => Some(true),
+        (false, true) => Some(false),
+        (false, false) => None,
+    }
 }
 
 /// Error carrying an exit code while keeping the exact CLI stderr message.
@@ -128,7 +185,7 @@ Conversation:
   MESSAGE...                Text or existing file path; with --init, the system prompt
   -c, --context <PATH>      JSONL conversation file (default: gish.jsonl)
   --input <TEXT|PATH>       Same as MESSAGE...
-  -nt, --no-tools           Disable shell tool calls (pure text chat)
+  --tools / -nt, --no-tools Enable / disable shell tool calls
 
 Setup:
   -f, --config <PATH>       TOML config file (default: nearest gish.toml)
@@ -136,11 +193,14 @@ Setup:
   --obfuscate-key           Obfuscate plaintext api_key in its config file; exit
 
 Output:
-  -j, --json                Print one JSON object instead of text
-  -s, --stream              Stream plain-text output incrementally (not with JSON)
-  --show-tools <MODE>       Tool output: off (default), call_only, all
-  --show-thinking           Include model reasoning in output
-  --show-metadata           Include aggregate usage in JSON output only
+  --format <text|json>      Output format (default text)
+  -s, --stream / --no-stream
+                            Stream plain-text output incrementally (not with JSON)
+  --thinking-output / --no-thinking-output
+                            Include model reasoning_content in output
+  --metadata-output / --no-metadata-output
+                            Include aggregate usage in JSON output only
+  --tool-output <MODE>      Tool output: off (default), call_only, all
   --color <MODE>            Color: auto (default), always, never
 
 Preview:
@@ -171,17 +231,41 @@ pub(crate) fn init_conflict(args: &Args) -> Option<&'static str> {
     if args.input.is_some() {
         return Some("--input");
     }
-    if args.show_tools.is_some() {
-        return Some("--show-tools");
+    if args.format.is_some() {
+        return Some("--format");
     }
-    if args.show_thinking {
-        return Some("--show-thinking");
+    if args.stream || args.no_stream {
+        return Some(if args.stream {
+            "--stream"
+        } else {
+            "--no-stream"
+        });
     }
-    if args.show_metadata {
-        return Some("--show-metadata");
+    if args.tool_output.is_some() {
+        return Some("--tool-output");
     }
-    if args.no_tools {
-        return Some("--no-tools");
+    if args.thinking_output || args.no_thinking_output {
+        return Some(if args.thinking_output {
+            "--thinking-output"
+        } else {
+            "--no-thinking-output"
+        });
+    }
+    if args.metadata_output || args.no_metadata_output {
+        return Some(if args.metadata_output {
+            "--metadata-output"
+        } else {
+            "--no-metadata-output"
+        });
+    }
+    if args.tools || args.no_tools {
+        return Some(if args.tools { "--tools" } else { "--no-tools" });
+    }
+    if args.print_request {
+        return Some("--print-request");
+    }
+    if args.dry_run {
+        return Some("--dry-run");
     }
     None
 }
@@ -197,17 +281,41 @@ pub(crate) fn obfuscate_conflict(args: &Args) -> Option<&'static str> {
     if args.input.is_some() {
         return Some("--input");
     }
-    if args.show_tools.is_some() {
-        return Some("--show-tools");
+    if args.format.is_some() {
+        return Some("--format");
     }
-    if args.show_thinking {
-        return Some("--show-thinking");
+    if args.stream || args.no_stream {
+        return Some(if args.stream {
+            "--stream"
+        } else {
+            "--no-stream"
+        });
     }
-    if args.show_metadata {
-        return Some("--show-metadata");
+    if args.tool_output.is_some() {
+        return Some("--tool-output");
     }
-    if args.no_tools {
-        return Some("--no-tools");
+    if args.thinking_output || args.no_thinking_output {
+        return Some(if args.thinking_output {
+            "--thinking-output"
+        } else {
+            "--no-thinking-output"
+        });
+    }
+    if args.metadata_output || args.no_metadata_output {
+        return Some(if args.metadata_output {
+            "--metadata-output"
+        } else {
+            "--no-metadata-output"
+        });
+    }
+    if args.tools || args.no_tools {
+        return Some(if args.tools { "--tools" } else { "--no-tools" });
+    }
+    if args.print_request {
+        return Some("--print-request");
+    }
+    if args.dry_run {
+        return Some("--dry-run");
     }
     if !args.message.is_empty() {
         return Some("MESSAGE");
@@ -226,17 +334,32 @@ pub(crate) fn print_request_conflict(args: &Args) -> Option<&'static str> {
     if args.obfuscate_key {
         return Some("--obfuscate-key");
     }
-    if args.json {
-        return Some("--json");
+    if args.format.is_some() {
+        return Some("--format");
     }
-    if args.show_metadata {
-        return Some("--show-metadata");
+    if args.stream || args.no_stream {
+        return Some(if args.stream {
+            "--stream"
+        } else {
+            "--no-stream"
+        });
     }
-    if args.show_tools.is_some() {
-        return Some("--show-tools");
+    if args.metadata_output || args.no_metadata_output {
+        return Some(if args.metadata_output {
+            "--metadata-output"
+        } else {
+            "--no-metadata-output"
+        });
     }
-    if args.show_thinking {
-        return Some("--show-thinking");
+    if args.tool_output.is_some() {
+        return Some("--tool-output");
+    }
+    if args.thinking_output || args.no_thinking_output {
+        return Some(if args.thinking_output {
+            "--thinking-output"
+        } else {
+            "--no-thinking-output"
+        });
     }
     if args.input.is_some() {
         return Some("--input");
@@ -261,17 +384,32 @@ pub(crate) fn dry_run_conflict(args: &Args) -> Option<&'static str> {
     if args.obfuscate_key {
         return Some("--obfuscate-key");
     }
-    if args.json {
-        return Some("--json");
+    if args.format.is_some() {
+        return Some("--format");
     }
-    if args.show_metadata {
-        return Some("--show-metadata");
+    if args.stream || args.no_stream {
+        return Some(if args.stream {
+            "--stream"
+        } else {
+            "--no-stream"
+        });
     }
-    if args.show_tools.is_some() {
-        return Some("--show-tools");
+    if args.metadata_output || args.no_metadata_output {
+        return Some(if args.metadata_output {
+            "--metadata-output"
+        } else {
+            "--no-metadata-output"
+        });
     }
-    if args.show_thinking {
-        return Some("--show-thinking");
+    if args.tool_output.is_some() {
+        return Some("--tool-output");
+    }
+    if args.thinking_output || args.no_thinking_output {
+        return Some(if args.thinking_output {
+            "--thinking-output"
+        } else {
+            "--no-thinking-output"
+        });
     }
     if args.print_request {
         return Some("--print-request");
@@ -279,8 +417,7 @@ pub(crate) fn dry_run_conflict(args: &Args) -> Option<&'static str> {
     None
 }
 
-/// Return the first option that cannot be combined with `--stream` (conflicts
-/// with JSON output and the non-run action/preview modes).
+/// Return the first option that cannot be combined with `--stream` / `--no-stream`.
 pub(crate) fn stream_conflict(args: &Args) -> Option<&'static str> {
     if args.init {
         return Some("--init");
@@ -291,12 +428,6 @@ pub(crate) fn stream_conflict(args: &Args) -> Option<&'static str> {
     if args.obfuscate_key {
         return Some("--obfuscate-key");
     }
-    if args.json {
-        return Some("--json");
-    }
-    if args.show_metadata {
-        return Some("--show-metadata");
-    }
     if args.print_request {
         return Some("--print-request");
     }
@@ -304,4 +435,17 @@ pub(crate) fn stream_conflict(args: &Args) -> Option<&'static str> {
         return Some("--dry-run");
     }
     None
+}
+
+/// Return the first action mode that cannot be combined with `--format`.
+pub(crate) fn format_conflict(args: &Args) -> Option<&'static str> {
+    if args.init {
+        Some("--init")
+    } else if args.version {
+        Some("--version")
+    } else if args.obfuscate_key {
+        Some("--obfuscate-key")
+    } else {
+        None
+    }
 }

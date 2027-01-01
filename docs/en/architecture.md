@@ -65,7 +65,7 @@ main: resolve config (--config/default layers), apply --no-tools, resolve color 
   ├─ --dry-run: gather input; require base_url/endpoint + model; load context read-only with [repair]
   │             (in-memory repairs + warnings); append input/pending user in memory; prepare/print; exit
   ▼
-normal run: compute effective json/stream (reject both), validate --show-metadata requires JSON
+normal run: compute effective format/stream/thinking/metadata/tools (CLI tri-state overrides config), reject JSON+stream, validate --metadata-output requires JSON
   ├─ gather_input (one of: --input / positional args / piped stdin)
   ├─ input present: require api_key (decrypt or obfuscate+write back per switch) → require base_url/model
   │                  → resolve shell and write back absolute path → append user line

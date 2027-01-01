@@ -45,34 +45,37 @@ gish --help
 | `--init` | `-i` | Create context and config templates and exit; positional args or stdin can supply the system prompt |
 | `--obfuscate-key` | none | Only obfuscate a plaintext `api_key` in config and write back to its source file, then exit |
 | `--version` | `-v` | Print version and exit |
-| `--json` | `-j` | Set output format to JSON (equals `[output] format = "json"`) |
-| `--stream` | `-s` | Stream plain-text output incrementally (conflicts with JSON output) |
-| `--show-tools <mode>` | none | `off` (default) / `call_only` / `all`; overrides `[output] tools` |
-| `--show-thinking` | none | Include model `reasoning_content` in output |
-| `--show-metadata` | none | JSON only: include aggregate `usage`; errors with exit 2 under plain text |
+| `--format <text\|json>` | none | Output format (overrides `[output] format`) |
+| `--stream` / `--no-stream` | `-s` | Stream plain-text output incrementally / force non-streaming (overrides `[output] stream`) |
+| `--tool-output <mode>` | none | `off` (default) / `call_only` / `all`; overrides `[output] tools` |
+| `--thinking-output` / `--no-thinking-output` | none | Include / exclude model `reasoning_content` in output (overrides `[output] thinking`) |
+| `--metadata-output` / `--no-metadata-output` | none | JSON only: include / exclude aggregate `usage` (overrides `[output] metadata`); `--metadata-output` errors with exit 2 under plain text |
 | `--print-request` | none | Print the request gish would send for the current context and exit; read-only, no network |
 | `--dry-run` | none | Simulate the first request **including this run's input** and print it; no writes, no network |
-| `--no-tools` | `-nt` | Disable the shell tool, degrading to plain-text chat; overrides `[runtime] enable_tools` |
+| `--tools` / `--no-tools` | `-nt` | Enable / disable the shell tool, degrading to plain-text chat; overrides `[runtime] enable_tools` |
 | `--color <mode>` | none | `auto` (default) / `always` / `never` |
 | `--help` | `-h` | Print the full help and exit |
 | `MESSAGE...` | — | Positional input, same as `--input`; with `--init`, system prompt text or file |
 
 Options may appear before or after the message; use `--` to end option parsing when the message starts with `-`.
 
-`--help` groups options by user intent: Conversation (`MESSAGE...`, `-c`, `--input`, `-nt`), Setup (`-f`, `-i`, `--obfuscate-key`), Output (`-j`, `-s`, `--show-tools`, `--show-thinking`, `--show-metadata`, `--color`), Preview (`--print-request`, `--dry-run`), Info (`-v`, `-h`).
+`--help` groups options by user intent: Conversation (`MESSAGE...`, `-c`, `--input`, `--tools`/`--no-tools`), Setup (`-f`, `-i`, `--obfuscate-key`), Output (`--format`, `-s`/`--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--color`), Preview (`--print-request`, `--dry-run`), Info (`-v`, `-h`).
 
 ### 3.2 Conflict rules and error output
 
 Conflicting combinations exit 2 without creating/modifying files, print the first error line, and add one dim hint `Try 'gish --help' for usage.` (the full help is not printed automatically).
 
-- **`--init`** cannot be combined with `--input`, `--json`, `--version`, `--obfuscate-key`, `--show-tools`, `--show-thinking`, `--show-metadata`, `--no-tools`, `--print-request`, `--dry-run`, `--stream`; `-c`, `-f`, `--color`, positional prompt args, and stdin are allowed.
-- **`--obfuscate-key`** cannot be combined with `--init`, `--version`, `--input`, `--json`, `--show-*`, `--no-tools`, positional args, `--print-request`, `--dry-run`, `--stream`; `-c`, `-f`, `--color` are allowed.
-- **`--version`** cannot be combined with `--init`, `--obfuscate-key`, `--json`, `--print-request`, `--dry-run`, `--stream`; other run options are ignored since version prints and exits.
-- **`--json`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, or streaming (`--stream` / `[output] stream = true` → `gish: streaming output cannot be combined with JSON output`).
-- **`--stream`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, `--json`, `--show-metadata`, `--print-request`, `--dry-run`, and conflicts with JSON config (`[output] format = "json"`). `--show-tools`, `--show-thinking`, `--no-tools`, `-c`, `-f`, `--color`, and input sources are allowed.
-- **`--print-request`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, `--json`, `--show-*`, `--input`, positional `MESSAGE`, `--dry-run`, `--stream`; `-c`, `-f`, `--no-tools`, `--color` are allowed.
-- **`--dry-run`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, `--json`, `--show-*`, `--print-request`, `--stream`; `-c`, `-f`, `--no-tools`, `--color`, and input sources (`--input`/positional/stdin) are allowed.
-- **`--show-metadata`** requires JSON output; plain-text output exits 2 (`--show-metadata requires JSON output (--json or [output] format = "json")`).
+Each output/tool option is a **tri-state CLI override**: when specified it overrides the config value in both directions; when omitted the config value applies.
+
+- **Contradictory pairs** (`--stream --no-stream`, `--thinking-output --no-thinking-output`, `--metadata-output --no-metadata-output`, `--tools --no-tools`) are usage errors.
+- **`--init`** cannot be combined with `--input`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; `-c`, `-f`, `--color`, positional prompt args, and stdin are allowed.
+- **`--obfuscate-key`** cannot be combined with `--init`, `--version`, `--input`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, positional args, `--print-request`, `--dry-run`; `-c`, `-f`, `--color` are allowed.
+- **`--version`** cannot be combined with `--init`, `--obfuscate-key`, `--format`, `--stream`/`--no-stream`, `--print-request`, `--dry-run`; other run options are ignored since version prints and exits.
+- **`--format`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; effective JSON output plus effective streaming (`--stream` or `[output] stream = true`) is rejected at run time (`gish: streaming output cannot be combined with JSON output`).
+- **`--stream`/`--no-stream`** conflict with `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`, and with effective JSON output (`--format json` or `[output] format = "json"`). `--tool-output`, `--thinking-output`/`--no-thinking-output`, `--tools`/`--no-tools`, `-c`, `-f`, `--color`, and input sources are allowed.
+- **`--print-request`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--input`, positional `MESSAGE`, `--dry-run`; `-c`, `-f`, `--tools`/`--no-tools`, `--color` are allowed.
+- **`--dry-run`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--print-request`; `-c`, `-f`, `--tools`/`--no-tools`, `--color`, and input sources (`--input`/positional/stdin) are allowed.
+- **`--metadata-output`** requires effective JSON output (`--format json` or `[output] format = "json"`); plain-text output exits 2 (`--metadata-output requires JSON output (--format json or [output] format = "json")`).
 - Argument-parse errors (unknown option, invalid value) also print the error line plus the same one-line hint, honoring `--color` for the error line.
 
 ## 4. Initialization: `--init`
@@ -120,7 +123,7 @@ Complete fields, template, and rules in [config.md](config.md).
   - scalar `[provider]` strings (`api_key`, `base_url`, `model`, `endpoint`) and `[runtime] shell`: an empty string parses as "not set" and keeps the lower-layer value (you cannot clear an inherited value with `""`; edit the lower layer or use `-f`);
   - booleans (`enable_tools`, `obfuscate_api_key`, `metadata`, `thinking`, `stream`, `invalid_lines`, `tool_pairing`) and `max_turns`: `false` / `0` are real values and override lower layers (`max_turns = 0` means unlimited);
   - `headers` merge per header name; passthrough keys merge per top-level key with shallow replacement (nested objects replaced wholesale); inherited map entries cannot be removed;
-  - CLI overrides: `-j` forces JSON; `--show-tools <MODE>` overrides `[output] tools`; `--color <MODE>` overrides `[output] color`; `--show-thinking`, `--show-metadata`, `-s/--stream` OR with config booleans; `-nt/--no-tools` forces `enable_tools = false` for the run.
+  - CLI overrides are tri-state and override config in both directions: `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, `--color`; contradictory pairs are usage errors.
 - Unknown config keys in `[runtime]`/`[output]`/`[repair]`, unknown sections, or invalid values exit 2; unknown `[provider]` keys are passthrough. Legacy `.gish.toml` is no longer recognized.
 
 ### 6.2 Four config tables
@@ -184,7 +187,7 @@ See [context.md](context.md) for full format and repair rules.
 - `role: "system"` after line 1 is ignored with a stderr warning (line kept); blank lines ignored.
 - Fields: `user` needs `content`; plain assistant has `content` plus optional `reasoning_content`; assistant tool calls have `content: null` + `tool_calls` (each with `id`, `type: "function"`, `function.name`, `function.arguments` string) + optional `reasoning_content`; `tool` needs `tool_call_id` and `content` (merged shell output + status line).
 - `reasoning_content` returned by the model must be saved and replayed verbatim in later requests (hard requirement for DeepSeek with `tools`, otherwise HTTP 400); during serialization missing `reasoning_content` is omitted while `content` is always present (`null` for tool calls).
-- Unknown provider fields on messages or inside `tool_calls`/`function` (e.g. Doubao `encrypted_content`) are preserved verbatim in JSONL and replayed on later requests; gish never interprets them. They also appear in `--json` output for the producing run.
+- Unknown provider fields on messages or inside `tool_calls`/`function` (e.g. Doubao `encrypted_content`) are preserved verbatim in JSONL and replayed on later requests; gish never interprets them. They also appear in JSON output for the producing run.
 
 ### 7.2 Manual management and continuations
 
@@ -262,28 +265,28 @@ No `exit_code:`/`stdout:` header lines; when output is empty only the status lin
 
 ### 10.1 stdout / stderr rules
 
-- stdout outputs only user-selected content: default is the model's final answer (plain text); with `--show-tools`/`--show-thinking`, tool commands/model-visible results/reasoning are appended in event order in real time; `--json` prints one JSON document at the end (see [json.md](json.md)).
+- stdout outputs only user-selected content: default is the model's final answer (plain text); with `--tool-output`/`--thinking-output`, tool commands/model-visible results/reasoning are appended in event order in real time; `--format json` prints one JSON document at the end (see [json.md](json.md)).
 - stderr outputs all diagnostics: errors, warnings, repair notices, status messages; in JSON mode errors also go only to stderr while stdout stays empty.
-- Plain-text output never includes metadata; `--show-metadata` works only with JSON output (otherwise exit 2: `gish: --show-metadata requires JSON output (--json or [output] format = "json")`).
+- Plain-text output never includes metadata; `--metadata-output` works only with JSON output (otherwise exit 2: `gish: --metadata-output requires JSON output (--format json or [output] format = "json")`).
 - Usage errors print the error line plus a single dim `Try 'gish --help' for usage.` hint; the full help is only printed by `-h/--help`.
 
 ### 10.2 Plain-text output controls and streaming
 
-- Default prints only the final answer; `--show-thinking` outputs `reasoning_content` (dim).
-- `--show-tools off` (default) prints no tool info; `call_only` prints tool commands (cyan, raw arguments when parsing fails); `all` additionally prints model-visible tool results (faint gray, distinct from dim reasoning; with status line/truncation marker).
+- Default prints only the final answer; `--thinking-output` outputs `reasoning_content` (dim).
+- `--tool-output off` (default) prints no tool info; `call_only` prints tool commands (cyan, raw arguments when parsing fails); `all` additionally prints model-visible tool results (faint gray, distinct from dim reasoning; with status line/truncation marker).
 - These switches only affect output, not shell execution or JSONL persistence; `reasoning_content` is always saved and replayed whether shown or not.
 - **Streaming** (`-s/--stream` or `[output] stream = true`): requires plain-text output (conflicts with JSON output, exit 2). Requests set `stream: true`; text deltas are printed as they arrive (with `thinking`, reasoning deltas print dim first and the style resets before content). Tool-call arguments are buffered until the stream ends and only the first tool call runs; intermediate `content` on a tool-call turn is printed as it arrives (unlike non-streaming, which suppresses it). No `stream_options`/usage is requested. Providers that ignore `stream` and return `application/json` are handled like a normal non-streaming reply. An interrupted stream leaves partial text on stdout, exits 1, and never appends a partial assistant message. Streaming is suppressed from the `stream_options` warning.
 
 ### 10.3 JSON output
 
-With `-j/--json` or `[output] format = "json"`, normal completion (final answer or `max_turns` reached) prints one compact JSON object:
+With `--format json` or `[output] format = "json"`, normal completion (final answer or `max_turns` reached) prints one compact JSON object:
 
 ```json
 {"messages":[{"role":"assistant","content":"final answer"}],"usage":{"prompt_tokens":100,"completion_tokens":10,"prompt_cache_hit_tokens":60,"prompt_cache_miss_tokens":40}}
 ```
 
-- `messages` contains only **model-generated messages from this run** (no system/user/history), each an OpenAI-native message object: the final assistant is always included (with `reasoning_content` when `--show-thinking`); `tools = "call_only"` adds assistant messages with `tool_calls`; `tools = "all"` also adds matching `tool` messages (model-visible truncated result); only the actually executed first tool_call is recorded. Unknown provider fields are preserved verbatim.
-- `usage` appears only with `--show-metadata` or `[output] metadata = true`; aggregates all turns that reported usage: `prompt_tokens`, `completion_tokens`, `prompt_cache_hit_tokens`, `prompt_cache_miss_tokens` (OpenAI nested `cached_tokens` maps to hit, miss computed as total prompt - hit); `null` if no usage ever received; keys omitted if never present.
+- `messages` contains only **model-generated messages from this run** (no system/user/history), each an OpenAI-native message object: the final assistant is always included (with `reasoning_content` when `--thinking-output`); `tools = "call_only"` adds assistant messages with `tool_calls`; `tools = "all"` also adds matching `tool` messages (model-visible truncated result); only the actually executed first tool_call is recorded. Unknown provider fields are preserved verbatim.
+- `usage` appears only with `--metadata-output` or `[output] metadata = true`; aggregates all turns that reported usage: `prompt_tokens`, `completion_tokens`, `prompt_cache_hit_tokens`, `prompt_cache_miss_tokens` (OpenAI nested `cached_tokens` maps to hit, miss computed as total prompt - hit); `null` if no usage ever received; keys omitted if never present.
 - No pending input outputs `{"messages":[]}` (`{"messages":[],"usage":null}` with metadata).
 - JSON stdout never contains ANSI colors; on errors no JSON is output, only stderr. JSON output never streams (see 10.2).
 
@@ -300,7 +303,7 @@ With `-j/--json` or `[output] format = "json"`, normal completion (final answer 
 |---|---|
 | 0 | Success: final text, `--init`, `--obfuscate-key`, `--version`, `--help`, `--print-request`, `--dry-run`, or no pending input |
 | 1 | Runtime error: I/O, JSONL parse failure/repair errors when repair disabled, provider parse/transport failure, stream interruption, explicit `--obfuscate-key` write failure |
-| 2 | Config/usage error: missing `api_key`/`base_url`/`model`, missing/invalid config, context file missing, multiple input sources, option conflicts/multiple prompt sources, `--init` target context exists, `--show-metadata` with plain text, JSON+streaming, invalid obfuscated key or decrypt failure |
+| 2 | Config/usage error: missing `api_key`/`base_url`/`model`, missing/invalid config, context file missing, multiple input sources, option conflicts/multiple prompt sources, `--init` target context exists, `--metadata-output` with plain text, JSON+streaming, invalid obfuscated key or decrypt failure |
 | 3 | Configured positive `max_turns` reached without final text (unlimited by default never triggers) |
 | 4 | Provider returned HTTP non-2xx (stderr includes status code and first 500 chars of body) |
 

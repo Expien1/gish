@@ -31,9 +31,9 @@ Example: user config sets `base_url` and `model`; project `gish.toml` only sets 
 
 CLI overrides (applied after config layering, run only):
 
-- `-j/--json` forces JSON output; `--show-tools <MODE>` overrides `[output] tools`; `--color <MODE>` overrides `[output] color`;
-- `--show-thinking`, `--show-metadata`, `-s/--stream` are **OR-ed** with the config booleans (CLI can turn them on, not off); `-nt/--no-tools` forces `enable_tools = false` for the run;
-- `-j` + effective `stream = true` is rejected (`streaming output cannot be combined with JSON output`), covering both `-j` with `[output] stream = true` and `--stream` with `[output] format = "json"`.
+- CLI values are **tri-state overrides**: when given they override the config value in both directions; when omitted the config value applies. `--format <text|json>` overrides `format`; `--tool-output <MODE>` overrides `tools`; `--color <MODE>` overrides `color`;
+- `--stream`/`--no-stream` overrides `stream`; `--thinking-output`/`--no-thinking-output` overrides `thinking`; `--metadata-output`/`--no-metadata-output` overrides `metadata`; `--tools`/`--no-tools` overrides `enable_tools`. Contradictory pairs on the CLI are usage errors;
+- effective JSON format combined with effective `stream = true` is rejected (`streaming output cannot be combined with JSON output`), covering `--format json` with `[output] stream = true` and `--stream` with `[output] format = "json"`; `--metadata-output` requires effective JSON output.
 
 Write-back targets:
 
@@ -70,7 +70,7 @@ enable_tools = true           # false omits tools and runs no tools (plain-text 
 
 # Output policy
 [output]
-format = "text"               # text | json (text default; -j/--json forces json)
+format = "text"               # text | json (text default; --format overrides)
 metadata = false              # JSON only: include aggregate usage (tokens/cache)
 tools = "off"                 # off | call_only | all
 thinking = false              # include model reasoning_content in output
@@ -89,13 +89,13 @@ tool_pairing = true           # drop unpaired tool / tool_calls messages and wri
 - `headers`: extra HTTP headers (inline table of string values; names must be valid HTTP tokens; values must not contain CR/LF). `Authorization` and `Content-Type` are managed by gish (`Bearer <api_key>` / `application/json`) and user values are ignored with a warning; `api_key` remains required.
 - `shell`: absolute/relative path or PATH name (supports `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash`, `pwsh`, `powershell.exe`, `cmd.exe`); unknown/missing exits 2 before startup. Detection and execution rules live in [shell.md](shell.md); write-back destination is in "Sources and layering" above.
 - `max_turns`: `0` (or omitted) = unlimited turns (default); positive integer = maximum model requests per run (including the final answer turn). Reaching the limit exits 3.
-- `enable_tools`: default `true`. When `false`, requests omit `tools`/`tool_choice`, the model only replies in plain text, and the agent loop ends after one turn; `-nt/--no-tools` overrides to `false` for one run.
+- `enable_tools`: default `true`. When `false`, requests omit `tools`/`tool_choice`, the model only replies in plain text, and the agent loop ends after one turn; CLI `--tools` / `-nt/--no-tools` overrides it in either direction for one run.
 - `obfuscate_api_key`: default `true`. When `true`, a plaintext `api_key` is obfuscated before the request and written back to the config file that supplies the key; an already-obfuscated key is always decrypted for use regardless of the switch. When `false`, no automatic write-back. See "api_key obfuscation" below.
-- `format`: `text` or `json`; CLI `-j/--json` forces json.
-- `metadata`: JSON only; if effective output is text and `--show-metadata`/`metadata = true`, gish errors before startup (exit 2).
-- `tools`: `off` (default, no tool output), `call_only` (tool call commands only), `all` (commands + model-visible tool results); no results-only mode. Applies to both plain-text and JSON output.
-- `thinking`: whether to include model `reasoning_content` in output; the final reply is always output. With streaming, reasoning deltas are printed dim before content.
-- `stream`: default `false`. When `true`, requests set `stream: true` and plain-text output is printed incrementally as SSE deltas arrive (text and, with `thinking`, reasoning). Requires text output: `stream` with JSON output (`-j` or `format = "json"`) is a usage error (exit 2). `--stream` forces it for one run. Streaming does not request `stream_options`/usage; tool calls are buffered until the stream ends and only the first tool call runs; interrupted streams report an error and never append a partial assistant message. Providers that ignore `stream` and return `application/json` are handled like a normal non-streaming reply. Caveats in [limitations.md](limitations.md).
+- `format`: `text` or `json`; CLI `--format <text|json>` overrides it in either direction.
+- `metadata`: JSON only; if effective output is text and metadata is enabled (config or `--metadata-output`), gish errors before startup (exit 2).
+- `tools`: `off` (default, no tool output), `call_only` (tool call commands only), `all` (commands + model-visible tool results); no results-only mode. Applies to both plain-text and JSON output; CLI `--tool-output <mode>` overrides it.
+- `thinking`: whether to include model `reasoning_content` in output (CLI: `--thinking-output`/`--no-thinking-output`); the final reply is always output. With streaming, reasoning deltas are printed dim before content.
+- `stream`: default `false` (CLI: `--stream`/`--no-stream`). When effective `true`, requests set `stream: true` and plain-text output is printed incrementally as SSE deltas arrive (text and, with `thinking`, reasoning). Requires text output: streaming with effective JSON output (`--format json` or `format = "json"`) is a usage error (exit 2). Streaming does not request `stream_options`/usage; tool calls are buffered until the stream ends and only the first tool call runs; interrupted streams report an error and never append a partial assistant message. Providers that ignore `stream` and return `application/json` are handled like a normal non-streaming reply. Caveats in [limitations.md](limitations.md).
 - `color`: `auto` decides per stream TTY (off for non-terminal, non-empty `NO_COLOR`, or `TERM=dumb`); `always` forces color (except JSON stdout); `never` disables. Color scheme details in [cli.md](cli.md#output-and-diagnostics).
 - `[repair] invalid_lines` / `tool_pairing`: both default `true`. With the corresponding switch off, load fails with exit 1 (message includes line numbers and `repair.<name> is false`), file stays as-is, no API request. Ignoring non-first `system` lines is not covered by repair. Full repair table in [context.md](context.md#context-auto-repair-delete-first).
 - Parser supports `[provider]`/`[runtime]`/`[output]`/`[repair]`, `#` comments, double-quoted strings (`\"` `\\` `\n` `\t` escapes), `true|false`, integers (negative allowed for passthrough), floats, single-line arrays, single-line inline tables; legacy table `[gish]` is no longer recognized. Unsupported syntax errors with a line number: single-quoted/multiline strings, dates, `nan`/`inf`, dotted keys, nested sections such as `[provider.headers]`, duplicate keys within a section. There is no JSON `null` (TOML has none).
@@ -113,7 +113,7 @@ The only typed (non-passthrough) `[provider]` keys are `api_key`, `base_url`, `e
 
 There is no typed `reasoning_effort`/`max_tokens`: they are ordinary passthrough keys sent verbatim without gish-side validation (vendor docs describe allowed values). Still gish-managed and not overridable through passthrough: `messages`, `tools`/`tool_choice` (hard-coded single `shell` tool, not parallel), `stream`, and the `Authorization`/`Content-Type` headers.
 
-Warnings are collected once per run and printed to stderr; use `--print-request` or `--dry-run` to see the exact merged endpoint, headers (masked), and body before sending. Unknown passthrough keys are sent verbatim, so a typo is silently accepted by gish (the provider may ignore it)—inspect requests with `--print-request`/`--dry-run`, or check behavior with `--show-thinking`/`-j --show-metadata`.
+Warnings are collected once per run and printed to stderr; use `--print-request` or `--dry-run` to see the exact merged endpoint, headers (masked), and body before sending. Unknown passthrough keys are sent verbatim, so a typo is silently accepted by gish (the provider may ignore it)—inspect requests with `--print-request`/`--dry-run`, or check behavior with `--thinking-output`/`--format json --metadata-output`.
 
 ## Model names and provider switches
 

@@ -158,7 +158,7 @@ impl<'a> RunOutput<'a> {
         &self.options.style
     }
 
-    /// Emit model reasoning in plain-text mode when `--show-thinking` is on.
+    /// Emit model reasoning in plain-text mode when `--thinking-output` is on.
     pub(crate) fn reasoning(&self, text: &str) {
         if !self.options.json && self.options.thinking {
             emit_stdout(&self.options.style, Some(DIM), text);

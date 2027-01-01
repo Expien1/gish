@@ -88,9 +88,9 @@ fn text_show_tools_and_thinking_is_clean_and_ordered() {
             "-c",
             ctx.to_str().unwrap(),
             "go",
-            "--show-tools",
+            "--tool-output",
             "all",
-            "--show-thinking",
+            "--thinking-output",
         ],
     );
     assert_eq!(
@@ -133,7 +133,7 @@ fn text_show_tools_and_thinking_is_clean_and_ordered() {
         &[
             "-c",
             ctx.to_str().unwrap(),
-            "--show-tools",
+            "--tool-output",
             "call_only",
             "go",
         ],
@@ -192,7 +192,10 @@ fn json_default_messages_final_only_and_no_metadata() {
         }
     });
     let (dir, ctx) = setup(&server, "jsondefault", "");
-    let out = run_gish(&dir, &["-j", "-c", ctx.to_str().unwrap(), "go"]);
+    let out = run_gish(
+        &dir,
+        &["--format", "json", "-c", ctx.to_str().unwrap(), "go"],
+    );
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -232,11 +235,12 @@ fn json_show_all_thinking_metadata_structure() {
             "-c",
             ctx.to_str().unwrap(),
             "go",
-            "-j",
-            "--show-tools",
+            "--format",
+            "json",
+            "--tool-output",
             "all",
-            "--show-thinking",
-            "--show-metadata",
+            "--thinking-output",
+            "--metadata-output",
         ],
     );
     assert_eq!(
@@ -289,8 +293,9 @@ fn json_show_all_thinking_metadata_structure() {
         &[
             "-c",
             ctx.to_str().unwrap(),
-            "-j",
-            "--show-tools",
+            "--format",
+            "json",
+            "--tool-output",
             "call_only",
             "go",
         ],
@@ -324,7 +329,14 @@ fn json_metadata_is_null_without_usage() {
     let (dir, ctx) = setup(&server, "jsonnousage", "");
     let out = run_gish(
         &dir,
-        &["-j", "--show-metadata", "-c", ctx.to_str().unwrap(), "go"],
+        &[
+            "--format",
+            "json",
+            "--metadata-output",
+            "-c",
+            ctx.to_str().unwrap(),
+            "go",
+        ],
     );
     assert_eq!(
         out.status.code(),
@@ -348,7 +360,10 @@ fn json_errors_stay_on_stderr_and_max_turns_emits_messages() {
         _ => chat_response(tool_call("m1", json!({"command": "echo hi"}), "r"), None),
     });
     let (dir, ctx) = setup(&server, "jsonhttp", "");
-    let out = run_gish(&dir, &["-j", "-c", ctx.to_str().unwrap(), "go"]);
+    let out = run_gish(
+        &dir,
+        &["--format", "json", "-c", ctx.to_str().unwrap(), "go"],
+    );
     assert_eq!(out.status.code(), Some(4));
     assert!(out.stdout.is_empty(), "errors must not write stdout");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -365,8 +380,9 @@ fn json_errors_stay_on_stderr_and_max_turns_emits_messages() {
     let out = run_gish(
         &dir,
         &[
-            "-j",
-            "--show-tools",
+            "--format",
+            "json",
+            "--tool-output",
             "all",
             "-c",
             ctx.to_str().unwrap(),
@@ -421,8 +437,9 @@ fn json_output_reasoning_replay_and_multiple_tool_calls() {
     let out = run_gish(
         &dir,
         &[
-            "-j",
-            "--show-tools",
+            "--format",
+            "json",
+            "--tool-output",
             "all",
             "-c",
             ctx.to_str().unwrap(),
@@ -506,7 +523,10 @@ fn default_max_turns_is_unlimited() {
         }
     });
     let (dir, ctx) = setup(&server, "unlimited", "");
-    let out = run_gish(&dir, &["-j", "-c", ctx.to_str().unwrap(), "go"]);
+    let out = run_gish(
+        &dir,
+        &["--format", "json", "-c", ctx.to_str().unwrap(), "go"],
+    );
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -981,9 +1001,9 @@ fn color_modes_apply_only_to_text_output() {
         &[
             "-c",
             ctx.to_str().unwrap(),
-            "--show-tools",
+            "--tool-output",
             "all",
-            "--show-thinking",
+            "--thinking-output",
             "--color",
             "always",
             "go",
@@ -1011,9 +1031,9 @@ fn color_modes_apply_only_to_text_output() {
         &[
             "-c",
             ctx.to_str().unwrap(),
-            "--show-tools",
+            "--tool-output",
             "all",
-            "--show-thinking",
+            "--thinking-output",
             "--color",
             "never",
             "go",
@@ -1032,8 +1052,9 @@ fn color_modes_apply_only_to_text_output() {
         &[
             "-c",
             ctx.to_str().unwrap(),
-            "-j",
-            "--show-tools",
+            "--format",
+            "json",
+            "--tool-output",
             "all",
             "--color",
             "always",
@@ -1310,16 +1331,16 @@ fn print_request_conflicts_are_usage_errors() {
     )
     .unwrap();
     for args in [
-        vec!["--print-request", "--json"],
+        vec!["--print-request", "--format", "json"],
         vec!["--print-request", "--init"],
         vec!["--print-request", "hello"],
-        vec!["--print-request", "--show-thinking"],
+        vec!["--print-request", "--thinking-output"],
     ] {
         let out = run_gish(&dir, &args);
         assert_eq!(out.status.code(), Some(2), "args: {args:?}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            stderr.contains("cannot be combined with --print-request"),
+            stderr.contains("cannot be combined") && stderr.contains("--print-request"),
             "{stderr}"
         );
     }
@@ -1628,7 +1649,7 @@ fn stream_text_and_reasoning_with_flag_and_config() {
         )
     });
 
-    // CLI --stream + --show-thinking + stream_options passthrough (warning suppressed).
+    // CLI --stream + --thinking-output + stream_options passthrough (warning suppressed).
     let (dir, ctx) = setup(
         &server,
         "streamtext",
@@ -1638,7 +1659,7 @@ fn stream_text_and_reasoning_with_flag_and_config() {
         &dir,
         &[
             "-s",
-            "--show-thinking",
+            "--thinking-output",
             "--color",
             "always",
             "-c",
@@ -1680,7 +1701,7 @@ fn stream_text_and_reasoning_with_flag_and_config() {
     }
     fs::remove_dir_all(dir).unwrap();
 
-    // Config-driven streaming ([output] stream = true), no --show-thinking:
+    // Config-driven streaming ([output] stream = true), no --thinking-output:
     // reasoning is not printed but is still persisted; non-stream warning fires without stream.
     let (dir, ctx) = setup(
         &server,
@@ -1742,7 +1763,7 @@ fn stream_tool_call_runs_and_continues() {
         &dir,
         &[
             "--stream",
-            "--show-tools",
+            "--tool-output",
             "all",
             "--color",
             "always",
@@ -1857,7 +1878,7 @@ fn stream_conflicts_and_preview_reflects_stream_flag() {
     let server =
         MockServer::start_sse(|_, _n, _| (200, sse_deltas(&[json!({"content": "ok"})], true)));
 
-    // CLI conflict: --stream with --json.
+    // CLI conflict: --stream with action/preview modes and JSON format.
     let dir = temp_dir("streamconflict");
     fs::write(
         dir.join("gish.jsonl"),
@@ -1865,22 +1886,29 @@ fn stream_conflicts_and_preview_reflects_stream_flag() {
     )
     .unwrap();
     for args in [
-        vec!["--stream", "--json"],
         vec!["--stream", "--init"],
         vec!["--stream", "--version"],
         vec!["--stream", "--obfuscate-key"],
         vec!["--stream", "--print-request"],
         vec!["--stream", "--dry-run"],
-        vec!["--stream", "--show-metadata"],
     ] {
         let out = run_gish(&dir, &args);
         assert_eq!(out.status.code(), Some(2), "args: {args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains("cannot be combined with --stream"),
-            "args: {args:?}, stderr: {}",
-            String::from_utf8_lossy(&out.stderr)
+            stderr.contains("cannot be combined") && stderr.contains("--stream"),
+            "args: {args:?}, stderr: {stderr}"
         );
     }
+    // --stream + JSON format is rejected at run time.
+    let out = run_gish(&dir, &["--stream", "--format", "json"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .contains("streaming output cannot be combined with JSON output"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     fs::remove_dir_all(dir).unwrap();
 
     // Config format=json + stream=true is rejected at run time.
@@ -1915,5 +1943,126 @@ fn stream_conflicts_and_preview_reflects_stream_flag() {
     let body: Value = serde_json::from_str(body_text).unwrap();
     assert_eq!(body["stream"], json!(true));
     assert!(server.requests.lock().unwrap().is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cli_flags_override_config_in_both_directions() {
+    // Config has stream/thinking/format/metadata/tools-output all turned on.
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("plain"), None));
+    let (dir, ctx) = setup(
+        &server,
+        "tristate",
+        "[output]\nstream = true\nthinking = true\ntools = \"all\"\n",
+    );
+    let out = run_gish(
+        &dir,
+        &[
+            "--no-stream",
+            "--no-thinking-output",
+            "--tool-output",
+            "off",
+            "-c",
+            ctx.to_str().unwrap(),
+            "go",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // --no-thinking-output wins over config thinking=true; --no-stream overrides stream=true.
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "plain\n");
+    {
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1["stream"], json!(false));
+    }
+    let msgs = load_messages(&ctx);
+    assert_eq!(
+        msgs.last().unwrap()["reasoning_content"],
+        json!("final thought")
+    );
+    fs::remove_dir_all(dir).unwrap();
+
+    // --format text overrides format="json"; --no-metadata-output wins over metadata=true.
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("textout"), None));
+    let (dir, ctx) = setup(
+        &server,
+        "tristatefmt",
+        "[output]\nformat = \"json\"\nmetadata = true\n",
+    );
+    let out = run_gish(
+        &dir,
+        &[
+            "--format",
+            "text",
+            "--no-metadata-output",
+            "-c",
+            ctx.to_str().unwrap(),
+            "go",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "textout\n");
+
+    let out = run_gish(
+        &dir,
+        &["--no-metadata-output", "-c", ctx.to_str().unwrap(), "go"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let obj = report.as_object().unwrap();
+    assert_eq!(obj.len(), 1, "no usage key expected: {obj:?}");
+    assert!(obj.contains_key("messages"));
+    fs::remove_dir_all(dir).unwrap();
+
+    // --tools overrides [runtime] enable_tools=false.
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("ok"), None));
+    let (dir, ctx) = setup(
+        &server,
+        "tristatetools",
+        "[runtime]\nenable_tools = false\n",
+    );
+    let out = run_gish(&dir, &["--tools", "-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    {
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].1["tools"][0]["function"]["name"],
+            json!("shell")
+        );
+    }
+    // Without --tools, config enable_tools=false omits tools.
+    let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    {
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].1.get("tools").is_none());
+    }
     fs::remove_dir_all(dir).unwrap();
 }

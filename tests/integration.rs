@@ -61,7 +61,13 @@ fn full_shell_tool_loop() {
 
     // No CLI context path: default gish.jsonl is read. Use JSON + metadata.
     let out = Command::new(env!("CARGO_BIN_EXE_gish"))
-        .args(["--json", "--show-metadata", "--show-tools", "all"])
+        .args([
+            "--format",
+            "json",
+            "--metadata-output",
+            "--tool-output",
+            "all",
+        ])
         .current_dir(&dir)
         .env_remove("DEEPSEEK_API_KEY")
         .env("XDG_CONFIG_HOME", dir.join("xdg-empty"))
