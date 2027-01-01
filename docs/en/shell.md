@@ -22,6 +22,7 @@ Each call starts a fresh process: cwd inherits gish's cwd (`cd` is not persisted
 
 - Out-of-range values (`<1` or `>3600`, including non-finite) are rejected before spawn, returning model-visible error text: `gish: timeout_s must be between 1 and 3600 seconds, got {value}; command not run`.
 - On timeout the whole process tree is killed: Unix children form their own process group (`process_group(0)`) and `kill -KILL -<pgid>` is used; Windows uses `taskkill /T /F /PID`.
+- Because Unix children are in their own process group, a terminal Ctrl+C (SIGINT) kills gish but **not** the running tool command; see [limitations.md](limitations.md#interruption-ctrlc--sigint).
 - A non-zero exit code is not a tool failure; only argument validation failures (e.g. out-of-range `timeout_s`) or spawn failures return `Err`, which the loop turns into a tool result of `gish: <reason>\n[exit: -1]`.
 
 ## Output format and truncation

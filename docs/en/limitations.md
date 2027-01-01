@@ -2,6 +2,16 @@
 
 This document lists gish's known boundaries, caveats, and notes (reference checklist); for exact contracts see the topic docs (index in [README](../../README.md#documentation-index)).
 
+## Interruption (Ctrl+C / SIGINT)
+
+gish installs **no signal handlers** (no `ctrlc`/`libc` dependency, no cleanup hooks), so Ctrl+C terminates the process immediately with the OS default action. Exit status is the shell's usual signal exit (Unix 130 = 128+SIGINT; Windows `STATUS_CONTROL_C_EXIT` / 0xC000013A); gish prints no cancellation message of its own.
+
+- **No half message is persisted**: the assistant message is appended only after a complete response; on Ctrl+C during a request (streaming or not) the current turn is not written. Previously completed turns and the user input already appended (for `--input`/positional/stdin runs) stay on disk. Re-running `gish` with no input continues from that pending user message; passing the same input again appends a duplicate user message.
+- **Non-streaming**: while waiting for the response nothing of the current turn has been printed yet (earlier turns' `--show-tools`/`--show-thinking` output stays). A context line whose append was interrupted mid-write can be left malformed; the default `[repair] invalid_lines = true` removes it on the next load (turn repair off to make it an error instead). Atomic rewrite paths (context repair, config write-back) use temp file + rename, so an interruption can leave a `.tmp` file behind but never a half-written file.
+- **Streaming**: text/reasoning deltas already printed to stdout stay there (no trailing newline is added); the stream is not finalized and no assistant message is appended. If Ctrl+C hits while reasoning is being printed with colors, the DIM ANSI sequence is never reset, so the terminal may stay dim until another command resets it (`reset`).
+- **During a shell tool call (Unix)**: gish runs each command in its own process group (`process_group(0)`) so timeouts can kill the whole tree. Terminal Ctrl+C only reaches gish's process group, so **the child command keeps running in the background** (e.g. `sleep 300` survives; a server keeps holding its port). On Windows children share the console and normally also receive Ctrl+C, though grandchildren are not guaranteed.
+- No sandbox/rollback: shell side effects already performed in earlier turns are not undone by an interruption.
+
 ## Security and trust boundaries
 
 - The model can run arbitrary shell commands, including modifying the context file itself; the system-hash check only warns on stderr at the end of a run—it does not block or restore, and there is no sandbox or approval flow.
