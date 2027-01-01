@@ -3,6 +3,7 @@
 use crate::types::{Message, ToolCall, Usage};
 
 pub mod openai_compat;
+pub mod sse;
 
 /// One chat-completions request.
 #[derive(Debug, Clone)]
