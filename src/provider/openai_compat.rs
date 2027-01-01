@@ -458,4 +458,57 @@ mod tests {
         assert_eq!(prepared.body["model"], json!("m"));
         assert_eq!(prepared.body["thinking"], json!({"type": "enabled"}));
     }
+
+    #[test]
+    fn tool_call_extra_fields_are_preserved_and_replayed() {
+        let body = r#"{
+            "choices": [{"message": {
+                "role": "assistant",
+                "content": null,
+                "reasoning_content": "call it",
+                "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "vendor_flag": {"a": 1},
+                    "function": {
+                        "name": "shell",
+                        "arguments": "{\"command\":\"ls\"}",
+                        "strict": true
+                    }
+                }]
+            }}]
+        }"#;
+        let resp = parse_response(body).unwrap();
+        let call = &resp.tool_calls[0];
+        assert_eq!(call.extra["vendor_flag"], json!({"a": 1}));
+        assert_eq!(call.function.extra["strict"], json!(true));
+        assert_eq!(call.function.name, "shell");
+        let args = parse_shell_args(&call.function.arguments).unwrap();
+        assert_eq!(args.command, "ls");
+
+        let mut msg = Message::assistant(None, None, Some(vec![call.clone()]));
+        msg.extra = resp.extra;
+        let value = serde_json::to_value(&msg).unwrap();
+        let tc = &value["tool_calls"][0];
+        assert_eq!(tc["vendor_flag"], json!({"a": 1}));
+        assert_eq!(tc["function"]["strict"], json!(true));
+        assert_eq!(tc["id"], json!("call_1"));
+
+        // Empty extras serialize without extra keys.
+        let plain = ToolCall {
+            id: "c".into(),
+            kind: "function".into(),
+            function: crate::types::FunctionCall {
+                name: "shell".into(),
+                arguments: "{}".into(),
+                extra: Map::new(),
+            },
+            extra: Map::new(),
+        };
+        let value = serde_json::to_value(&plain).unwrap();
+        let tc_keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(tc_keys, vec!["function", "id", "type"]);
+        let fn_keys: Vec<_> = value["function"].as_object().unwrap().keys().cloned().collect();
+        assert_eq!(fn_keys, vec!["arguments", "name"]);
+    }
 }

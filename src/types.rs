@@ -91,6 +91,9 @@ pub struct ToolCall {
     pub kind: String,
     /// Function name and raw JSON arguments string.
     pub function: FunctionCall,
+    /// Provider-specific fields preserved verbatim across round-trips.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 fn default_tool_type() -> String {
@@ -104,6 +107,9 @@ pub struct FunctionCall {
     pub name: String,
     /// JSON object encoded as a string, e.g. `{"command":"ls"}`.
     pub arguments: String,
+    /// Provider-specific fields preserved verbatim across round-trips.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 /// Token usage reported by the provider. Supports both DeepSeek top-level cache

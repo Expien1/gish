@@ -406,7 +406,9 @@ mod tests {
                 function: FunctionCall {
                     name: "shell".into(),
                     arguments: "{\"command\":\"ls\"}".into(),
+                    extra: Default::default(),
                 },
+                extra: Default::default(),
             }]),
         );
         append(&path, &assistant).unwrap();
@@ -549,7 +551,9 @@ mod tests {
                 function: FunctionCall {
                     name: "shell".into(),
                     arguments: "{\"command\":\"ls\"}".into(),
+                    extra: Default::default(),
                 },
+                extra: Default::default(),
             }]),
         );
         serde_json::to_string(&msg).unwrap()
@@ -643,7 +647,9 @@ mod tests {
                     function: FunctionCall {
                         name: "shell".into(),
                         arguments: "{\"command\":\"a\"}".into(),
+                        extra: Default::default(),
                     },
+                    extra: Default::default(),
                 },
                 ToolCall {
                     id: "call_b".into(),
@@ -651,7 +657,9 @@ mod tests {
                     function: FunctionCall {
                         name: "shell".into(),
                         arguments: "{\"command\":\"b\"}".into(),
+                        extra: Default::default(),
                     },
+                    extra: Default::default(),
                 },
             ]),
         );
@@ -702,7 +710,9 @@ mod tests {
                     function: FunctionCall {
                         name: "shell".into(),
                         arguments: "{\"command\":\"ls\"}".into(),
+                        extra: Default::default(),
                     },
+                    extra: Default::default(),
                 }]),
             ),
         )
