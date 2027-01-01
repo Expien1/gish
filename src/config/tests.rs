@@ -22,11 +22,9 @@ fn temp_dir(tag: &str) -> PathBuf {
 fn defaults_when_no_files() {
     let loaded = resolve_layered(None, None).unwrap();
     let cfg = loaded.config;
-    assert_eq!(cfg.provider.base_url, DEFAULT_BASE_URL);
-    assert_eq!(cfg.provider.model, DEFAULT_MODEL);
-    assert_eq!(cfg.provider.reasoning_effort, None);
+    assert_eq!(cfg.provider.base_url, "");
+    assert_eq!(cfg.provider.model, "");
     assert_eq!(cfg.provider.api_key, None);
-    assert_eq!(cfg.provider.max_tokens, None);
     assert_eq!(cfg.runtime.max_turns, None);
     assert_eq!(cfg.runtime.shell, None);
     assert_eq!(cfg.output.format, OutputFormat::Text);
@@ -44,7 +42,7 @@ fn layered_override_order() {
     let project = dir.join("project.toml");
     fs::write(
         &user,
-        "[provider]\nbase_url = \"https://user.example\"\nmodel = \"user-model\"\nreasoning_effort = \"medium\"\napi_key = \"user-key\"\nmax_tokens = 512\n[runtime]\nmax_turns = 100\nshell = \"user-shell\"\n[output]\nformat = \"json\"\nmetadata = true\ntools = \"all\"\nthinking = true\ncolor = \"always\"\n",
+        "[provider]\nbase_url = \"https://user.example\"\nmodel = \"user-model\"\napi_key = \"user-key\"\n[runtime]\nmax_turns = 100\nshell = \"user-shell\"\n[output]\nformat = \"json\"\nmetadata = true\ntools = \"all\"\nthinking = true\ncolor = \"always\"\n",
     )
     .unwrap();
     fs::write(
@@ -57,9 +55,7 @@ fn layered_override_order() {
     let cfg = loaded.config;
     assert_eq!(cfg.provider.base_url, "https://user.example");
     assert_eq!(cfg.provider.model, "project-model");
-    assert_eq!(cfg.provider.reasoning_effort.as_deref(), Some("medium"));
     assert_eq!(cfg.provider.api_key.as_deref(), Some("project-key"));
-    assert_eq!(cfg.provider.max_tokens, Some(512));
     assert_eq!(cfg.runtime.max_turns, None);
     assert_eq!(cfg.runtime.shell, Some(PathBuf::from("project-shell")));
     assert_eq!(cfg.output.format, OutputFormat::Json);
@@ -83,7 +79,7 @@ fn explicit_config_ignores_layered_lookup() {
     let loaded = resolve_explicit(&explicit).unwrap();
     assert_eq!(loaded.config.provider.model, "other-model");
     assert_eq!(loaded.config.provider.api_key.as_deref(), Some("k"));
-    assert_eq!(loaded.config.provider.base_url, DEFAULT_BASE_URL);
+    assert_eq!(loaded.config.provider.base_url, "");
     assert_eq!(loaded.source_file, Some(explicit));
 
     let missing = dir.join("missing.toml");
@@ -97,7 +93,7 @@ fn missing_file_is_silently_ignored() {
     let dir = temp_dir("missing");
     let missing = dir.join("nope.toml");
     let loaded = resolve_layered(Some(&missing), Some(&missing)).unwrap();
-    assert_eq!(loaded.config.provider.base_url, DEFAULT_BASE_URL);
+    assert_eq!(loaded.config.provider.base_url, "");
     assert_eq!(loaded.source_file, None);
     fs::remove_dir_all(dir).unwrap();
 }
@@ -112,17 +108,17 @@ fn invalid_values_and_keys_are_errors() {
     assert!(parse("[gish]\nshell = \"bash\"\n").is_err()); // legacy section removed
     assert!(parse("[other]\nmodel = \"ok\"\n").is_err());
     assert!(parse("model = \"ok\"\n").is_err());
-    assert!(parse("[provider]\nreasoning_effort = \"extreme\"\n").is_err());
     assert!(parse("[provider]\nmodel = unquoted\n").is_err());
-    assert!(parse("[provider]\nbase_url = \"\"\n").is_err());
+    // Empty required strings mean "not configured" (runtime rejects them).
+    let cfg = parse("[provider]\nbase_url = \"\"\nmodel = \"\"\n").unwrap();
+    assert_eq!(cfg.provider.base_url, None);
+    assert_eq!(cfg.provider.model, None);
     assert!(parse("[runtime]\nmax_turns = -1\n").is_err());
     assert!(parse("[runtime]\nmax_turns = \"10\"\n").is_err());
     assert!(parse("[output]\nformat = \"xml\"\n").is_err());
     assert!(parse("[output]\ntools = \"call\"\n").is_err());
     assert!(parse("[output]\nthinking = maybe\n").is_err());
     assert!(parse("[output]\ncolor = \"sometimes\"\n").is_err());
-    assert!(parse("[provider]\nmax_tokens = 0\n").is_err());
-    assert!(parse("[provider]\nmax_tokens = \"10\"\n").is_err());
     assert!(parse("just garbage\n").is_err());
     assert!(parse("[provider\nmodel = \"x\"\n").is_err());
     // Unsupported value syntax is rejected with a clear error.
@@ -317,12 +313,16 @@ fn init_template_is_validation_safe() {
     assert_eq!(cfg.output.tools, Some(ToolOutputMode::Off));
     assert_eq!(cfg.output.thinking, Some(false));
     assert_eq!(cfg.output.color, Some(ColorChoice::Auto));
-    // [provider] defaults are commented out.
+    // [provider] has active empty required fields (parse as unset).
     assert_eq!(cfg.provider.api_key, None);
     assert_eq!(cfg.provider.base_url, None);
     assert_eq!(cfg.provider.model, None);
-    assert_eq!(cfg.provider.reasoning_effort, None);
-    assert_eq!(cfg.provider.max_tokens, None);
+    assert!(text.contains("api_key = \"\""));
+    assert!(text.contains("base_url = \"\""));
+    assert!(text.contains("model = \"\""));
+    assert!(!text.contains("# api_key"));
+    assert!(!text.contains("reasoning_effort"));
+    assert!(!text.contains("max_tokens"));
 
     let cfg = parse(&init_template(None)).unwrap();
     assert_eq!(cfg.runtime.shell, None);
@@ -337,7 +337,9 @@ fn write_init_template_creates_and_never_overwrites() {
     assert!(content.contains("[provider]"));
     assert!(content.contains("[runtime]"));
     assert!(content.contains("[output]"));
-    assert!(content.contains("# api_key = \"sk-...\""));
+    assert!(content.contains("api_key = \"\""));
+    assert!(content.contains("base_url = \"\""));
+    assert!(content.contains("model = \"\""));
     assert!(content.contains("shell = \"/bin/sh\""));
     assert!(content.contains("max_turns = 0"));
     assert!(content.contains("format = \"text\""));
@@ -536,4 +538,38 @@ fn repair_switches_follow_layer_precedence() {
     assert!(!loaded.config.repair.invalid_lines);
     assert!(!loaded.config.repair.tool_pairing);
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn provider_templates_parse_and_contain_required_fields() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("templates")
+        .join("providers");
+    let mut count = 0;
+    for entry in fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+            continue;
+        }
+        count += 1;
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("# Docs: http"),
+            "{}: missing official docs URL header",
+            path.display()
+        );
+        let cfg = parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert_eq!(cfg.provider.api_key, None, "{}", path.display());
+        assert!(
+            cfg.provider.base_url.as_deref().is_some_and(|v| !v.is_empty()),
+            "{}: missing base_url",
+            path.display()
+        );
+        assert!(
+            cfg.provider.model.as_deref().is_some_and(|v| !v.is_empty()),
+            "{}: missing model",
+            path.display()
+        );
+    }
+    assert_eq!(count, 12, "expected 12 provider templates");
 }

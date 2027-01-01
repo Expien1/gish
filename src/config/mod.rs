@@ -1,7 +1,7 @@
 //! Configuration loading.
 //!
 //! Config files group keys into three TOML tables:
-//! `[provider]` (`api_key`, `base_url`, `model`, `reasoning_effort`, `max_tokens`),
+//! `[provider]` (`api_key`, `base_url`, `model`, `headers`, plus arbitrary passthrough keys),
 //! `[runtime]` (`shell`, `max_turns`, `obfuscate_api_key`, `enable_tools`),
 //! `[output]` (`format`, `metadata`, `tools`, `thinking`, `color`), and
 //! `[repair]` (`invalid_lines`, `tool_pairing`).
@@ -36,14 +36,6 @@ pub use write::{write_api_key, write_shell_setting};
 
 /// Default project config file name.
 pub const DEFAULT_CONFIG_FILE: &str = "gish.toml";
-
-/// Built-in default base URL.
-pub const DEFAULT_BASE_URL: &str = "https://api.deepseek.com";
-/// Built-in default model name.
-pub const DEFAULT_MODEL: &str = "deepseek-flash";
-
-/// Values accepted for `reasoning_effort` (all map to a real effort level on DeepSeek).
-const REASONING_EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
 /// Output format for stdout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -102,16 +94,14 @@ pub struct ProviderConfig {
     /// API key; `None` when not configured.
     pub api_key: Option<String>,
     /// Base URL of the OpenAI-compatible API, without `/chat/completions`.
+    /// Required at run time; empty means not configured (gish has no vendor defaults).
     pub base_url: String,
-    /// Model name sent in each request.
+    /// Model name sent in each request. Required at run time; empty means not configured.
     pub model: String,
-    /// Optional `reasoning_effort` passed through to the provider.
-    pub reasoning_effort: Option<String>,
-    /// Optional completion token cap sent as `max_tokens`.
-    pub max_tokens: Option<u32>,
     /// Extra HTTP headers (gish-managed names already filtered out).
     pub headers: BTreeMap<String, String>,
-    /// Provider passthrough fields merged into the request body top level.
+    /// Provider passthrough fields merged into the request body top level
+    /// (including `reasoning_effort`, `max_tokens`, `thinking`, `temperature`, ...).
     pub body_extras: Map<String, Value>,
 }
 
@@ -184,10 +174,8 @@ impl Config {
         Config {
             provider: ProviderConfig {
                 api_key: None,
-                base_url: DEFAULT_BASE_URL.into(),
-                model: DEFAULT_MODEL.into(),
-                reasoning_effort: None,
-                max_tokens: None,
+                base_url: String::new(),
+                model: String::new(),
                 headers: BTreeMap::new(),
                 body_extras: Map::new(),
             },
@@ -234,10 +222,6 @@ pub struct ProviderFile {
     pub base_url: Option<String>,
     /// `model` from the file, if present.
     pub model: Option<String>,
-    /// `reasoning_effort` from the file, if present.
-    pub reasoning_effort: Option<String>,
-    /// `max_tokens` from the file, if present.
-    pub max_tokens: Option<u32>,
     /// `headers` from the file.
     pub headers: BTreeMap<String, String>,
     /// Provider passthrough fields from the file.
@@ -351,12 +335,6 @@ fn apply(config: &mut Config, layer: FileConfig) {
     }
     if let Some(v) = p.model {
         config.provider.model = v;
-    }
-    if let Some(v) = p.reasoning_effort {
-        config.provider.reasoning_effort = Some(v);
-    }
-    if let Some(v) = p.max_tokens {
-        config.provider.max_tokens = Some(v);
     }
     // Headers and passthrough fields merge per key; higher layers replace whole values.
     config.provider.headers.extend(p.headers);

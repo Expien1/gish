@@ -108,15 +108,18 @@ fn init_defaults_to_gish_jsonl_and_refuses_overwrite() {
     assert!(cfg_text.contains("[runtime]"));
     assert!(cfg_text.contains("[output]"));
     assert!(!cfg_text.contains("[gish]"));
-    // gish's own runtime/output defaults are active; provider options are commented out.
+    // gish's own runtime/output defaults are active; [provider] has only active empty required fields.
     assert!(cfg_text.contains("max_turns = 0"));
     assert!(cfg_text.contains("format = \"text\""));
     assert!(cfg_text.contains("metadata = false"));
     assert!(cfg_text.contains("tools = \"off\""));
     assert!(cfg_text.contains("thinking = false"));
-    assert!(cfg_text.contains("# api_key = \"sk-...\""));
-    assert!(cfg_text.contains("# base_url = \"https://api.deepseek.com\""));
-    assert!(cfg_text.contains("# model = \"deepseek-flash\""));
+    assert!(cfg_text.contains("api_key = \"\""));
+    assert!(cfg_text.contains("base_url = \"\""));
+    assert!(cfg_text.contains("model = \"\""));
+    assert!(!cfg_text.contains("# api_key"));
+    assert!(!cfg_text.contains("reasoning_effort"));
+    assert!(!cfg_text.contains("max_tokens"));
     // The template embeds the auto-detected absolute shell path.
     assert!(cfg_text.contains("shell = \""), "{cfg_text}");
     assert!(!cfg_text.contains("shell = \"\""), "{cfg_text}");
@@ -722,5 +725,66 @@ fn color_always_colors_stderr_errors() {
     let out = gish(&["--color", "sometimes"], &dir);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("invalid color mode"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn missing_or_empty_base_url_and_model_exit_2() {
+    let dir = temp_dir("missing-target");
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+
+    // api_key set, base_url missing -> error before any request/append.
+    fs::write(
+        dir.join("gish.toml"),
+        "[provider]\napi_key = \"sk-test\"\nmodel = \"m\"\n",
+    )
+    .unwrap();
+    let before = fs::read_to_string(dir.join("gish.jsonl")).unwrap();
+    let out = gish(&["hello"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("base_url not set in config"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(fs::read_to_string(dir.join("gish.jsonl")).unwrap(), before);
+
+    // base_url set, model missing -> error.
+    fs::write(
+        dir.join("gish.toml"),
+        "[provider]\napi_key = \"sk-test\"\nbase_url = \"https://example.test\"\n",
+    )
+    .unwrap();
+    let out = gish(&["hello"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("model not set in config"),
+        "{}",
+        stderr(&out)
+    );
+
+    // Empty strings behave like missing (e.g. `--init` template before filling).
+    fs::write(
+        dir.join("gish.toml"),
+        "[provider]\napi_key = \"sk-test\"\nbase_url = \"\"\nmodel = \"\"\n",
+    )
+    .unwrap();
+    let out = gish(&["hello"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("base_url not set in config"),
+        "{}",
+        stderr(&out)
+    );
+
+    // --print-request reports the same missing-field errors without side effects.
+    let out = gish(&["--print-request"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("base_url not set in config"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(stdout(&out).is_empty());
     fs::remove_dir_all(dir).unwrap();
 }

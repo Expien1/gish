@@ -11,10 +11,6 @@ pub struct ChatRequest<'a> {
     pub model: &'a str,
     /// Full message history including the leading system message.
     pub messages: &'a [Message],
-    /// Optional `reasoning_effort`; omitted from the request body when `None`.
-    pub reasoning_effort: Option<&'a str>,
-    /// Optional completion token cap sent as `max_tokens`.
-    pub max_tokens: Option<u32>,
     /// Whether to advertise the hard-coded `shell` tool.
     pub enable_tools: bool,
     /// Stable shell description (executable path and family) embedded in the

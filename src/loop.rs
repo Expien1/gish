@@ -114,9 +114,7 @@ pub fn run(
         let request = ChatRequest {
             model: &config.provider.model,
             messages: &loaded.messages,
-            reasoning_effort: config.provider.reasoning_effort.as_deref(),
             enable_tools: config.runtime.enable_tools,
-            max_tokens: config.provider.max_tokens,
             shell_info: &shell_info,
             body_extras: &config.provider.body_extras,
         };

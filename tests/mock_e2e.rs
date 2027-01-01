@@ -190,7 +190,7 @@ fn setup(server: &MockServer, scenario: &str, extra: &str) -> (PathBuf, PathBuf)
     fs::write(
         dir.join("gish.toml"),
         format!(
-            "[provider]\nbase_url = \"{}/{scenario}\"\napi_key = \"mock-key\"\n{extra}",
+            "[provider]\nbase_url = \"{}/{scenario}\"\nmodel = \"mock-model\"\napi_key = \"mock-key\"\n{extra}",
             server.base_url
         ),
     )
@@ -1107,7 +1107,7 @@ fn disabled_tools_warn_when_context_has_tool_history() {
     fs::write(
         dir.join("gish.toml"),
         format!(
-            "[provider]\nbase_url = \"{}/hist\"\napi_key = \"mock-key\"\n",
+            "[provider]\nbase_url = \"{}/hist\"\nmodel = \"mock-model\"\napi_key = \"mock-key\"\n",
             server.base_url
         ),
     )
@@ -1403,7 +1403,7 @@ fn print_request_previews_without_side_effects() {
     assert!(!stdout.contains("mock-key"), "{stdout}");
     let body_text = stdout.split_once("\n\n").expect("headers/body separator").1;
     let body: Value = serde_json::from_str(body_text).unwrap();
-    assert_eq!(body["model"], json!("deepseek-flash"));
+    assert_eq!(body["model"], json!("mock-model"));
     assert_eq!(body["stream"], json!(false));
     assert_eq!(body["thinking"], json!({"type": "enabled", "clear_thinking": false}));
     assert_eq!(body["messages"].as_array().unwrap().len(), 1);
@@ -1425,7 +1425,7 @@ fn print_request_without_api_key_and_with_no_tools() {
     let (dir, ctx) = setup(&server, "printreqnokey", "");
     fs::write(
         dir.join("gish.toml"),
-        format!("[provider]\nbase_url = \"{}/printreqnokey\"\n", server.base_url),
+        format!("[provider]\nbase_url = \"{}/printreqnokey\"\nmodel = \"m\"\n", server.base_url),
     )
     .unwrap();
     let out = run_gish(

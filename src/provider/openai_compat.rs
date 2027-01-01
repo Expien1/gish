@@ -18,15 +18,7 @@ use crate::types::Message;
 const HTTP_TIMEOUT_S: u64 = 600;
 
 /// Keys gish always computes itself; passthrough must not override them.
-const GISH_OWNED_BODY_KEYS: &[&str] = &[
-    "model",
-    "messages",
-    "tools",
-    "tool_choice",
-    "stream",
-    "reasoning_effort",
-    "max_tokens",
-];
+const GISH_OWNED_BODY_KEYS: &[&str] = &["model", "messages", "tools", "tool_choice", "stream"];
 
 /// A fully assembled HTTP request (endpoint, ordered headers, JSON body).
 ///
@@ -54,12 +46,6 @@ pub fn build_request_body(request: &ChatRequest<'_>) -> Value {
         body.insert(key.clone(), value.clone());
     }
     body.insert("model".into(), Value::String(request.model.to_string()));
-    if let Some(effort) = request.reasoning_effort {
-        body.insert("reasoning_effort".into(), Value::String(effort.to_string()));
-    }
-    if let Some(max_tokens) = request.max_tokens {
-        body.insert("max_tokens".into(), Value::from(max_tokens));
-    }
     body.insert(
         "messages".into(),
         serde_json::to_value(request.messages).expect("messages are serializable"),
@@ -215,9 +201,7 @@ mod tests {
         ChatRequest {
             model: "deepseek-flash",
             messages,
-            reasoning_effort: None,
             enable_tools: true,
-            max_tokens: None,
             shell_info: "",
             body_extras: empty_extras(),
         }
@@ -336,22 +320,12 @@ mod tests {
         assert!(body.get("frequency_penalty").is_none());
         assert!(body.get("thinking").is_none());
 
-        let mut req2 = request(&msgs);
-        req2.reasoning_effort = Some("high");
-        let body2 = build_request_body(&req2);
-        assert_eq!(body2["reasoning_effort"], "high");
-        assert!(body2.get("max_tokens").is_none());
-
         let mut req_no_tools = request(&msgs);
         req_no_tools.enable_tools = false;
         let body_no_tools = build_request_body(&req_no_tools);
         assert!(body_no_tools.get("tools").is_none());
         assert!(body_no_tools.get("tool_choice").is_none());
 
-        let mut req3 = request(&msgs);
-        req3.max_tokens = Some(1024);
-        let body3 = build_request_body(&req3);
-        assert_eq!(body3["max_tokens"], 1024);
     }
 
     #[test]
@@ -380,12 +354,12 @@ mod tests {
         extras.insert("model".into(), json!("hijack"));
         extras.insert("tools".into(), json!([{"type": "function"}]));
         extras.insert("messages".into(), json!([]));
+        extras.insert("reasoning_effort".into(), json!("high"));
+        extras.insert("max_tokens".into(), json!(1024));
         let req = ChatRequest {
             model: "deepseek-flash",
             messages: &msgs,
-            reasoning_effort: Some("high"),
             enable_tools: true,
-            max_tokens: Some(1024),
             shell_info: "",
             body_extras: &extras,
         };
@@ -397,6 +371,7 @@ mod tests {
         // gish-owned fields always win.
         assert_eq!(body["stream"], json!(false));
         assert_eq!(body["model"], json!("deepseek-flash"));
+        // reasoning_effort/max_tokens are ordinary passthrough fields now.
         assert_eq!(body["reasoning_effort"], json!("high"));
         assert_eq!(body["max_tokens"], json!(1024));
         assert_eq!(body["messages"].as_array().unwrap().len(), 2);
@@ -411,17 +386,13 @@ mod tests {
         let req = ChatRequest {
             model: "m",
             messages: &msgs,
-            reasoning_effort: None,
             enable_tools: false,
-            max_tokens: None,
             shell_info: "",
             body_extras: &extras_no_tools,
         };
         let body = build_request_body(&req);
         assert!(body.get("tools").is_none());
         assert!(body.get("tool_choice").is_none());
-        assert!(body.get("reasoning_effort").is_none());
-        assert!(body.get("max_tokens").is_none());
         assert_eq!(body["thinking"], json!({"type": "disabled"}));
     }
 
@@ -466,9 +437,7 @@ mod tests {
         let req = ChatRequest {
             model: "m",
             messages: &msgs,
-            reasoning_effort: None,
             enable_tools: false,
-            max_tokens: None,
             shell_info: "",
             body_extras: &extras,
         };

@@ -3,7 +3,6 @@
 use std::path::Path;
 
 use super::parse::escape_toml_string;
-use super::{DEFAULT_BASE_URL, DEFAULT_MODEL};
 
 pub fn init_template(shell_path: Option<&str>) -> String {
     let shell_line = match shell_path {
@@ -12,43 +11,30 @@ pub fn init_template(shell_path: Option<&str>) -> String {
     };
     format!(
         r#"# gish configuration (created by `gish --init`)
+# Provider-specific optional fields (thinking switches, headers, temperature, ...)
+# are documented in templates/providers/<vendor>.toml; copy the ones you need.
 
-# Provider options: provider-side settings, not gish runtime defaults.
-# gish has built-in fallbacks for base_url/model when omitted; uncomment to override.
 [provider]
-# api_key = "sk-..."                  # required to run the agent; fill it in manually
-# base_url = "{DEFAULT_BASE_URL}"
-# model = "{DEFAULT_MODEL}"
-# reasoning_effort = "high"           # minimal|low|medium|high|xhigh|max|ultra
-# max_tokens = 4096                   # optional completion token cap
-# Any other key in [provider] is merged into the request body as-is
-# (provider-specific switches); gish ignores `messages`, `tools`, `tool_choice`,
-# and `stream`. Extra HTTP headers go in `headers`.
-# thinking = {{ type = "enabled", clear_thinking = false }}
-# enable_thinking = true
-# temperature = 0.7
-# stop = ["END"]
-# headers = {{ "X-Custom" = "value" }}
+api_key = ""                      # required: provider API key; obfuscated and written back on first run
+base_url = ""                     # required: API base URL without /chat/completions
+model = ""                        # required: model name
 
-# gish runtime defaults (explicitly filled in).
 [runtime]
 shell = {shell_line}  # shell executable; auto-detected and pinned to an absolute path
-max_turns = 0                         # max provider turns per run; 0 = unlimited
-obfuscate_api_key = true              # obfuscate a plaintext api_key and write it back
-enable_tools = true                   # false = pure text chat (no shell tool sent)
+max_turns = 0                     # max provider turns per run; 0 = unlimited
+obfuscate_api_key = true          # obfuscate a plaintext api_key and write it back on first run
+enable_tools = true               # false = plain text chat (no shell tool sent)
 
-# Output policy defaults (explicitly filled in).
 [output]
-format = "text"                       # text | json
-metadata = false                      # JSON only: include aggregate usage
-tools = "off"                         # off | call_only | all
-thinking = false                      # include model reasoning_content
-color = "auto"                        # auto | always | never
+format = "text"                   # text | json
+metadata = false                  # JSON only: include aggregate usage
+tools = "off"                     # off | call_only | all
+thinking = false                  # include model reasoning_content
+color = "auto"                    # auto | always | never
 
-# Context auto-repair (explicitly filled in).
 [repair]
-invalid_lines = true                  # delete malformed JSON lines after line 1
-tool_pairing = true                   # drop unpaired tool / tool_calls messages
+invalid_lines = true              # delete malformed JSON lines after line 1 and write back
+tool_pairing = true               # drop unpaired tool / tool_calls messages and write back
 "#
     )
 }

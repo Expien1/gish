@@ -357,6 +357,9 @@ fn run_with_new_input(
         Ok(None) => return fail(UiError::new(2, "api_key not set in config"), &output.style),
         Err(err) => return fail(err, &output.style),
     };
+    if let Err(err) = require_provider_target(loaded) {
+        return fail(err, &output.style);
+    }
     let shell = match resolve_shell_and_persist(loaded, &output.style) {
         Ok(s) => s,
         Err(err) => return fail(err, &output.style),
@@ -411,6 +414,9 @@ fn run_with_pending_input(
         Ok(None) => return fail(UiError::new(2, "api_key not set in config"), &output.style),
         Err(err) => return fail(err, &output.style),
     };
+    if let Err(err) = require_provider_target(loaded) {
+        return fail(err, &output.style);
+    }
     let shell = match resolve_shell_and_persist(loaded, &output.style) {
         Ok(s) => s,
         Err(err) => return fail(err, &output.style),
@@ -474,11 +480,25 @@ fn require_api_key(
     Ok(Some(raw.to_string()))
 }
 
+/// Require `[provider] base_url` and `model` (gish has no built-in vendor defaults).
+fn require_provider_target(loaded: &config::LoadedConfig) -> Result<(), UiError> {
+    if loaded.config.provider.base_url.trim().is_empty() {
+        return Err(UiError::new(2, "base_url not set in config"));
+    }
+    if loaded.config.provider.model.trim().is_empty() {
+        return Err(UiError::new(2, "model not set in config"));
+    }
+    Ok(())
+}
+
 /// Print the request gish would send for the current context, then exit.
 ///
 /// Read-only: no context repair writes, no shell persistence, no obfuscation
 /// write-back, no network request.
 fn print_request(context_path: &Path, loaded: &config::LoadedConfig, style: &Styler) -> ExitCode {
+    if let Err(err) = require_provider_target(loaded) {
+        return fail(err, style);
+    }
     let cfg = &loaded.config;
     let loaded_ctx = match context::load(
         context_path,
@@ -513,8 +533,6 @@ fn print_request(context_path: &Path, loaded: &config::LoadedConfig, style: &Sty
     let request = ChatRequest {
         model: &cfg.provider.model,
         messages: &loaded_ctx.messages,
-        reasoning_effort: cfg.provider.reasoning_effort.as_deref(),
-        max_tokens: cfg.provider.max_tokens,
         enable_tools: cfg.runtime.enable_tools,
         shell_info: &shell_info,
         body_extras: &cfg.provider.body_extras,

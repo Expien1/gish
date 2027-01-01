@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::style::ColorChoice;
 
-use super::{FileConfig, OutputFormat, REASONING_EFFORTS, ToolOutputMode};
+use super::{FileConfig, OutputFormat, ToolOutputMode};
 
 /// Request-body keys gish computes itself; user values are ignored with a warning.
 pub(crate) const GISH_OWNED_BODY_KEYS: &[&str] = &["messages", "tools", "tool_choice", "stream"];
@@ -182,49 +182,26 @@ fn parse_provider_key(
     line_no: usize,
 ) -> Result<(), String> {
     match key {
-        "api_key" | "base_url" | "model" | "reasoning_effort" => {
+        "api_key" | "base_url" | "model" => {
             let value = parse_string(raw_value)
                 .ok_or_else(|| format!("line {line_no}: value must be a quoted string"))?;
+            // Empty strings mean "not configured" so `--init` templates parse
+            // before the user fills them in; runtime checks reject missing values.
             match key {
                 "base_url" => {
-                    if value.is_empty() {
-                        return Err(format!("line {line_no}: base_url must not be empty"));
-                    }
-                    cfg.provider.base_url = Some(value);
+                    cfg.provider.base_url = (!value.is_empty()).then_some(value);
                 }
                 "model" => {
-                    if value.is_empty() {
-                        return Err(format!("line {line_no}: model must not be empty"));
-                    }
-                    cfg.provider.model = Some(value);
+                    cfg.provider.model = (!value.is_empty()).then_some(value);
                 }
-                "reasoning_effort" => {
-                    if !REASONING_EFFORTS.contains(&value.as_str()) {
-                        return Err(format!(
-                            "line {line_no}: invalid reasoning_effort `{value}` (expected one of: {})",
-                            REASONING_EFFORTS.join(", ")
-                        ));
-                    }
-                    cfg.provider.reasoning_effort = Some(value);
-                }
-                "api_key" => {
+                _ => {
                     cfg.provider.api_key = if value.trim().is_empty() {
                         None
                     } else {
                         Some(value)
                     };
                 }
-                _ => unreachable!(),
             }
-        }
-        "max_tokens" => {
-            let value: u32 = raw_value
-                .parse()
-                .map_err(|_| format!("line {line_no}: max_tokens must be a positive integer"))?;
-            if value == 0 {
-                return Err(format!("line {line_no}: max_tokens must be >= 1"));
-            }
-            cfg.provider.max_tokens = Some(value);
         }
         "headers" => {
             let value = parse_value(raw_value, line_no)?;
