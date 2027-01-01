@@ -1597,7 +1597,7 @@ fn stream_text_and_reasoning_with_flag_and_config() {
     let out = run_gish(
         &dir,
         &[
-            "--stream",
+            "-s",
             "--show-thinking",
             "-c",
             ctx.to_str().unwrap(),

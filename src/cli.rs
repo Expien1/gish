@@ -49,7 +49,7 @@ pub(crate) struct Args {
     #[argh(switch)]
     pub(crate) dry_run: bool,
     /// stream plain-text output incrementally (not with JSON output)
-    #[argh(switch)]
+    #[argh(switch, short = 's')]
     pub(crate) stream: bool,
     /// disable shell tool calls (pure text chat)
     #[argh(switch)]
@@ -124,28 +124,28 @@ Usage:
   gish [OPTIONS] [MESSAGE...]
   gish --init [OPTIONS] [PROMPT...]
 
-Input:
+Conversation:
   MESSAGE...                Text or existing file path; with --init, the system prompt
-  --input <TEXT|PATH>       Same as MESSAGE...
-
-Files:
   -c, --context <PATH>      JSONL conversation file (default: gish.jsonl)
+  --input <TEXT|PATH>       Same as MESSAGE...
+  -nt, --no-tools           Disable shell tool calls (pure text chat)
+
+Setup:
   -f, --config <PATH>       TOML config file (default: nearest gish.toml)
   -i, --init                Create context and config templates from PROMPT/stdin; exit
   --obfuscate-key           Obfuscate plaintext api_key in its config file; exit
 
-Tools:
-  -nt, --no-tools           Disable shell tool calls (pure text chat)
-
 Output:
   -j, --json                Print one JSON object instead of text
+  -s, --stream              Stream plain-text output incrementally (not with JSON)
   --show-tools <MODE>       Tool output: off (default), call_only, all
   --show-thinking           Include model reasoning in output
   --show-metadata           Include aggregate usage in JSON output only
-  --print-request           Print the request that would be sent and exit (no network)
-  --dry-run                 Print the first request including pending input; no writes/network
-  --stream                  Stream plain-text output incrementally (not with JSON)
   --color <MODE>            Color: auto (default), always, never
+
+Preview:
+  --print-request           Print the request that would be sent and exit (no network)
+  --dry-run                 Print the first request incl. input; no writes/network
 
 Info:
   -v, --version             Print version; exit

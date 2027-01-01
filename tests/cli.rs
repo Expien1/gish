@@ -47,14 +47,20 @@ fn help_via_h_and_long_flag() {
         assert!(text.contains("--color"), "{text}");
         assert!(text.contains("--print-request"), "{text}");
         assert!(!text.contains("-t, --show-tools"), "{text}");
+        assert!(!text.contains("Input:"), "{text}");
+        assert!(!text.contains("Files:"), "{text}");
+        assert!(!text.contains("Tools:"), "{text}");
         assert!(!text.contains("-T, --show-thinking"), "{text}");
         assert!(!text.contains("-m, --show-metadata"), "{text}");
         assert!(!text.contains("Examples:"), "{text}");
         assert!(text.contains("Unix-philosophy agent harness"), "{text}");
-        assert!(text.contains("Input:"), "{text}");
-        assert!(text.contains("Files:"), "{text}");
-        assert!(text.contains("Tools:"), "{text}");
+        assert!(text.contains("Conversation:"), "{text}");
+        assert!(text.contains("Setup:"), "{text}");
         assert!(text.contains("Output:"), "{text}");
+        assert!(text.contains("Preview:"), "{text}");
+        assert!(text.contains("--show-tools <MODE>"), "{text}");
+        assert!(text.contains("-s, --stream"), "{text}");
+        assert!(text.contains("-nt, --no-tools"), "{text}");
         assert!(text.contains("Info:"), "{text}");
     }
     fs::remove_dir_all(dir).unwrap();
