@@ -10,7 +10,8 @@ src/
                            --print-request handling, key/shell resolution, exit codes
   cli.rs                   Args, help text, conflict rules, UiError
   input.rs                 Input gathering (--input / positional / stdin), BOM stripping
-  output.rs                JSON output formatting, --print-request preview, header masking
+  output.rs                output sink (OutputOptions, JsonCollector, RunOutput, emit_stdout),
+                           JSON output formatting, --print-request preview, header masking
   config/
     mod.rs                 Config types, defaults, layered resolve, apply, provider warnings
     parse.rs               Hand-written TOML-subset parser (typed fields, passthrough values, headers)
@@ -27,7 +28,7 @@ src/
     mod.rs                 Provider trait with ChatRequest/ChatResponse/ProviderError
     openai_compat.rs       Request assembly (passthrough + typed + gish-owned), PreparedRequest,
                            response parsing with unknown-field preservation, HTTP transport
-  loop.rs                  Agent loop; the only module that calls both provider and shell
+  loop.rs                  Agent loop; emits events to RunOutput; only module calling provider + shell
   types.rs                 Message (with passthrough `extra`), ToolCall, FunctionCall, Usage
   style.rs                 optional ANSI styling
 ```
@@ -36,10 +37,10 @@ Dependency direction (one-way, acyclic):
 
 ```text
 main -> {cli, input, output, config, context, provider, secret, loop, shell, style, tools, types}
-loop -> {config, context, provider, shell, style, tools, types}
+loop -> {config, context, output, provider, shell, style, tools, types}
 provider -> {tools, types}
 input -> {cli, context}
-output -> {loop, provider}
+output -> {config, provider, style, types}
 cli -> {config, style}
 shell -> (std only)         (no HTTP / JSON / CLI / types dependency; independently testable)
 context -> types
@@ -77,6 +78,7 @@ main: stdout outputs only user-selected content; stderr outputs all diagnostics;
 - Reload JSONL from disk every turn: exercises the `reasoning_content`/`tool_calls` round-trip for real on every turn and stays in sync with manual edits; repair rules in [context.md](context.md#context-auto-repair-delete-first).
 - `shell.rs` depends only on the standard library, so timeout, truncation, and process-tree cleanup are independently testable.
 - No TOML crate: the hand-written parser supports a small subset (four tables + one-line strings/booleans/numbers/arrays/inline tables), smaller and predictable.
+- The agent loop reports events to `RunOutput` (plain-text printing + JSON collection live in `output.rs`), so output modes and future streaming do not add branches to `loop.rs`.
 - Request assembly is pure and single-sourced: `build_request_body` (extras -> typed -> gish-owned) and `OpenAiCompat::prepare` (endpoint + ordered headers + body) are shared by the real send path and `--print-request`, so the preview cannot drift from what is sent.
 - Config validation/warnings are pure functions over the merged config (`filter_managed_headers`, `provider_warnings`), collected once in `LoadedConfig::warnings` and printed by `main`.
 - Appending uses `OpenOptions::append + sync_all` to avoid Windows rename file-lock issues.

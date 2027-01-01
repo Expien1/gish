@@ -19,14 +19,16 @@ use std::process::ExitCode;
 
 use argh::FromArgs;
 
-use crate::agent_loop::{JsonCollector, OutputOptions};
+use crate::agent_loop::Outcome;
 use crate::cli::{
     Args, DEFAULT_CONTEXT_FILE, UiError, eprint_help, init_conflict, obfuscate_conflict,
     prescan_color_choice, print_help, print_request_conflict,
 };
 use crate::config::{ColorChoice, Config, OutputFormat};
 use crate::input::{gather_init_prompt, gather_input};
-use crate::output::{print_json_output, print_prepared_request};
+use crate::output::{
+    JsonCollector, OutputOptions, RunOutput, print_json_output, print_prepared_request,
+};
 use crate::provider::ProviderError;
 use crate::provider::ChatRequest;
 use crate::provider::openai_compat::OpenAiCompat;
@@ -564,13 +566,12 @@ fn run_agent(
         .with_headers(cfg.provider.headers.clone())
         .with_endpoint(cfg.provider.endpoint.clone());
     let mut collector = JsonCollector::default();
-    let collector_opt = if output.json {
-        Some(&mut collector)
-    } else {
-        None
+    let result = {
+        let mut sink = RunOutput::new(output, if output.json { Some(&mut collector) } else { None });
+        agent_loop::run(&provider, context_path, cfg, shell, &mut sink)
     };
-    match agent_loop::run(&provider, context_path, cfg, shell, output, collector_opt) {
-        Ok(agent_loop::Outcome::Final(text)) => {
+    match result {
+        Ok(Outcome::Final(text)) => {
             if output.json {
                 print_json_output(&collector, metadata);
             } else {
@@ -581,7 +582,7 @@ fn run_agent(
             }
             ExitCode::SUCCESS
         }
-        Ok(agent_loop::Outcome::MaxTurns) => {
+        Ok(Outcome::MaxTurns) => {
             if output.json {
                 print_json_output(&collector, metadata);
             }
