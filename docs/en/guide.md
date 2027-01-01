@@ -1,6 +1,6 @@
 # gish User Guide
 
-A complete tutorial for users: covers every command and option, input modes, initialization, configuration, context files, the shell tool, output modes, and exit codes. For exact contracts see [cli.md](cli.md), [config.md](config.md), [context.md](context.md), [shell.md](shell.md), [json.md](json.md).
+A complete tutorial: this document is enough to learn how to use gish. For exact contracts and edge rules, the topic documents are [cli.md](cli.md), [config.md](config.md), [context.md](context.md), [shell.md](shell.md), and [json.md](json.md); limitations and caveats are listed in [limitations.md](limitations.md).
 
 ## 1. Mental model
 
@@ -16,7 +16,7 @@ gish.jsonl ──► read the whole file as conversation history
 
 - The only persistent state is the context JSONL file (default `gish.jsonl`, `-c/--context` changes it); one context file equals one session/agent, editable anytime, deletable, backup-able, with no hidden state.
 - The model has only the `shell` tool; its definition is hard-coded in the binary, so editing JSONL cannot change the model's capability boundary.
-- stdout prints only user-selected content; stderr prints all diagnostics.
+- stdout prints only user-selected content; stderr prints all diagnostics (errors, warnings, notices, hints).
 
 ## 2. Installation
 
@@ -46,30 +46,38 @@ gish --help
 | `--obfuscate-key` | none | Only obfuscate a plaintext `api_key` in config and write back to its source file, then exit |
 | `--version` | `-v` | Print version and exit |
 | `--json` | `-j` | Set output format to JSON (equals `[output] format = "json"`) |
+| `--stream` | `-s` | Stream plain-text output incrementally (conflicts with JSON output) |
 | `--show-tools <mode>` | none | `off` (default) / `call_only` / `all`; overrides `[output] tools` |
 | `--show-thinking` | none | Include model `reasoning_content` in output |
 | `--show-metadata` | none | JSON only: include aggregate `usage`; errors with exit 2 under plain text |
+| `--print-request` | none | Print the request gish would send for the current context and exit; read-only, no network |
+| `--dry-run` | none | Simulate the first request **including this run's input** and print it; no writes, no network |
 | `--no-tools` | `-nt` | Disable the shell tool, degrading to plain-text chat; overrides `[runtime] enable_tools` |
 | `--color <mode>` | none | `auto` (default) / `always` / `never` |
-| `--help` | `-h` | Print help and exit |
+| `--help` | `-h` | Print the full help and exit |
 | `MESSAGE...` | — | Positional input, same as `--input`; with `--init`, system prompt text or file |
 
 Options may appear before or after the message; use `--` to end option parsing when the message starts with `-`.
 
-### 3.2 Action options and conflicts
+`--help` groups options by user intent: Conversation (`MESSAGE...`, `-c`, `--input`, `-nt`), Setup (`-f`, `-i`, `--obfuscate-key`), Output (`-j`, `-s`, `--show-tools`, `--show-thinking`, `--show-metadata`, `--color`), Preview (`--print-request`, `--dry-run`), Info (`-v`, `-h`).
 
-These are mutually exclusive action modes; conflicts exit 2 without creating/modifying files:
+### 3.2 Conflict rules and error output
 
-- **`--json`** cannot be combined with `--init`, `--version`, `--obfuscate-key`.
-- **`--init`** cannot be combined with `--input`, `--json`, `--version`, `--obfuscate-key`, `--show-tools`, `--show-thinking`, `--show-metadata`, `--no-tools`; `-c`, `-f`, `--color`, positional args, and stdin are allowed.
-- **`--obfuscate-key`** cannot be combined with `--init`, `--version`, `--input`, `--json`, `--show-*`, `--no-tools`, positional args; `-f`, `-c`, `--color` are allowed.
-- **`--version`** conflicts with `--init`/`--obfuscate-key`/`--json` (other runtime options are ignored since version prints and exits).
+Conflicting combinations exit 2 without creating/modifying files, print the first error line, and add one dim hint `Try 'gish --help' for usage.` (the full help is not printed automatically).
 
-Error messages use `gish: <option> cannot be combined with --<action>` or `--json cannot be combined with --init, --version, or --obfuscate-key`.
+- **`--init`** cannot be combined with `--input`, `--json`, `--version`, `--obfuscate-key`, `--show-tools`, `--show-thinking`, `--show-metadata`, `--no-tools`, `--print-request`, `--dry-run`, `--stream`; `-c`, `-f`, `--color`, positional prompt args, and stdin are allowed.
+- **`--obfuscate-key`** cannot be combined with `--init`, `--version`, `--input`, `--json`, `--show-*`, `--no-tools`, positional args, `--print-request`, `--dry-run`, `--stream`; `-c`, `-f`, `--color` are allowed.
+- **`--version`** cannot be combined with `--init`, `--obfuscate-key`, `--json`, `--print-request`, `--dry-run`, `--stream`; other run options are ignored since version prints and exits.
+- **`--json`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, or streaming (`--stream` / `[output] stream = true` → `gish: streaming output cannot be combined with JSON output`).
+- **`--stream`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, `--json`, `--show-metadata`, `--print-request`, `--dry-run`, and conflicts with JSON config (`[output] format = "json"`). `--show-tools`, `--show-thinking`, `--no-tools`, `-c`, `-f`, `--color`, and input sources are allowed.
+- **`--print-request`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, `--json`, `--show-*`, `--input`, positional `MESSAGE`, `--dry-run`, `--stream`; `-c`, `-f`, `--no-tools`, `--color` are allowed.
+- **`--dry-run`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, `--json`, `--show-*`, `--print-request`, `--stream`; `-c`, `-f`, `--no-tools`, `--color`, and input sources (`--input`/positional/stdin) are allowed.
+- **`--show-metadata`** requires JSON output; plain-text output exits 2 (`--show-metadata requires JSON output (--json or [output] format = "json")`).
+- Argument-parse errors (unknown option, invalid value) also print the error line plus the same one-line hint, honoring `--color` for the error line.
 
 ## 4. Initialization: `--init`
 
-`gish --init` creates the context file (default `gish.jsonl`, `-c` changes it) and a config template (default `gish.toml`, `-f` changes it); stdout is empty, stderr prints creation results and next steps:
+`gish --init` creates the context file (default `gish.jsonl`, `-c` changes it) and a config template (default `gish.toml`, `-f` changes it); stdout is empty, stderr prints creation results and next steps ending with `(see \`gish --help\`)`:
 
 - Context exists: exit 2, no overwrite.
 - Config template exists: keep the original file, print a yellow warning, exit 0, and still print next-step hints.
@@ -78,7 +86,10 @@ Error messages use `gish: <option> cannot be combined with --<action>` or `--jso
   2. Piped stdin: `echo "You are ..." | gish --init` (empty stdin does not count).
   3. Neither provided: use the built-in tool-agnostic minimal default prompt.
 - Both positional args and stdin: exit 2, no files created.
-- The generated context contains only one system message, freely editable; the config template explicitly lists all defaults for `[runtime]`/`[output]`/`[repair]`, has only the required empty `[provider]` fields (`api_key`, `base_url`, `model`), and fills in the auto-detected absolute shell path. Provider-specific optional fields: see `templates/providers/`.
+- The generated context contains only one system message, freely editable. The config template:
+  - `[provider]` contains only the three required fields, active and empty: `api_key = ""`, `base_url = ""`, `model = ""` (fill them in before running; empty values count as unset, so the template parses but a run exits 2 until `base_url`/`model` are set);
+  - `[runtime]`, `[output]`, `[repair]` explicitly list gish's defaults with trailing explanations, including `stream = false`, and the auto-detected absolute `shell` path;
+  - provider-specific optional fields are not in the template; copy them from `templates/providers/<vendor>.toml` (each file links its official docs and a verified date) or run `gish -f templates/providers/<vendor>.toml`.
 
 ## 5. Input modes (running tasks)
 
@@ -95,15 +106,21 @@ Providing multiple sources (e.g. positional + stdin, `--input` + positional) exi
 - Recognized input is wrapped as `{"role":"user","content":"..."}` and **appended** (not replaced) to the context file, then gish runs.
 - With none of the three sources: if the last JSONL line is `role: "user"`, run it as pending input; otherwise print `gish: no pending user input...` on stderr and exit 0 (plain-text stdout empty; JSON outputs `{"messages":[]}`, with metadata `{"messages":[],"usage":null}`). This path does not require `api_key`.
 - To send literal text identical to an existing filename in the cwd, use piped stdin or append a JSONL line manually.
+- Ordering note: for explicit input, gish checks `api_key` and `base_url`/`model` **before** appending the user line (a failing check leaves the file untouched); the pending-input path loads the context first (and may repair it), then checks them.
 
-## 6. Configuration and API Key
+## 6. Configuration and API key
 
 Complete fields, template, and rules in [config.md](config.md).
 
 ### 6.1 Lookup and layering
 
 - With `-f/--config <path>`: built-in defaults + that file; the file must exist and be valid, and no default config is read.
-- Without `-f`, overlay low to high: built-in defaults → user `$XDG_CONFIG_HOME/gish/config.toml` (else `~/.config/gish/config.toml`; Windows falls back to `%USERPROFILE%\.config\gish\config.toml`) → project `gish.toml` (walk up from cwd to a directory containing `.git` or the filesystem root). Fields override layer by layer; missing files are ignored silently.
+- Without `-f`, overlay low to high: built-in defaults (runtime/output/repair only; no vendor defaults for `base_url`/`model`) → user `$XDG_CONFIG_HOME/gish/config.toml` (else `~/.config/gish/config.toml`; Windows falls back to `%USERPROFILE%\.config\gish\config.toml`) → project `gish.toml` (walk up from cwd to a directory containing `.git` or the filesystem root). Missing files are ignored silently.
+- **Every key is inherited and overridden independently**; a higher layer changes only the keys it sets. There is no whole-table replacement. Key points:
+  - scalar `[provider]` strings (`api_key`, `base_url`, `model`, `endpoint`) and `[runtime] shell`: an empty string parses as "not set" and keeps the lower-layer value (you cannot clear an inherited value with `""`; edit the lower layer or use `-f`);
+  - booleans (`enable_tools`, `obfuscate_api_key`, `metadata`, `thinking`, `stream`, `invalid_lines`, `tool_pairing`) and `max_turns`: `false` / `0` are real values and override lower layers (`max_turns = 0` means unlimited);
+  - `headers` merge per header name; passthrough keys merge per top-level key with shallow replacement (nested objects replaced wholesale); inherited map entries cannot be removed;
+  - CLI overrides: `-j` forces JSON; `--show-tools <MODE>` overrides `[output] tools`; `--color <MODE>` overrides `[output] color`; `--show-thinking`, `--show-metadata`, `-s/--stream` OR with config booleans; `-nt/--no-tools` forces `enable_tools = false` for the run.
 - Unknown config keys in `[runtime]`/`[output]`/`[repair]`, unknown sections, or invalid values exit 2; unknown `[provider]` keys are passthrough. Legacy `.gish.toml` is no longer recognized.
 
 ### 6.2 Four config tables
@@ -114,8 +131,9 @@ api_key = "sk-..."          # required; missing/empty -> exit 2; may be stored a
 base_url = "https://api.deepseek.com"   # required unless endpoint is set; API base URL
 model = "deepseek-flash"    # required; model name (no built-in vendor defaults)
 # endpoint = "https://host/v1/chat/completions"   # optional full URL override (wins over base_url)
-# Optional provider fields (reasoning_effort, max_tokens, thinking, enable_thinking,
-# temperature, headers, ...) are passthrough keys; see templates/providers/<vendor>.toml.
+# Any other [provider] key is passed through into the request body as-is
+# (e.g. reasoning_effort = "high", max_tokens = 4096, thinking = { type = "enabled" },
+#  enable_thinking = true, temperature = 0.7); extra headers via headers = { "X-Custom" = "value" }.
 
 [runtime]
 shell = "C:\\...\\powershell.exe"  # optional: path or PATH name; auto-detected and written back if unset
@@ -136,12 +154,14 @@ invalid_lines = true        # delete malformed JSON lines after line 1 and write
 tool_pairing = true         # drop unpaired tool / tool_calls messages and write back
 ```
 
-- `shell`: absolute/relative path or PATH name; supports bash/zsh/sh/dash/ksh/fish/ash (`-c`), pwsh, powershell (5.1 UTF-8 layer), cmd; unknown/missing exits 2. When a config file source exists, the resolved absolute path is written back to `[runtime] shell` of the effective config file (other lines/comments preserved, only that line changes) and future runs skip detection; the tool description shows `Current shell: <path> (<type>).`.
-- `max_turns`: reaching a positive limit stops requesting and exits 3 (see section 9).
+- `api_key` / `base_url` / `model`: read from config only; `api_key` has **no environment variable** fallback, no `--api-key`, and is never written to stdout/JSONL/logs. Missing `api_key` exits 2 (`api_key not set in config`); missing `base_url` (unless `endpoint` is set) or `model` exits 2 (`base_url not set in config` / `model not set in config`) when a run would send a request; no-pending-input still exits 0 without requiring them.
+- `endpoint`: optional full chat-completions URL, wins over `base_url`. Otherwise the URL is `{base_url}/chat/completions`; a query string on `base_url` is preserved (`https://host/v1?api-version=1` → `https://host/v1/chat/completions?api-version=1`).
+- `shell`: absolute/relative path or PATH name; supports bash/zsh/sh/dash/ksh/fish/ash (`-c`), pwsh, powershell (5.1 UTF-8 layer), cmd; unknown/missing exits 2. When a config file source exists, the resolved absolute path is written back to `[runtime] shell` of the highest-priority existing config file (project over user, or the `--config` file; other lines/comments preserved) and future runs skip detection; the tool description shows `Current shell: <path> (<type>).`.
+- `max_turns`: reaching a positive limit stops requesting and exits 3 (see section 10.5).
 - `enable_tools = false` equals `-nt/--no-tools` (overrides to false for this run only).
-- `[output]` fields merge with CLI: `-j` forces json; explicit `--show-tools` overrides config; `--show-thinking`/`--show-metadata` OR with config booleans.
-- Model names: no defaults; set `model` from the vendor docs. `reasoning_effort` is a passthrough field sent verbatim when present and omitted when absent (vendors map values themselves, e.g. DeepSeek `minimal→low`, `medium→high`, `ultra→max`). Vendor fragments with official docs links live in `templates/providers/`.
-- Constants not in config: `DEFAULT_TIMEOUT_S=600`, `MAX_TIMEOUT_S=3600`, `OUTPUT_MAX_CHARS=100_000`, provider global HTTP timeout 600s, tool schema. Common optional request fields (`temperature`, `top_p`, `reasoning_effort`, `max_tokens`, `thinking`, ...) are passthrough keys; gish sends only what is configured.
+- Provider passthrough: any unrecognized `[provider]` key is sent verbatim at the top level of the request body; gish-owned keys written by the user (`messages`, `tools`, `tool_choice`, `stream`) are ignored with a warning; `stream_options` is passed through with a warning when not streaming (the warning is suppressed when streaming is enabled). `headers = { "X-Custom" = "value" }` adds HTTP headers; `Authorization`/`Content-Type` are managed by gish and user values are ignored with a warning. There is no JSON `null`/deletion syntax, and the config parser supports a TOML subset (one-line strings/booleans/numbers/arrays/inline tables; no single-quoted/multiline strings, dates, `nan`/`inf`, dotted keys, nested sections, duplicate keys).
+- Model names: no defaults; set `model` from the vendor docs. `reasoning_effort`, `max_tokens`, `thinking`, `enable_thinking`, `temperature`, etc. are ordinary passthrough fields sent verbatim when present and omitted when absent (vendors map values themselves, e.g. DeepSeek `minimal→low`, `medium→high`, `ultra→max`). Start from `templates/providers/<vendor>.toml`.
+- Constants not in config: `DEFAULT_TIMEOUT_S=600`, `MAX_TIMEOUT_S=3600`, `OUTPUT_MAX_CHARS=100_000`, provider global HTTP timeout 600s, tool schema.
 
 ### 6.3 API Key and obfuscation
 
@@ -164,6 +184,7 @@ See [context.md](context.md) for full format and repair rules.
 - `role: "system"` after line 1 is ignored with a stderr warning (line kept); blank lines ignored.
 - Fields: `user` needs `content`; plain assistant has `content` plus optional `reasoning_content`; assistant tool calls have `content: null` + `tool_calls` (each with `id`, `type: "function"`, `function.name`, `function.arguments` string) + optional `reasoning_content`; `tool` needs `tool_call_id` and `content` (merged shell output + status line).
 - `reasoning_content` returned by the model must be saved and replayed verbatim in later requests (hard requirement for DeepSeek with `tools`, otherwise HTTP 400); during serialization missing `reasoning_content` is omitted while `content` is always present (`null` for tool calls).
+- Unknown provider fields on messages or inside `tool_calls`/`function` (e.g. Doubao `encrypted_content`) are preserved verbatim in JSONL and replayed on later requests; gish never interprets them. They also appear in `--json` output for the producing run.
 
 ### 7.2 Manual management and continuations
 
@@ -190,11 +211,20 @@ On load (at run start and every loop reload), deterministic repairs run by defau
 - `tool_pairing = false`: any pairing problem is not deleted; list all offending lines and exit 1, file untouched, no API request.
 - Ignoring non-first `system` lines is not part of repair switches; repair is idempotent.
 
-## 8. Shell tool and loop
+## 8. Preview: `--print-request` and `--dry-run`
+
+Both print the same format to stdout and exit 0: `POST <url>`, headers with secrets masked (`Authorization: Bearer ***`, or `Bearer <unset>` when no key is set), a blank line, then a pretty JSON body. Both are useful to verify config merging before spending tokens; neither sends a network request.
+
+- **`--print-request`**: previews the request for the **current context file as-is**. It does not accept input (`--input`/`MESSAGE` conflict), loads the context with repair disabled (so a context that needs repair errors with exit 1), does not write anything, does not persist shell/api_key. Missing `base_url`/`model` still error like a real run; unset `api_key` is allowed. Allowed with `-c`, `-f`, `--no-tools`, `--color`.
+- **`--dry-run`**: simulates the **first request of a run, including this run's input** (`--input`/positional/stdin, same source rules; multiple sources exit 2). It applies `[repair]` repairs in memory only (warnings printed, file never modified), appends the input to the previewed `messages` in memory only, never persists shell or obfuscates `api_key`, allows an unset `api_key`, and never sends a request. With no input: if the last line is `user` it previews that pending input; otherwise prints the no-pending-input notice and exits 0. `[output]` settings are ignored for the preview; only the first turn is shown (later turns depend on model replies). Allowed with `-c`, `-f`, `--no-tools`, `--color`, and input sources.
+
+Both reflect `[output] stream` in the previewed `stream` field (`--stream` cannot be combined with either).
+
+## 9. Shell tool and loop
 
 Full contract in [shell.md](shell.md).
 
-### 8.1 Tool parameters and behavior
+### 9.1 Tool parameters and behavior
 
 - Only tool `shell`: `command` (required string) + optional `timeout_s` (seconds, 1..=3600; default 600). Out-of-range (<1, >3600, non-finite) is rejected without running, returning tool result `gish: timeout_s must be between 1 and 3600 seconds, got {value}; command not run`.
 - Each call is a fresh process: cwd inherits gish's cwd (`cd` not persisted), env inherited, stdin points to the null device; stdout and stderr are merged.
@@ -212,36 +242,39 @@ Full contract in [shell.md](shell.md).
 
 No `exit_code:`/`stdout:` header lines; when output is empty only the status line remains. Tool-level errors are uniformly `gish: <reason>\n[exit: -1]`.
 
-### 8.2 Shell resolution
+### 9.2 Shell resolution
 
 - Supported: bash/zsh/sh/dash/ksh/fish/ash (`<shell> -c <command>`), pwsh (`-NoLogo -NoProfile -NonInteractive -Command`), PowerShell 5.1 (same args + UTF-8/exit-code layer, command via `GISH_SHELL_COMMAND` + `Invoke-Expression`), cmd.exe (`/D /C`).
 - When `[runtime] shell` is unset, auto-detect: Unix `$SHELL` (fallback PATH `bash`); Windows `pwsh` → `powershell.exe` → system-directory PowerShell.
 - Unknown or nonexistent shell exits 2 before startup; the resolved path is written back to the effective config file (when a config file source exists).
 
-### 8.3 Loop behavior
+### 9.3 Loop behavior
 
-- Each turn reloads JSONL from disk and calls `POST {base_url}/chat/completions` with `tools=[shell]`, `tool_choice="auto"`, `stream: false`, `model`, `messages`, plus any configured passthrough fields (e.g. `reasoning_effort`, `max_tokens`, `thinking`, `temperature`).
-- Plain-text reply: append `{"role":"assistant","content":...,"reasoning_content":...}` and finish.
+- Each turn reloads JSONL from disk and calls `POST {url}/chat/completions` (or `endpoint`) with `tools=[shell]`, `tool_choice="auto"`, `model`, `messages`, `stream` (false unless streaming is enabled), plus any configured passthrough fields (e.g. `reasoning_effort`, `max_tokens`, `thinking`, `temperature`).
+- Plain-text reply: append `{"role":"assistant","content":...,"reasoning_content":...}` (plus preserved unknown fields) and finish.
 - Tool calls: only the first `tool_calls` entry is executed (more than one triggers stderr warning `only the first is executed`); invalid JSON arguments or missing `command` injects `gish: invalid tool arguments\n[exit: -1]` and continues the loop.
 - Tools disabled (`-nt/--no-tools` or `enable_tools=false`): requests omit `tools`/`tool_choice`, loop ends after one turn; if the server still returns `tool_calls`, warn on stderr and ignore; if context has old `tool`/`tool_calls` messages, warn at startup (file untouched; some providers may reject).
 - `max_turns` (default 0=unlimited): reaching a positive limit stops requesting; stderr prints the first 500 chars of the last tool result and `gish: MAX_TURNS reached without final answer`; exit 3; the last tool result remains in JSONL; JSON mode outputs collected messages/usage without appending a final assistant text.
 - At end, reload line 1 system and compare hash; mismatch only warns.
+- Ctrl+C has no custom handling: the process dies with the OS signal exit; the current turn's assistant message is not appended; streaming output already printed stays; on Unix the running shell command (in its own process group) keeps running. See [limitations.md](limitations.md#interruption-ctrlc--sigint).
 
-## 9. Output and exit codes
+## 10. Output and exit codes
 
-### 9.1 stdout / stderr rules
+### 10.1 stdout / stderr rules
 
-- stdout outputs only user-selected content: default is the model's final answer (plain text); with `--show-tools`/`--show-thinking`, tool commands/model-visible results/reasoning are appended in event order in real time.
+- stdout outputs only user-selected content: default is the model's final answer (plain text); with `--show-tools`/`--show-thinking`, tool commands/model-visible results/reasoning are appended in event order in real time; `--json` prints one JSON document at the end (see [json.md](json.md)).
 - stderr outputs all diagnostics: errors, warnings, repair notices, status messages; in JSON mode errors also go only to stderr while stdout stays empty.
 - Plain-text output never includes metadata; `--show-metadata` works only with JSON output (otherwise exit 2: `gish: --show-metadata requires JSON output (--json or [output] format = "json")`).
+- Usage errors print the error line plus a single dim `Try 'gish --help' for usage.` hint; the full help is only printed by `-h/--help`.
 
-### 9.2 Plain-text output controls
+### 10.2 Plain-text output controls and streaming
 
 - Default prints only the final answer; `--show-thinking` outputs `reasoning_content` (dim).
 - `--show-tools off` (default) prints no tool info; `call_only` prints tool commands (cyan, raw arguments when parsing fails); `all` additionally prints model-visible tool results (faint gray, distinct from dim reasoning; with status line/truncation marker).
 - These switches only affect output, not shell execution or JSONL persistence; `reasoning_content` is always saved and replayed whether shown or not.
+- **Streaming** (`-s/--stream` or `[output] stream = true`): requires plain-text output (conflicts with JSON output, exit 2). Requests set `stream: true`; text deltas are printed as they arrive (with `thinking`, reasoning deltas print dim first and the style resets before content). Tool-call arguments are buffered until the stream ends and only the first tool call runs; intermediate `content` on a tool-call turn is printed as it arrives (unlike non-streaming, which suppresses it). No `stream_options`/usage is requested. Providers that ignore `stream` and return `application/json` are handled like a normal non-streaming reply. An interrupted stream leaves partial text on stdout, exits 1, and never appends a partial assistant message. Streaming is suppressed from the `stream_options` warning.
 
-### 9.3 JSON output
+### 10.3 JSON output
 
 With `-j/--json` or `[output] format = "json"`, normal completion (final answer or `max_turns` reached) prints one compact JSON object:
 
@@ -249,38 +282,40 @@ With `-j/--json` or `[output] format = "json"`, normal completion (final answer 
 {"messages":[{"role":"assistant","content":"final answer"}],"usage":{"prompt_tokens":100,"completion_tokens":10,"prompt_cache_hit_tokens":60,"prompt_cache_miss_tokens":40}}
 ```
 
-- `messages` contains only **model-generated messages from this run** (no system/user/history), each an OpenAI-native message object: the final assistant is always included (with `reasoning_content` when `--show-thinking`); `tools = "call_only"` adds assistant messages with `tool_calls`; `tools = "all"` also adds matching `tool` messages (model-visible truncated result); only the actually executed first tool_call is recorded.
+- `messages` contains only **model-generated messages from this run** (no system/user/history), each an OpenAI-native message object: the final assistant is always included (with `reasoning_content` when `--show-thinking`); `tools = "call_only"` adds assistant messages with `tool_calls`; `tools = "all"` also adds matching `tool` messages (model-visible truncated result); only the actually executed first tool_call is recorded. Unknown provider fields are preserved verbatim.
 - `usage` appears only with `--show-metadata` or `[output] metadata = true`; aggregates all turns that reported usage: `prompt_tokens`, `completion_tokens`, `prompt_cache_hit_tokens`, `prompt_cache_miss_tokens` (OpenAI nested `cached_tokens` maps to hit, miss computed as total prompt - hit); `null` if no usage ever received; keys omitted if never present.
 - No pending input outputs `{"messages":[]}` (`{"messages":[],"usage":null}` with metadata).
-- JSON stdout never contains ANSI colors; on errors no JSON is output, only stderr.
+- JSON stdout never contains ANSI colors; on errors no JSON is output, only stderr. JSON output never streams (see 10.2).
 
-### 9.4 Colors
+### 10.4 Colors
 
 - `color = "auto"` (default): color only when the corresponding stream is a terminal (redirected/piped streams automatic off; off when `NO_COLOR` non-empty or `TERM=dumb`); `always` forces; `never` disables; JSON stdout never colored; argument-parse errors also honor `--color`.
-- stdout by content type: final answer default; reasoning dim; tool results faint gray (darker than dim); tool calls (including raw arguments) cyan.
-- stderr by severity: errors red (non-zero exit), warnings yellow (can continue/degrade; `max_turns` warns with exit 3), notices/status default (`created ...`, `obfuscated api_key ...`, `no pending user input...`), hints/details dim (`Try 'gish --help' for usage.`, `last tool result: ...`). Usage errors print the error line plus that single hint; `--init` notices end with `(see \`gish --help\`)`; neither prints the full help automatically.
-- Tool execution failures are dim model-visible tool results (`gish: ...` + `[exit: -1]`), not stderr errors.
+- stdout by content type: final answer default; reasoning dim; tool results faint gray (darker than dim, so reasoning and tool output stay distinguishable); tool calls (including raw arguments) cyan.
+- stderr by severity: errors red (non-zero exit), warnings yellow (can continue/degrade; `max_turns` warns with exit 3), notices/status default (`created ...`, `obfuscated api_key ...`, `no pending user input...`), hints/details dim (`Try 'gish --help' for usage.`, `last tool result: ...`).
+- Tool execution failures are model-visible tool results (faint gray on stdout; `gish: ...` + `[exit: -1]`), not stderr errors.
 
-### 9.5 Exit codes
+### 10.5 Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | Success: final text, `--init`, `--obfuscate-key`, `--version`, `--help`, no pending input |
-| 1 | Runtime error: I/O, JSONL parse failure/repair errors when repair disabled, provider parse/transport failure, explicit `--obfuscate-key` write failure |
-| 2 | Config/usage error: missing `api_key`/`base_url`/`model`, missing/invalid config, missing context file, multiple input sources, action option conflicts/multiple prompt sources, `--init` target context exists, `--show-metadata` with plain text, `--json` conflicts, invalid obfuscated key or decrypt failure |
+| 0 | Success: final text, `--init`, `--obfuscate-key`, `--version`, `--help`, `--print-request`, `--dry-run`, or no pending input |
+| 1 | Runtime error: I/O, JSONL parse failure/repair errors when repair disabled, provider parse/transport failure, stream interruption, explicit `--obfuscate-key` write failure |
+| 2 | Config/usage error: missing `api_key`/`base_url`/`model`, missing/invalid config, context file missing, multiple input sources, option conflicts/multiple prompt sources, `--init` target context exists, `--show-metadata` with plain text, JSON+streaming, invalid obfuscated key or decrypt failure |
 | 3 | Configured positive `max_turns` reached without final text (unlimited by default never triggers) |
 | 4 | Provider returned HTTP non-2xx (stderr includes status code and first 500 chars of body) |
 
-For error messages/examples not listed here see [cli.md](cli.md#key-error-messages).
+For representative error messages see [cli.md](cli.md#key-error-messages).
 
-## 10. Multiple agents and recursion
+## 11. Multiple agents and recursion
 
 - **Parallel**: each agent uses its own context file and working directory (reading its own `gish.toml` or using `-f`). Do not share one context file: there is no file lock and concurrent appends are unreliable.
 - **Recursion**: the model can run gish directly through shell to dispatch sub-agents; children read `gish.toml` found upward from their working directory (or `-f` in the command). Multiple recursion levels work, but there is no recursion depth or token budget limit; each level adds requests and cost—scope sub-tasks in prompts.
 - **Composition**: since state is plain-text JSONL and output is plain text, use git for multi-branch conversations, shell scripts to chain agents, or pipes to feed stdout into other tools.
 
-## 11. Security boundaries, verification, and more docs
+## 12. Known limitations (quick reference)
 
-- The model can run arbitrary shell commands (including editing the context file); the system hash check only warns without blocking or restoring; the whole context is sent to the configured API; `gish.toml` holds the key—add it to `.gitignore` and restrict permissions.
-- Currently unsupported: streaming, parallel tool calls, automatic context compaction, sandbox/approval, session recovery, TUI; full list in [limitations.md](limitations.md).
-- Tests and check commands in [testing.md](testing.md); design tradeoffs in [design-notes.md](design-notes.md); publishing in [publishing.md](publishing.md).
+- No parallel tool calls (only the first `tool_calls` entry runs); no automatic context compaction; no session database/TUI; no sandbox/approval; no cost/budget control.
+- Streaming is plain-text only; JSON output is buffered; interrupted streams may leave partial stdout and never append a partial message.
+- Ctrl+C has no cleanup handlers: on Unix a running shell command continues in the background; DIM styling may remain active after interruption during reasoning (`reset` to recover).
+- Only OpenAI Chat Completions-compatible providers are supported (no Anthropic/Gemini native or Responses API); provider quirks beyond passthrough/headers require manual verification.
+- See [limitations.md](limitations.md) for the complete list and caveats.
