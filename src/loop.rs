@@ -5,6 +5,7 @@ use std::path::Path;
 use crate::config::{Config, ToolOutputMode};
 use crate::context;
 use crate::output::RunOutput;
+use crate::provider::sse::Delta;
 use crate::provider::{ChatRequest, Provider};
 use crate::shell::{self, ShellKind};
 use crate::style::{Styler, YELLOW};
@@ -73,15 +74,30 @@ pub fn run(
             enable_tools: config.runtime.enable_tools,
             shell_info: &shell_info,
             body_extras: &config.provider.body_extras,
-            stream: false,
+            stream: output.stream(),
         };
-        let response = provider.chat(&request).map_err(anyhow::Error::new)?;
+        output.begin_response();
+        let response = if output.stream() {
+            provider.chat_stream(&request, &mut |delta| match delta {
+                Delta::Content(text) => output.content_delta(text),
+                Delta::Reasoning(text) => output.reasoning_delta(text),
+                _ => {}
+            })
+        } else {
+            provider.chat(&request)
+        }
+        .map_err(anyhow::Error::new)?;
+        if output.stream() {
+            output.finish_response();
+        }
         if let Some(usage) = &response.usage {
             output.usage(usage);
         }
 
-        // In plain text mode, reasoning is emitted as soon as the response arrives.
-        if let Some(reasoning) = response.reasoning_content.as_deref() {
+        // In plain text mode (non-streaming), reasoning is emitted after the response arrives.
+        if !output.stream()
+            && let Some(reasoning) = response.reasoning_content.as_deref()
+        {
             output.reasoning(reasoning);
         }
 

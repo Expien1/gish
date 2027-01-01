@@ -40,6 +40,7 @@ fn defaults_when_no_files() {
     assert_eq!(cfg.output.tools, ToolOutputMode::Off);
     assert!(!cfg.output.thinking);
     assert_eq!(cfg.output.color, ColorChoice::Auto);
+    assert!(!cfg.output.stream);
     assert_eq!(loaded.source_file, None);
 }
 
@@ -307,6 +308,9 @@ fn output_section_parses() {
     assert_eq!(cfg.output.tools, Some(ToolOutputMode::All));
     let cfg = parse("[output]\ncolor = \"never\"\n").unwrap();
     assert_eq!(cfg.output.color, Some(ColorChoice::Never));
+    let cfg = parse("[output]\nstream = true\n").unwrap();
+    assert_eq!(cfg.output.stream, Some(true));
+    assert!(parse("[output]\nstream = maybe\n").is_err());
 }
 
 #[test]
@@ -330,6 +334,8 @@ fn init_template_is_validation_safe() {
     assert_eq!(cfg.output.tools, Some(ToolOutputMode::Off));
     assert_eq!(cfg.output.thinking, Some(false));
     assert_eq!(cfg.output.color, Some(ColorChoice::Auto));
+    assert_eq!(cfg.output.stream, Some(false));
+    assert!(text.contains("stream = false"));
     // [provider] has active empty required fields (parse as unset).
     assert_eq!(cfg.provider.api_key, None);
     assert_eq!(cfg.provider.base_url, None);

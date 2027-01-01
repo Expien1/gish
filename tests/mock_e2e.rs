@@ -1555,3 +1555,297 @@ fn dry_run_allows_unset_api_key_and_honors_no_tools() {
     assert!(server.requests.lock().unwrap().is_empty());
     fs::remove_dir_all(dir).unwrap();
 }
+
+fn sse_deltas(deltas: &[Value], done: bool) -> String {
+    let mut out = String::new();
+    for delta in deltas {
+        out.push_str(&format!(
+            "data: {}\n\n",
+            json!({"choices": [{"delta": delta}]})
+        ));
+    }
+    if done {
+        out.push_str("data: [DONE]\n\n");
+    }
+    out
+}
+
+#[test]
+fn stream_text_and_reasoning_with_flag_and_config() {
+    let server = MockServer::start_sse(|_, _n, _| {
+        (
+            200,
+            sse_deltas(
+                &[
+                    json!({"role": "assistant", "reasoning_content": "think-"}),
+                    json!({"reasoning_content": "1"}),
+                    json!({"content": "hel"}),
+                    json!({"content": "lo", "finish_reason": "stop"}) ,
+                    json!({}),
+                ],
+                true,
+            ),
+        )
+    });
+
+    // CLI --stream + --show-thinking + stream_options passthrough (warning suppressed).
+    let (dir, ctx) = setup(
+        &server,
+        "streamtext",
+        "stream_options = { include_usage = true }\n",
+    );
+    let out = run_gish(
+        &dir,
+        &[
+            "--stream",
+            "--show-thinking",
+            "-c",
+            ctx.to_str().unwrap(),
+            "go",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let reasoning_pos = stdout.find("think-1").expect("reasoning printed when enabled");
+    let content_pos = stdout.find("hello").expect("content printed");
+    assert!(reasoning_pos < content_pos, "{stdout}");
+    assert!(stdout.ends_with("hello\n"), "{stdout:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("stream_options"),
+        "stream_options warning must be suppressed while streaming: {stderr}"
+    );
+    let msgs = load_messages(&ctx);
+    let last = msgs.last().unwrap();
+    assert_eq!(last["content"], json!("hello"));
+    assert_eq!(last["reasoning_content"], json!("think-1"));
+    {
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].1["stream"], json!(true));
+    }
+    fs::remove_dir_all(dir).unwrap();
+
+    // Config-driven streaming ([output] stream = true), no --show-thinking:
+    // reasoning is not printed but is still persisted; non-stream warning fires without stream.
+    let (dir, ctx) = setup(
+        &server,
+        "streamcfg",
+        "stream_options = { include_usage = true }\n[output]\nstream = true\n",
+    );
+    let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout, "hello\n");
+    let msgs = load_messages(&ctx);
+    let last = msgs.last().unwrap();
+    assert_eq!(last["reasoning_content"], json!("think-1"));
+    {
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1].1["stream"], json!(true));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stream_tool_call_runs_and_continues() {
+    let server = MockServer::start_sse(|_, n, _| {
+        if n == 0 {
+            (
+                200,
+                sse_deltas(
+                    &[
+                        json!({"tool_calls": [{
+                            "index": 0,
+                            "id": "call_s1",
+                            "type": "function",
+                            "function": {"name": "shell", "arguments": "{\"command\":"}
+                        }]}),
+                        json!({"tool_calls": [{
+                            "index": 0,
+                            "function": {"arguments": "\"echo hi\"}"}
+                        }]}),
+                        json!({}),
+                    ],
+                    true,
+                ),
+            )
+        } else {
+            (200, sse_deltas(&[json!({"content": "done", "finish_reason": "stop"})], true))
+        }
+    });
+    let (dir, ctx) = setup(&server, "streamtool", "");
+    let out = run_gish(
+        &dir,
+        &["--stream", "--show-tools", "all", "-c", ctx.to_str().unwrap(), "go"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("echo hi"), "{stdout}");
+    assert!(stdout.contains("[exit: 0,"), "{stdout}");
+    assert!(stdout.ends_with("done\n"), "{stdout:?}");
+    let msgs = load_messages(&ctx);
+    let tool_turn = msgs
+        .iter()
+        .find(|m| m["role"] == "assistant" && m.get("tool_calls").is_some())
+        .expect("assistant tool-call message");
+    assert_eq!(tool_turn["tool_calls"][0]["id"], json!("call_s1"));
+    assert!(
+        tool_turn["tool_calls"][0]["function"]["arguments"]
+            .as_str()
+            .unwrap()
+            .contains("echo hi"),
+        "{tool_turn}"
+    );
+    {
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].1["stream"], json!(true));
+        assert_eq!(requests[1].1["stream"], json!(true));
+        let second_msgs = requests[1].1["messages"].as_array().unwrap();
+        assert!(second_msgs.iter().any(|m| m["role"] == "tool"));
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stream_falls_back_to_plain_json_and_supports_missing_done() {
+    // Server ignores stream and returns application/json.
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("plain"), None));
+    let (dir, ctx) = setup(&server, "streamfallback", "");
+    let out = run_gish(&dir, &["--stream", "-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "plain\n");
+    assert_eq!(
+        load_messages(&ctx).last().unwrap()["content"],
+        json!("plain")
+    );
+    fs::remove_dir_all(dir).unwrap();
+
+    // SSE stream ending at EOF without [DONE].
+    let server = MockServer::start_sse(|_, _n, _| {
+        (
+            200,
+            sse_deltas(&[json!({"content": "end", "finish_reason": "stop"})], false),
+        )
+    });
+    let (dir, ctx) = setup(&server, "streamnodone", "");
+    let out = run_gish(&dir, &["--stream", "-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "end\n");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stream_error_mid_stream_does_not_append_context() {
+    let server = MockServer::start_sse(|_, _n, _| {
+        (
+            200,
+            "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n\
+data: {\"error\":{\"message\":\"boom\"}}\n\n"
+                .to_string(),
+        )
+    });
+    let (dir, ctx) = setup(&server, "streamerr", "");
+    // Use pending input so the run does not append a new user message before streaming.
+    let mut text = fs::read_to_string(&ctx).unwrap();
+    text.push_str("{\"role\":\"user\",\"content\":\"pending\"}\n");
+    fs::write(&ctx, &text).unwrap();
+    let before = fs::read_to_string(&ctx).unwrap();
+    let out = run_gish(&dir, &["--stream", "-c", ctx.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("stream error: boom"), "{stderr}");
+    // Partial stdout may exist, but the context must stay unchanged (no half message).
+    assert_eq!(fs::read_to_string(&ctx).unwrap(), before);
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn stream_conflicts_and_preview_reflects_stream_flag() {
+    let server = MockServer::start_sse(|_, _n, _| {
+        (200, sse_deltas(&[json!({"content": "ok"})], true))
+    });
+
+    // CLI conflict: --stream with --json.
+    let dir = temp_dir("streamconflict");
+    fs::write(dir.join("gish.jsonl"), "{\"role\":\"system\",\"content\":\"s\"}\n").unwrap();
+    for args in [
+        vec!["--stream", "--json"],
+        vec!["--stream", "--init"],
+        vec!["--stream", "--version"],
+        vec!["--stream", "--obfuscate-key"],
+        vec!["--stream", "--print-request"],
+        vec!["--stream", "--dry-run"],
+        vec!["--stream", "--show-metadata"],
+    ] {
+        let out = run_gish(&dir, &args);
+        assert_eq!(out.status.code(), Some(2), "args: {args:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("cannot be combined with --stream"),
+            "args: {args:?}, stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+
+    // Config format=json + stream=true is rejected at run time.
+    let (dir, ctx) = setup(
+        &server,
+        "streamjson",
+        "[output]\nformat = \"json\"\nstream = true\n",
+    );
+    let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("streaming output cannot be combined with JSON output"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Usage:"), "{stderr}");
+    assert!(server.requests.lock().unwrap().is_empty());
+    fs::remove_dir_all(dir).unwrap();
+
+    // Config stream=true is reflected by --print-request preview.
+    let (dir, ctx) = setup(&server, "ststreampreview", "[output]\nstream = true\n");
+    let out = run_gish(&dir, &["--print-request", "-c", ctx.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let body_text = stdout.split_once("\n\n").unwrap().1;
+    let body: Value = serde_json::from_str(body_text).unwrap();
+    assert_eq!(body["stream"], json!(true));
+    assert!(server.requests.lock().unwrap().is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}

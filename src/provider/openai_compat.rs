@@ -223,7 +223,6 @@ impl OpenAiCompat {
     }
 }
 
-#[allow(dead_code)] // remove once loop wires streaming
 fn process_stream_payload(
     payload: &str,
     accumulator: &mut SseAccumulator,
@@ -256,7 +255,6 @@ impl Provider for OpenAiCompat {
         parse_response(&text)
     }
 
-    #[allow(dead_code)] // remove once loop wires streaming
     fn chat_stream(
         &self,
         request: &ChatRequest<'_>,

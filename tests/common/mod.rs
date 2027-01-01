@@ -43,6 +43,21 @@ impl MockServer {
     where
         F: Fn(&str, usize, &Value) -> Reply + Send + 'static,
     {
+        Self::start_with_content_type(handler, "application/json")
+    }
+
+    /// Start a mock server whose responses use `text/event-stream`.
+    pub fn start_sse<F>(handler: F) -> Self
+    where
+        F: Fn(&str, usize, &Value) -> Reply + Send + 'static,
+    {
+        Self::start_with_content_type(handler, "text/event-stream")
+    }
+
+    fn start_with_content_type<F>(handler: F, content_type: &'static str) -> Self
+    where
+        F: Fn(&str, usize, &Value) -> Reply + Send + 'static,
+    {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -74,7 +89,7 @@ impl MockServer {
                 log.lock().unwrap().push((scenario.clone(), body.clone()));
                 auth_log.lock().unwrap().push(auth);
                 let (status, payload) = handler(&scenario, n, &body);
-                write_response(stream, status, &payload);
+                write_response(stream, status, &payload, content_type);
             }
         });
         Self {
@@ -129,10 +144,10 @@ pub fn read_request(mut stream: TcpStream) -> Option<(String, Value, Vec<(String
     Some((path, body, headers))
 }
 
-fn write_response(mut stream: TcpStream, status: u16, payload: &str) {
+fn write_response(mut stream: TcpStream, status: u16, payload: &str, content_type: &str) {
     let reason = if status == 200 { "OK" } else { "Error" };
     let response = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
         payload.len()
     );
     let _ = stream.write_all(response.as_bytes());

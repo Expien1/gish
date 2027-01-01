@@ -30,6 +30,7 @@ format = "text"                   # text | json
 metadata = false                  # JSON only: include aggregate usage
 tools = "off"                     # off | call_only | all
 thinking = false                  # include model reasoning_content
+stream = false                    # stream plain-text output (not with format = "json")
 color = "auto"                    # auto | always | never
 
 [repair]

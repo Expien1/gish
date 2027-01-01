@@ -21,7 +21,6 @@ pub(crate) struct OutputOptions {
     /// Resolved ANSI styling for stdout/stderr.
     pub(crate) style: Styler,
     /// Stream plain-text output incrementally (never with JSON output).
-    #[allow(dead_code)] // remove when CLI wires streaming
     pub(crate) stream: bool,
 }
 
@@ -60,16 +59,15 @@ fn add_opt(slot: &mut Option<u64>, value: Option<u64>) {
 ///
 /// The agent loop only reports events; formatting decisions live here so
 /// streaming (per-delta events) can reuse the same sink.
-#[allow(dead_code)] // remove when loop wires streaming
 pub(crate) struct RunOutput<'a> {
     options: OutputOptions,
     collector: Option<&'a mut JsonCollector>,
     reasoning_open: bool,
     content_started: bool,
     content_ended_with_newline: bool,
+    content_streamed_this_response: bool,
 }
 
-#[allow(dead_code)] // remove when loop wires streaming
 impl<'a> RunOutput<'a> {
     pub(crate) fn new(options: OutputOptions, collector: Option<&'a mut JsonCollector>) -> Self {
         Self {
@@ -78,12 +76,24 @@ impl<'a> RunOutput<'a> {
             reasoning_open: false,
             content_started: false,
             content_ended_with_newline: false,
+            content_streamed_this_response: false,
         }
     }
 
     /// Whether incremental (streaming) plain-text output is enabled.
     pub(crate) fn stream(&self) -> bool {
         self.options.stream
+    }
+
+    /// Whether content deltas were printed for the most recent response
+    /// (used to tell whether the final answer still needs to be printed).
+    pub(crate) fn content_was_streamed(&self) -> bool {
+        self.content_streamed_this_response
+    }
+
+    /// Reset per-response streaming state at the start of a turn.
+    pub(crate) fn begin_response(&mut self) {
+        self.content_streamed_this_response = false;
     }
 
     /// Close an open dim reasoning block (reset style + newline).
@@ -119,6 +129,7 @@ impl<'a> RunOutput<'a> {
         print!("{text}");
         let _ = std::io::stdout().flush();
         self.content_started = true;
+        self.content_streamed_this_response = true;
         self.content_ended_with_newline = text.ends_with('\n');
     }
 

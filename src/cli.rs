@@ -48,6 +48,9 @@ pub(crate) struct Args {
     /// print the first request including pending input and exit (no writes, no network)
     #[argh(switch)]
     pub(crate) dry_run: bool,
+    /// stream plain-text output incrementally (not with JSON output)
+    #[argh(switch)]
+    pub(crate) stream: bool,
     /// disable shell tool calls (pure text chat)
     #[argh(switch)]
     pub(crate) no_tools: bool,
@@ -141,6 +144,7 @@ Output:
   --show-metadata           Include aggregate usage in JSON output only
   --print-request           Print the request that would be sent and exit (no network)
   --dry-run                 Print the first request including pending input; no writes/network
+  --stream                  Stream plain-text output incrementally (not with JSON)
   --color <MODE>            Color: auto (default), always, never
 
 Info:
@@ -277,6 +281,33 @@ pub(crate) fn dry_run_conflict(args: &Args) -> Option<&'static str> {
     }
     if args.print_request {
         return Some("--print-request");
+    }
+    None
+}
+
+/// Return the first option that cannot be combined with `--stream` (conflicts
+/// with JSON output and the non-run action/preview modes).
+pub(crate) fn stream_conflict(args: &Args) -> Option<&'static str> {
+    if args.init {
+        return Some("--init");
+    }
+    if args.version {
+        return Some("--version");
+    }
+    if args.obfuscate_key {
+        return Some("--obfuscate-key");
+    }
+    if args.json {
+        return Some("--json");
+    }
+    if args.show_metadata {
+        return Some("--show-metadata");
+    }
+    if args.print_request {
+        return Some("--print-request");
+    }
+    if args.dry_run {
+        return Some("--dry-run");
     }
     None
 }

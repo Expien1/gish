@@ -45,7 +45,6 @@ pub trait Provider {
 
     /// Send a streaming request, forwarding each parsed delta to `on_delta`,
     /// and return the same aggregated response shape as [`Provider::chat`].
-    #[allow(dead_code)] // remove once loop wires streaming
     fn chat_stream(
         &self,
         request: &ChatRequest<'_>,

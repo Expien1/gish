@@ -130,6 +130,9 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                 "thinking" => {
                     cfg.output.thinking = Some(parse_bool(raw_value, &key, line_no)?);
                 }
+                "stream" => {
+                    cfg.output.stream = Some(parse_bool(raw_value, &key, line_no)?);
+                }
                 "format" => {
                     let value = parse_string(raw_value)
                         .ok_or_else(|| format!("line {line_no}: value must be a quoted string"))?;

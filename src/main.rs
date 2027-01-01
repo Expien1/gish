@@ -22,7 +22,7 @@ use argh::FromArgs;
 use crate::agent_loop::Outcome;
 use crate::cli::{
     Args, DEFAULT_CONTEXT_FILE, UiError, dry_run_conflict, eprint_help, init_conflict,
-    obfuscate_conflict, prescan_color_choice, print_help, print_request_conflict,
+    obfuscate_conflict, prescan_color_choice, print_help, print_request_conflict, stream_conflict,
 };
 use crate::config::{ColorChoice, Config, OutputFormat};
 use crate::input::{gather_init_prompt, gather_input};
@@ -112,6 +112,15 @@ fn main() -> ExitCode {
     {
         return fail(
             UiError::usage(format!("{option} cannot be combined with --obfuscate-key")),
+            &style,
+        );
+    }
+
+    if args.stream
+        && let Some(option) = stream_conflict(&args)
+    {
+        return fail(
+            UiError::usage(format!("{option} cannot be combined with --stream")),
             &style,
         );
     }
@@ -227,7 +236,13 @@ fn main() -> ExitCode {
     }
     let cfg = &loaded_cfg.config;
     style = Styler::new(args.color.unwrap_or(cfg.output.color));
+    let effective_json = args.json || cfg.output.format == OutputFormat::Json;
+    let effective_stream = args.stream || cfg.output.stream;
     for warning in &loaded_cfg.warnings {
+        // The stream_options note only applies to non-streaming requests.
+        if effective_stream && warning.contains("`stream_options`") {
+            continue;
+        }
         eprintln!(
             "{}",
             style.paint_stderr(YELLOW, &format!("gish: {warning}"))
@@ -259,12 +274,19 @@ fn main() -> ExitCode {
         return dry_run(&context_path, &loaded_cfg, input, &style);
     }
 
+    if effective_stream && effective_json {
+        return fail(
+            UiError::usage("streaming output cannot be combined with JSON output"),
+            &style,
+        );
+    }
+
     let output = OutputOptions {
-        json: args.json || cfg.output.format == OutputFormat::Json,
+        json: effective_json,
         tools: args.show_tools.unwrap_or(cfg.output.tools),
         thinking: args.show_thinking || cfg.output.thinking,
         style,
-        stream: false,
+        stream: effective_stream,
     };
     let metadata = args.show_metadata || cfg.output.metadata;
     if metadata && !output.json {
@@ -522,7 +544,11 @@ fn require_provider_target(loaded: &config::LoadedConfig) -> Result<(), UiError>
 ///
 /// Uses a placeholder key (`***` / `<unset>`) so no key resolution, obfuscation
 /// write-back, or shell persistence happens.
-fn prepare_preview(cfg: &Config, messages: &[Message]) -> Result<PreparedRequest, UiError> {
+fn prepare_preview(
+    cfg: &Config,
+    messages: &[Message],
+    stream: bool,
+) -> Result<PreparedRequest, UiError> {
     let configured_shell = cfg
         .runtime
         .shell
@@ -544,7 +570,7 @@ fn prepare_preview(cfg: &Config, messages: &[Message]) -> Result<PreparedRequest
         enable_tools: cfg.runtime.enable_tools,
         shell_info: &shell_info,
         body_extras: &cfg.provider.body_extras,
-        stream: false,
+        stream,
     };
     let provider = OpenAiCompat::new(cfg.provider.base_url.clone(), placeholder_key)
         .with_headers(cfg.provider.headers.clone())
@@ -574,7 +600,7 @@ fn print_request(context_path: &Path, loaded: &config::LoadedConfig, style: &Sty
     for warning in &loaded_ctx.warnings {
         eprintln!("{}", style.paint_stderr(YELLOW, &format!("gish: {warning}")));
     }
-    match prepare_preview(cfg, &loaded_ctx.messages) {
+    match prepare_preview(cfg, &loaded_ctx.messages, cfg.output.stream) {
         Ok(prepared) => {
             print_prepared_request(&prepared);
             ExitCode::SUCCESS
@@ -625,7 +651,7 @@ fn dry_run(
             }
         }
     }
-    match prepare_preview(cfg, &loaded_ctx.messages) {
+    match prepare_preview(cfg, &loaded_ctx.messages, cfg.output.stream) {
         Ok(prepared) => {
             print_prepared_request(&prepared);
             ExitCode::SUCCESS
@@ -646,15 +672,15 @@ fn run_agent(
         .with_headers(cfg.provider.headers.clone())
         .with_endpoint(cfg.provider.endpoint.clone());
     let mut collector = JsonCollector::default();
-    let result = {
-        let mut sink = RunOutput::new(output, if output.json { Some(&mut collector) } else { None });
-        agent_loop::run(&provider, context_path, cfg, shell, &mut sink)
-    };
+    let mut sink = RunOutput::new(output, if output.json { Some(&mut collector) } else { None });
+    let result = agent_loop::run(&provider, context_path, cfg, shell, &mut sink);
+    let content_streamed = sink.content_was_streamed();
+    drop(sink);
     match result {
         Ok(Outcome::Final(text)) => {
             if output.json {
                 print_json_output(&collector, metadata);
-            } else {
+            } else if !output.stream || !content_streamed {
                 print!("{text}");
                 if !text.ends_with('\n') {
                     println!();

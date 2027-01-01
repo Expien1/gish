@@ -159,6 +159,8 @@ pub struct OutputConfig {
     pub thinking: bool,
     /// When to emit ANSI colors for text output.
     pub color: ColorChoice,
+    /// Stream plain-text output incrementally (never with JSON output).
+    pub stream: bool,
 }
 
 /// Context auto-repair switches (`[repair]`).
@@ -220,6 +222,7 @@ impl Config {
                 tools: ToolOutputMode::Off,
                 thinking: false,
                 color: ColorChoice::Auto,
+                stream: false,
             },
             repair: RepairConfig {
                 invalid_lines: true,
@@ -287,6 +290,8 @@ pub struct OutputFile {
     pub thinking: Option<bool>,
     /// `color` from the file, if present.
     pub color: Option<ColorChoice>,
+    /// `stream` from the file, if present.
+    pub stream: Option<bool>,
 }
 
 /// One config file's `[repair]` fields.
@@ -403,6 +408,9 @@ fn apply(config: &mut Config, layer: FileConfig) {
     }
     if let Some(v) = o.color {
         config.output.color = v;
+    }
+    if let Some(v) = o.stream {
+        config.output.stream = v;
     }
     let rp = layer.repair;
     if let Some(v) = rp.invalid_lines {
