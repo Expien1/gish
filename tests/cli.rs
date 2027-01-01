@@ -69,6 +69,7 @@ fn help_via_h_and_long_flag() {
         assert!(text.contains("-nt, --no-tools"), "{text}");
         assert!(text.contains("--obfuscate-key"), "{text}");
         assert!(text.contains("--color"), "{text}");
+        assert!(text.contains("--print-request"), "{text}");
         assert!(!text.contains("-t, --show-tools"), "{text}");
         assert!(!text.contains("-T, --show-thinking"), "{text}");
         assert!(!text.contains("-m, --show-metadata"), "{text}");

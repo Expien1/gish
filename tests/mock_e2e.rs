@@ -33,6 +33,7 @@ struct MockServer {
     base_url: String,
     requests: Arc<Mutex<Vec<(String, Value)>>>,
     auths: Arc<Mutex<Vec<Option<String>>>>,
+    headers: Arc<Mutex<Vec<Vec<(String, String)>>>>,
 }
 
 impl MockServer {
@@ -45,15 +46,21 @@ impl MockServer {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let auths = Arc::new(Mutex::new(Vec::new()));
         let auth_log = auths.clone();
+        let headers_log_all = Arc::new(Mutex::new(Vec::new()));
+        let headers_log = headers_log_all.clone();
         let log = requests.clone();
         std::thread::spawn(move || {
             let mut counts: std::collections::HashMap<String, usize> =
                 std::collections::HashMap::new();
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { break };
-                let Some((path, body, auth)) = read_request(stream.try_clone().unwrap()) else {
+                let Some((path, body, headers)) = read_request(stream.try_clone().unwrap()) else {
                     continue;
                 };
+                let auth = headers.iter().find_map(|(k, v)| {
+                    k.eq_ignore_ascii_case("authorization").then(|| v.clone())
+                });
+                headers_log.lock().unwrap().push(headers);
                 let scenario = path
                     .trim_start_matches('/')
                     .split('/')
@@ -72,11 +79,12 @@ impl MockServer {
             base_url: format!("http://{addr}"),
             requests,
             auths,
+            headers: headers_log_all,
         }
     }
 }
 
-fn read_request(mut stream: TcpStream) -> Option<(String, Value, Option<String>)> {
+fn read_request(mut stream: TcpStream) -> Option<(String, Value, Vec<(String, String)>)> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -107,13 +115,16 @@ fn read_request(mut stream: TcpStream) -> Option<(String, Value, Option<String>)
         }
         buf.extend_from_slice(&chunk[..n]);
     }
-    let auth = head.lines().find_map(|l| {
-        let (k, v) = l.split_once(':')?;
-        k.eq_ignore_ascii_case("authorization")
-            .then(|| v.trim().to_string())
-    });
+    let headers: Vec<(String, String)> = head
+        .lines()
+        .skip(1)
+        .filter_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            Some((k.trim().to_string(), v.trim().to_string()))
+        })
+        .collect();
     let body = serde_json::from_slice(&buf[header_end..header_end + content_length]).ok()?;
-    Some((path, body, auth))
+    Some((path, body, headers))
 }
 
 fn write_response(mut stream: TcpStream, status: u16, payload: &str) {
@@ -1213,5 +1224,247 @@ fn color_modes_apply_only_to_text_output() {
     assert!(!stdout.contains("\x1b["), "{stdout:?}");
     let report: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(report["messages"].as_array().unwrap().len(), 3);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn passthrough_fields_headers_and_managed_warnings() {
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("done"), None));
+    let (dir, ctx) = setup(
+        &server,
+        "passthrough",
+        "thinking = { type = \"enabled\", clear_thinking = false }\n\
+         enable_thinking = true\n\
+         temperature = 0.7\n\
+         stop = [\"###\"]\n\
+         headers = { \"X-Custom\" = \"ok\" }\n\
+         stream = true\n",
+    );
+    let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("field `stream` is managed by gish"), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "done\n");
+
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let body = &requests[0].1;
+    assert_eq!(
+        body["thinking"],
+        json!({"type": "enabled", "clear_thinking": false})
+    );
+    assert_eq!(body["enable_thinking"], json!(true));
+    assert_eq!(body["temperature"], json!(0.7));
+    assert_eq!(body["stop"], json!(["###"]));
+    assert_eq!(body["stream"], json!(false));
+    assert_eq!(body["tools"][0]["function"]["name"], json!("shell"));
+    drop(requests);
+
+    let headers = server.headers.lock().unwrap();
+    assert_eq!(headers.len(), 1);
+    let find = |name: &str| {
+        headers[0]
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(find("X-Custom"), Some("ok"));
+    assert_eq!(find("Authorization"), Some("Bearer mock-key"));
+    assert_eq!(find("Content-Type"), Some("application/json"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn managed_header_is_dropped_with_warning_and_authorization_stays_bearer() {
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("done"), None));
+    let (dir, ctx) = setup(
+        &server,
+        "managedheader",
+        "headers = { Authorization = \"Bearer attacker\", \"X-Custom\" = \"ok\" }\n",
+    );
+    let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("header `Authorization` is managed by gish"), "{stderr}");
+    let headers = server.headers.lock().unwrap();
+    assert_eq!(headers.len(), 1);
+    let auths: Vec<_> = headers[0]
+        .iter()
+        .filter(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+        .collect();
+    assert_eq!(auths.len(), 1, "{auths:?}");
+    assert_eq!(auths[0].1, "Bearer mock-key");
+    let custom = headers[0]
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("x-custom"))
+        .map(|(_, v)| v.as_str());
+    assert_eq!(custom, Some("ok"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn response_extra_fields_roundtrip_through_jsonl_and_next_request() {
+    let server = MockServer::start(|_, n, _| {
+        if n == 0 {
+            chat_response(
+                json!({
+                    "role": "assistant",
+                    "content": null,
+                    "reasoning_content": "think-1",
+                    "encrypted_content": "enc-1",
+                    "tool_calls": [{
+                        "id": "t1",
+                        "type": "function",
+                        "function": {"name": "shell", "arguments": "{\"command\": \"echo hi\"}"}
+                    }]
+                }),
+                None,
+            )
+        } else {
+            chat_response(
+                json!({
+                    "role": "assistant",
+                    "content": "done",
+                    "reasoning_content": "think-2",
+                    "encrypted_content": "enc-2"
+                }),
+                None,
+            )
+        }
+    });
+    let (dir, ctx) = setup(&server, "extrafields", "");
+    let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Second request must replay the assistant tool-call message verbatim.
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let second_msgs = requests[1].1["messages"].as_array().unwrap();
+    let assistant = second_msgs
+        .iter()
+        .find(|m| m["role"] == "assistant" && m.get("tool_calls").is_some())
+        .expect("assistant tool-call message");
+    assert_eq!(assistant["encrypted_content"], json!("enc-1"));
+    assert!(assistant.get("role").is_some());
+    drop(requests);
+
+    let msgs = load_messages(&ctx);
+    let tool_turn = msgs
+        .iter()
+        .find(|m| m["role"] == "assistant" && m.get("tool_calls").is_some())
+        .unwrap();
+    assert_eq!(tool_turn["encrypted_content"], json!("enc-1"));
+    let last = msgs.last().unwrap();
+    assert_eq!(last["content"], json!("done"));
+    assert_eq!(last["encrypted_content"], json!("enc-2"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn print_request_previews_without_side_effects() {
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("unused"), None));
+    let (dir, ctx) = setup(
+        &server,
+        "printreq",
+        "thinking = { type = \"enabled\", clear_thinking = false }\n\
+         headers = { \"X-Custom\" = \"ok\" }\n\
+         stream = true\n",
+    );
+    let before_cfg = fs::read_to_string(dir.join("gish.toml")).unwrap();
+    let before_ctx = fs::read_to_string(&ctx).unwrap();
+
+    let out = run_gish(&dir, &["--print-request", "-c", ctx.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.starts_with(&format!("POST {}/printreq/chat/completions\n", server.base_url)), "{stdout}");
+    assert!(stdout.contains("Authorization: Bearer ***"), "{stdout}");
+    assert!(stdout.contains("Content-Type: application/json"), "{stdout}");
+    assert!(stdout.contains("X-Custom: ok"), "{stdout}");
+    assert!(!stdout.contains("mock-key"), "{stdout}");
+    let body_text = stdout.split_once("\n\n").expect("headers/body separator").1;
+    let body: Value = serde_json::from_str(body_text).unwrap();
+    assert_eq!(body["model"], json!("deepseek-flash"));
+    assert_eq!(body["stream"], json!(false));
+    assert_eq!(body["thinking"], json!({"type": "enabled", "clear_thinking": false}));
+    assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(body["messages"][0]["role"], json!("system"));
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("field `stream` is managed by gish"), "{stderr}");
+
+    // No network request and no file mutations.
+    assert!(server.requests.lock().unwrap().is_empty());
+    assert_eq!(fs::read_to_string(&ctx).unwrap(), before_ctx);
+    assert_eq!(fs::read_to_string(dir.join("gish.toml")).unwrap(), before_cfg);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn print_request_without_api_key_and_with_no_tools() {
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("unused"), None));
+    let (dir, ctx) = setup(&server, "printreqnokey", "");
+    fs::write(
+        dir.join("gish.toml"),
+        format!("[provider]\nbase_url = \"{}/printreqnokey\"\n", server.base_url),
+    )
+    .unwrap();
+    let out = run_gish(
+        &dir,
+        &["--print-request", "--no-tools", "-c", ctx.to_str().unwrap()],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Authorization: Bearer <unset>"), "{stdout}");
+    let body_text = stdout.split_once("\n\n").unwrap().1;
+    let body: Value = serde_json::from_str(body_text).unwrap();
+    assert!(body.get("tools").is_none());
+    assert!(body.get("tool_choice").is_none());
+    assert!(server.requests.lock().unwrap().is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn print_request_conflicts_are_usage_errors() {
+    let dir = temp_dir("printreqconflict");
+    fs::write(dir.join("gish.jsonl"), "{\"role\":\"system\",\"content\":\"s\"}\n").unwrap();
+    for args in [
+        vec!["--print-request", "--json"],
+        vec!["--print-request", "--init"],
+        vec!["--print-request", "hello"],
+        vec!["--print-request", "--show-thinking"],
+    ] {
+        let out = run_gish(&dir, &args);
+        assert_eq!(out.status.code(), Some(2), "args: {args:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("cannot be combined with --print-request"),
+            "{stderr}"
+        );
+    }
     fs::remove_dir_all(dir).unwrap();
 }

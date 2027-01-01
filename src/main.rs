@@ -1,7 +1,12 @@
 //! gish: single-command terminal agent harness.
 
+#[path = "loop.rs"]
+mod agent_loop;
+mod cli;
 mod config;
 mod context;
+mod input;
+mod output;
 mod provider;
 mod secret;
 mod shell;
@@ -9,151 +14,25 @@ mod style;
 mod tools;
 mod types;
 
-#[path = "loop.rs"]
-mod agent_loop;
-
-use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use argh::FromArgs;
-use serde_json::{Map, Value};
 
 use crate::agent_loop::{JsonCollector, OutputOptions};
-use crate::config::{Config, OutputFormat, ToolOutputMode};
+use crate::cli::{
+    Args, DEFAULT_CONTEXT_FILE, UiError, init_conflict, obfuscate_conflict,
+    prescan_color_choice, print_help, print_request_conflict,
+};
+use crate::config::{Config, OutputFormat};
+use crate::input::{gather_init_prompt, gather_input};
+use crate::output::{print_json_output, print_prepared_request};
 use crate::provider::ProviderError;
+use crate::provider::ChatRequest;
 use crate::provider::openai_compat::OpenAiCompat;
 use crate::shell::ShellKind;
 use crate::style::{BOLD_RED, ColorChoice, DIM, Styler, YELLOW};
 use crate::types::Message;
-
-/// Default context file name when `--context` is not given.
-const DEFAULT_CONTEXT_FILE: &str = "gish.jsonl";
-
-/// gish - single-command terminal agent harness
-#[derive(FromArgs)]
-struct Args {
-    /// context JSONL file (default: gish.jsonl)
-    #[argh(option, short = 'c')]
-    context: Option<PathBuf>,
-    /// config TOML file (default: nearest gish.toml, then user config)
-    #[argh(option, short = 'f')]
-    config: Option<PathBuf>,
-    /// input text or existing file path (same as MESSAGE; no short form)
-    #[argh(option)]
-    input: Option<String>,
-    /// create gish.jsonl and gish.toml templates; exit
-    #[argh(switch, short = 'i')]
-    init: bool,
-    /// obfuscate a plaintext api_key in its config file and exit
-    #[argh(switch)]
-    obfuscate_key: bool,
-    /// print version; exit
-    #[argh(switch, short = 'v')]
-    version: bool,
-    /// output one JSON object instead of text
-    #[argh(switch, short = 'j')]
-    json: bool,
-    /// include aggregate usage in JSON output only
-    #[argh(switch)]
-    show_metadata: bool,
-    /// tool output: off (default), call_only, all
-    #[argh(option)]
-    show_tools: Option<ToolOutputMode>,
-    /// include model reasoning_content in output
-    #[argh(switch)]
-    show_thinking: bool,
-    /// disable shell tool calls (pure text chat)
-    #[argh(switch)]
-    no_tools: bool,
-    /// color output: auto (default), always, never
-    #[argh(option)]
-    color: Option<ColorChoice>,
-    /// input text or existing file path (joined with spaces)
-    #[argh(positional)]
-    message: Vec<String>,
-}
-
-/// Error carrying an exit code while keeping the exact CLI stderr message.
-#[derive(Debug)]
-struct UiError {
-    exit: u8,
-    message: String,
-}
-
-impl UiError {
-    fn new(exit: u8, message: impl Into<String>) -> Self {
-        Self {
-            exit,
-            message: message.into(),
-        }
-    }
-}
-
-/// Best-effort `--color` lookup for styling argument-parse errors.
-fn prescan_color_choice(argv: &[String]) -> ColorChoice {
-    let mut choice = ColorChoice::Auto;
-    let mut iter = argv.iter();
-    while let Some(arg) = iter.next() {
-        if arg == "--" {
-            break;
-        }
-        let raw = if arg == "--color" {
-            match iter.next() {
-                Some(value) => value.as_str(),
-                None => break,
-            }
-        } else if let Some(value) = arg.strip_prefix("--color=") {
-            value
-        } else {
-            continue;
-        };
-        if let Ok(parsed) = raw.parse::<ColorChoice>() {
-            choice = parsed;
-        }
-    }
-    choice
-}
-
-fn print_help() {
-    print!(
-        "A Unix-philosophy agent harness: one editable JSONL file is the conversation
-state, one shell tool is the model's only capability, and stdout carries only
-the requested output (the final answer by default); diagnostics go to stderr.
-
-Usage:
-  gish [OPTIONS] [MESSAGE...]
-  gish --init [OPTIONS] [PROMPT...]
-
-Input:
-  MESSAGE...                Text or existing file path; with --init, the system prompt
-  --input <TEXT|PATH>       Same as MESSAGE...
-
-Files:
-  -c, --context <PATH>      JSONL conversation file (default: gish.jsonl)
-  -f, --config <PATH>       TOML config file (default: nearest gish.toml)
-  -i, --init                Create context and config templates from PROMPT/stdin; exit
-  --obfuscate-key           Obfuscate plaintext api_key in its config file; exit
-
-Tools:
-  -nt, --no-tools           Disable shell tool calls (pure text chat)
-
-Output:
-  -j, --json                Print one JSON object instead of text
-  --show-tools <MODE>       Tool output: off (default), call_only, all
-  --show-thinking           Include model reasoning in output
-  --show-metadata           Include aggregate usage in JSON output only
-  --color <MODE>            Color: auto (default), always, never
-
-Info:
-  -v, --version             Print version; exit
-  -h, --help                Print this help; exit
-
-stdin is read when MESSAGE and --input are absent (with --init, as the system prompt).
-Options may come before or after MESSAGE; use -- before a message starting with -.
-"
-    );
-}
 
 fn fail(err: UiError, style: &Styler) -> ExitCode {
     eprintln!(
@@ -236,6 +115,18 @@ fn main() -> ExitCode {
             UiError::new(
                 2,
                 format!("{option} cannot be combined with --obfuscate-key"),
+            ),
+            &style,
+        );
+    }
+
+    if args.print_request
+        && let Some(option) = print_request_conflict(&args)
+    {
+        return fail(
+            UiError::new(
+                2,
+                format!("{option} cannot be combined with --print-request"),
             ),
             &style,
         );
@@ -332,6 +223,12 @@ fn main() -> ExitCode {
     }
     let cfg = &loaded_cfg.config;
     style = Styler::new(args.color.unwrap_or(cfg.output.color));
+    for warning in &loaded_cfg.warnings {
+        eprintln!(
+            "{}",
+            style.paint_stderr(YELLOW, &format!("gish: {warning}"))
+        );
+    }
 
     if !context_path.is_file() {
         return fail(
@@ -344,6 +241,10 @@ fn main() -> ExitCode {
             ),
             &style,
         );
+    }
+
+    if args.print_request {
+        return print_request(&context_path, &loaded_cfg, &style);
     }
 
     let output = OutputOptions {
@@ -368,61 +269,6 @@ fn main() -> ExitCode {
         Ok(None) => run_with_pending_input(&context_path, &loaded_cfg, output, metadata),
         Err(err) => fail(err, &style),
     }
-}
-
-/// Return the first option that cannot be combined with `--init`, if any.
-fn init_conflict(args: &Args) -> Option<&'static str> {
-    if args.version {
-        return Some("--version");
-    }
-    if args.obfuscate_key {
-        return Some("--obfuscate-key");
-    }
-    if args.input.is_some() {
-        return Some("--input");
-    }
-    if args.show_tools.is_some() {
-        return Some("--show-tools");
-    }
-    if args.show_thinking {
-        return Some("--show-thinking");
-    }
-    if args.show_metadata {
-        return Some("--show-metadata");
-    }
-    if args.no_tools {
-        return Some("--no-tools");
-    }
-    None
-}
-
-/// Return the first option that cannot be combined with `--obfuscate-key`.
-fn obfuscate_conflict(args: &Args) -> Option<&'static str> {
-    if args.init {
-        return Some("--init");
-    }
-    if args.version {
-        return Some("--version");
-    }
-    if args.input.is_some() {
-        return Some("--input");
-    }
-    if args.show_tools.is_some() {
-        return Some("--show-tools");
-    }
-    if args.show_thinking {
-        return Some("--show-thinking");
-    }
-    if args.show_metadata {
-        return Some("--show-metadata");
-    }
-    if args.no_tools {
-        return Some("--no-tools");
-    }
-    if !args.message.is_empty() {
-        return Some("MESSAGE");
-    }
-    None
 }
 
 /// Obfuscate a plaintext `api_key` in the config file that supplies it and exit.
@@ -469,92 +315,6 @@ fn obfuscate_key(config_file: Option<&Path>, style: &Styler) -> ExitCode {
     }
     eprintln!("gish: obfuscated api_key in {}", source.display());
     ExitCode::SUCCESS
-}
-
-/// Resolve the `--init` system prompt from positional text/file or stdin,
-/// falling back to [`context::INIT_SYSTEM_PROMPT`].
-fn gather_init_prompt(args: &Args) -> Result<String, UiError> {
-    let mut sources: Vec<String> = Vec::new();
-    if !args.message.is_empty() {
-        let raw = args.message.join(" ");
-        let path = Path::new(&raw);
-        let text = if path.is_file() {
-            std::fs::read_to_string(path)
-                .map_err(|e| UiError::new(1, format!("cannot read {}: {e}", path.display())))?
-        } else {
-            raw
-        };
-        sources.push(strip_bom(text));
-    }
-    if !std::io::stdin().is_terminal() {
-        let mut text = String::new();
-        std::io::stdin()
-            .read_to_string(&mut text)
-            .map_err(|e| UiError::new(1, format!("cannot read stdin: {e}")))?;
-        if !text.is_empty() {
-            sources.push(strip_bom(text));
-        }
-    }
-
-    match sources.len() {
-        0 => Ok(context::INIT_SYSTEM_PROMPT.to_string()),
-        1 => Ok(sources.pop().unwrap()),
-        _ => Err(UiError::new(
-            2,
-            "multiple system prompt sources provided; provide positional text/file or stdin, not both",
-        )),
-    }
-}
-
-/// Strip a leading UTF-8 BOM when present.
-fn strip_bom(text: String) -> String {
-    match text.strip_prefix('\u{feff}') {
-        Some(rest) => rest.to_string(),
-        None => text,
-    }
-}
-
-/// Resolve an input argument: an existing file path is read as text, otherwise
-/// the argument itself is literal message text.
-fn resolve_input_arg(raw: &str) -> Result<String, UiError> {
-    let path = Path::new(raw);
-    if path.is_file() {
-        std::fs::read_to_string(path)
-            .map_err(|e| UiError::new(1, format!("cannot read {}: {e}", path.display())))
-    } else {
-        Ok(raw.to_string())
-    }
-}
-
-/// Collect text from `--input`, positional args, or piped stdin.
-fn gather_input(args: &Args) -> Result<Option<String>, UiError> {
-    let mut sources: Vec<String> = Vec::new();
-
-    if let Some(input) = &args.input {
-        sources.push(resolve_input_arg(input)?);
-    }
-    if !args.message.is_empty() {
-        let joined = args.message.join(" ");
-        sources.push(resolve_input_arg(&joined)?);
-    }
-    if !std::io::stdin().is_terminal() {
-        let mut text = String::new();
-        std::io::stdin()
-            .read_to_string(&mut text)
-            .map_err(|e| UiError::new(1, format!("cannot read stdin: {e}")))?;
-        if !text.is_empty() {
-            sources.push(text);
-        }
-    }
-
-    match sources.len() {
-        0 => Ok(None),
-        1 => Ok(sources.pop()),
-        _ => Err(UiError::new(
-            2,
-            "multiple input sources provided; provide exactly one of --input, positional argument, or stdin",
-        )),
-    }
 }
 
 fn resolve_shell_and_persist(
@@ -722,36 +482,56 @@ fn require_api_key(
     Ok(Some(raw.to_string()))
 }
 
-fn usage_value(c: &JsonCollector) -> Value {
-    let mut map = Map::new();
-    if let Some(v) = c.prompt_tokens {
-        map.insert("prompt_tokens".into(), Value::from(v));
+/// Print the request gish would send for the current context, then exit.
+///
+/// Read-only: no context repair writes, no shell persistence, no obfuscation
+/// write-back, no network request.
+fn print_request(context_path: &Path, loaded: &config::LoadedConfig, style: &Styler) -> ExitCode {
+    let cfg = &loaded.config;
+    let loaded_ctx = match context::load(
+        context_path,
+        &context::Repair {
+            invalid_lines: false,
+            tool_pairing: false,
+        },
+    ) {
+        Ok(loaded) => loaded,
+        Err(e) => return fail(UiError::new(1, e), style),
+    };
+    for warning in &loaded_ctx.warnings {
+        eprintln!("{}", style.paint_stderr(YELLOW, &format!("gish: {warning}")));
     }
-    if let Some(v) = c.completion_tokens {
-        map.insert("completion_tokens".into(), Value::from(v));
-    }
-    if let Some(v) = c.cache_hit_tokens {
-        map.insert("prompt_cache_hit_tokens".into(), Value::from(v));
-    }
-    if let Some(v) = c.cache_miss_tokens {
-        map.insert("prompt_cache_miss_tokens".into(), Value::from(v));
-    }
-    if map.is_empty() {
-        Value::Null
-    } else {
-        Value::Object(map)
-    }
-}
-
-fn print_json_output(collector: &JsonCollector, metadata: bool) {
-    let mut map = Map::new();
-    let messages =
-        serde_json::to_value(&collector.messages).unwrap_or_else(|_| Value::Array(vec![]));
-    map.insert("messages".into(), messages);
-    if metadata {
-        map.insert("usage".into(), usage_value(collector));
-    }
-    println!("{}", Value::Object(map));
+    let configured_shell = cfg
+        .runtime
+        .shell
+        .as_deref()
+        .map(|p| p.to_string_lossy().into_owned());
+    let shell = match shell::resolve(configured_shell.as_deref()) {
+        Ok(shell) => shell,
+        Err(e) => return fail(UiError::new(2, format!("invalid configuration: {e}")), style),
+    };
+    let shell_info = shell.model_description();
+    let has_key = cfg
+        .provider
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|k| !k.is_empty());
+    let placeholder_key = if has_key { "***" } else { "<unset>" };
+    let request = ChatRequest {
+        model: &cfg.provider.model,
+        messages: &loaded_ctx.messages,
+        reasoning_effort: cfg.provider.reasoning_effort.as_deref(),
+        max_tokens: cfg.provider.max_tokens,
+        enable_tools: cfg.runtime.enable_tools,
+        shell_info: &shell_info,
+        body_extras: &cfg.provider.body_extras,
+    };
+    let provider = OpenAiCompat::new(cfg.provider.base_url.clone(), placeholder_key)
+        .with_headers(cfg.provider.headers.clone());
+    let prepared = provider.prepare(&request);
+    print_prepared_request(&prepared);
+    ExitCode::SUCCESS
 }
 
 fn run_agent(
@@ -762,7 +542,8 @@ fn run_agent(
     output: OutputOptions,
     metadata: bool,
 ) -> ExitCode {
-    let provider = OpenAiCompat::new(cfg.provider.base_url.clone(), api_key);
+    let provider = OpenAiCompat::new(cfg.provider.base_url.clone(), api_key)
+        .with_headers(cfg.provider.headers.clone());
     let mut collector = JsonCollector::default();
     let collector_opt = if output.json {
         Some(&mut collector)
