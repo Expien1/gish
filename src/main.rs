@@ -29,8 +29,8 @@ use crate::input::{gather_init_prompt, gather_input};
 use crate::output::{
     JsonCollector, OutputOptions, RunOutput, print_json_output, print_prepared_request,
 };
-use crate::provider::ProviderError;
 use crate::provider::ChatRequest;
+use crate::provider::ProviderError;
 use crate::provider::openai_compat::{OpenAiCompat, PreparedRequest};
 use crate::shell::ShellKind;
 use crate::style::{BOLD_RED, DIM, Styler, YELLOW};
@@ -604,7 +604,10 @@ fn print_request(context_path: &Path, loaded: &config::LoadedConfig, style: &Sty
         Err(e) => return fail(UiError::new(1, e), style),
     };
     for warning in &loaded_ctx.warnings {
-        eprintln!("{}", style.paint_stderr(YELLOW, &format!("gish: {warning}")));
+        eprintln!(
+            "{}",
+            style.paint_stderr(YELLOW, &format!("gish: {warning}"))
+        );
     }
     match prepare_preview(cfg, &loaded_ctx.messages, cfg.output.stream) {
         Ok(prepared) => {
@@ -639,7 +642,10 @@ fn dry_run(
         Err(e) => return fail(UiError::new(1, e), style),
     };
     for warning in &loaded_ctx.warnings {
-        eprintln!("{}", style.paint_stderr(YELLOW, &format!("gish: {warning}")));
+        eprintln!(
+            "{}",
+            style.paint_stderr(YELLOW, &format!("gish: {warning}"))
+        );
     }
     match input {
         Some(text) => loaded_ctx.messages.push(Message::user(text)),
@@ -678,10 +684,18 @@ fn run_agent(
         .with_headers(cfg.provider.headers.clone())
         .with_endpoint(cfg.provider.endpoint.clone());
     let mut collector = JsonCollector::default();
-    let mut sink = RunOutput::new(output, if output.json { Some(&mut collector) } else { None });
-    let result = agent_loop::run(&provider, context_path, cfg, shell, &mut sink);
-    let content_streamed = sink.content_was_streamed();
-    drop(sink);
+    let (result, content_streamed) = {
+        let mut sink = RunOutput::new(
+            output,
+            if output.json {
+                Some(&mut collector)
+            } else {
+                None
+            },
+        );
+        let result = agent_loop::run(&provider, context_path, cfg, shell, &mut sink);
+        (result, sink.content_was_streamed())
+    };
     match result {
         Ok(Outcome::Final(text)) => {
             if output.json {

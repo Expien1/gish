@@ -96,5 +96,4 @@ mod tests {
         assert!(parse_shell_args("{\"command\": \"ls\", \"timeout_s\": \"soon\"}").is_err());
         assert!(parse_shell_args("[]").is_err());
     }
-
 }

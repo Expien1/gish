@@ -12,6 +12,10 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+/// One request header list as captured by the mock server.
+pub type HeaderList = Vec<(String, String)>;
+/// All captured header lists (one per request).
+pub type HeadersLog = Arc<Mutex<Vec<HeaderList>>>;
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 pub fn temp_dir(tag: &str) -> PathBuf {
@@ -35,7 +39,7 @@ pub struct MockServer {
     pub base_url: String,
     pub requests: Arc<Mutex<Vec<(String, Value)>>>,
     pub auths: Arc<Mutex<Vec<Option<String>>>>,
-    pub headers: Arc<Mutex<Vec<Vec<(String, String)>>>>,
+    pub headers: HeadersLog,
 }
 
 impl MockServer {
@@ -74,9 +78,9 @@ impl MockServer {
                 let Some((path, body, headers)) = read_request(stream.try_clone().unwrap()) else {
                     continue;
                 };
-                let auth = headers.iter().find_map(|(k, v)| {
-                    k.eq_ignore_ascii_case("authorization").then(|| v.clone())
-                });
+                let auth = headers
+                    .iter()
+                    .find_map(|(k, v)| k.eq_ignore_ascii_case("authorization").then(|| v.clone()));
                 headers_log.lock().unwrap().push(headers);
                 let scenario = path
                     .trim_start_matches('/')
@@ -101,7 +105,7 @@ impl MockServer {
     }
 }
 
-pub fn read_request(mut stream: TcpStream) -> Option<(String, Value, Vec<(String, String)>)> {
+pub fn read_request(mut stream: TcpStream) -> Option<(String, Value, HeaderList)> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     let header_end = loop {
@@ -132,7 +136,7 @@ pub fn read_request(mut stream: TcpStream) -> Option<(String, Value, Vec<(String
         }
         buf.extend_from_slice(&chunk[..n]);
     }
-    let headers: Vec<(String, String)> = head
+    let headers: HeaderList = head
         .lines()
         .skip(1)
         .filter_map(|l| {
@@ -213,4 +217,3 @@ pub fn load_messages(ctx: &Path) -> Vec<Value> {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect()
 }
-

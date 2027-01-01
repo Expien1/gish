@@ -12,7 +12,7 @@ fn temp_dir(tag: &str) -> PathBuf {
     common_temp_dir(&format!("cli-{tag}"))
 }
 
-fn gish(args: &[&str], cwd: &PathBuf) -> Output {
+fn gish(args: &[&str], cwd: &Path) -> Output {
     run_gish(cwd, args)
 }
 
@@ -773,7 +773,11 @@ fn missing_or_empty_base_url_and_model_exit_2() {
 #[test]
 fn dry_run_conflicts_and_multiple_input_sources() {
     let dir = temp_dir("dryrunconflict");
-    fs::write(dir.join("gish.jsonl"), "{\"role\":\"system\",\"content\":\"s\"}\n").unwrap();
+    fs::write(
+        dir.join("gish.jsonl"),
+        "{\"role\":\"system\",\"content\":\"s\"}\n",
+    )
+    .unwrap();
     for args in [
         vec!["--dry-run", "--json"],
         vec!["--dry-run", "--init"],

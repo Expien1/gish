@@ -1074,7 +1074,10 @@ fn passthrough_fields_headers_and_managed_warnings() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("field `stream` is managed by gish"), "{stderr}");
+    assert!(
+        stderr.contains("field `stream` is managed by gish"),
+        "{stderr}"
+    );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "done\n");
 
     let requests = server.requests.lock().unwrap();
@@ -1121,7 +1124,10 @@ fn managed_header_is_dropped_with_warning_and_authorization_stays_bearer() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("header `Authorization` is managed by gish"), "{stderr}");
+    assert!(
+        stderr.contains("header `Authorization` is managed by gish"),
+        "{stderr}"
+    );
     let headers = server.headers.lock().unwrap();
     assert_eq!(headers.len(), 1);
     let auths: Vec<_> = headers[0]
@@ -1222,26 +1228,44 @@ fn print_request_previews_without_side_effects() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.starts_with(&format!("POST {}/printreq/chat/completions\n", server.base_url)), "{stdout}");
+    assert!(
+        stdout.starts_with(&format!(
+            "POST {}/printreq/chat/completions\n",
+            server.base_url
+        )),
+        "{stdout}"
+    );
     assert!(stdout.contains("Authorization: Bearer ***"), "{stdout}");
-    assert!(stdout.contains("Content-Type: application/json"), "{stdout}");
+    assert!(
+        stdout.contains("Content-Type: application/json"),
+        "{stdout}"
+    );
     assert!(stdout.contains("X-Custom: ok"), "{stdout}");
     assert!(!stdout.contains("mock-key"), "{stdout}");
     let body_text = stdout.split_once("\n\n").expect("headers/body separator").1;
     let body: Value = serde_json::from_str(body_text).unwrap();
     assert_eq!(body["model"], json!("mock-model"));
     assert_eq!(body["stream"], json!(false));
-    assert_eq!(body["thinking"], json!({"type": "enabled", "clear_thinking": false}));
+    assert_eq!(
+        body["thinking"],
+        json!({"type": "enabled", "clear_thinking": false})
+    );
     assert_eq!(body["messages"].as_array().unwrap().len(), 1);
     assert_eq!(body["messages"][0]["role"], json!("system"));
 
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("field `stream` is managed by gish"), "{stderr}");
+    assert!(
+        stderr.contains("field `stream` is managed by gish"),
+        "{stderr}"
+    );
 
     // No network request and no file mutations.
     assert!(server.requests.lock().unwrap().is_empty());
     assert_eq!(fs::read_to_string(&ctx).unwrap(), before_ctx);
-    assert_eq!(fs::read_to_string(dir.join("gish.toml")).unwrap(), before_cfg);
+    assert_eq!(
+        fs::read_to_string(dir.join("gish.toml")).unwrap(),
+        before_cfg
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1251,7 +1275,10 @@ fn print_request_without_api_key_and_with_no_tools() {
     let (dir, ctx) = setup(&server, "printreqnokey", "");
     fs::write(
         dir.join("gish.toml"),
-        format!("[provider]\nbase_url = \"{}/printreqnokey\"\nmodel = \"m\"\n", server.base_url),
+        format!(
+            "[provider]\nbase_url = \"{}/printreqnokey\"\nmodel = \"m\"\n",
+            server.base_url
+        ),
     )
     .unwrap();
     let out = run_gish(
@@ -1277,7 +1304,11 @@ fn print_request_without_api_key_and_with_no_tools() {
 #[test]
 fn print_request_conflicts_are_usage_errors() {
     let dir = temp_dir("printreqconflict");
-    fs::write(dir.join("gish.jsonl"), "{\"role\":\"system\",\"content\":\"s\"}\n").unwrap();
+    fs::write(
+        dir.join("gish.jsonl"),
+        "{\"role\":\"system\",\"content\":\"s\"}\n",
+    )
+    .unwrap();
     for args in [
         vec!["--print-request", "--json"],
         vec!["--print-request", "--init"],
@@ -1366,7 +1397,10 @@ fn endpoint_override_and_base_url_query_work() {
 fn parse_preview(stdout: &str) -> (String, Vec<(String, String)>, Value) {
     let mut lines = stdout.lines();
     let first = lines.next().expect("POST line");
-    let url = first.strip_prefix("POST ").expect("POST prefix").to_string();
+    let url = first
+        .strip_prefix("POST ")
+        .expect("POST prefix")
+        .to_string();
     let mut headers = Vec::new();
     for line in lines.by_ref() {
         if line.is_empty() {
@@ -1391,7 +1425,10 @@ fn dry_run_prints_first_request_with_input_and_no_side_effects() {
     let before_cfg = fs::read_to_string(dir.join("gish.toml")).unwrap();
     let before_ctx = fs::read_to_string(&ctx).unwrap();
 
-    let out = run_gish(&dir, &["--dry-run", "-c", ctx.to_str().unwrap(), "hello dry"]);
+    let out = run_gish(
+        &dir,
+        &["--dry-run", "-c", ctx.to_str().unwrap(), "hello dry"],
+    );
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -1424,7 +1461,10 @@ fn dry_run_prints_first_request_with_input_and_no_side_effects() {
     // No network request and no file changes (context, shell path, api_key obfuscation).
     assert!(server.requests.lock().unwrap().is_empty());
     assert_eq!(fs::read_to_string(&ctx).unwrap(), before_ctx);
-    assert_eq!(fs::read_to_string(dir.join("gish.toml")).unwrap(), before_cfg);
+    assert_eq!(
+        fs::read_to_string(dir.join("gish.toml")).unwrap(),
+        before_cfg
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1580,7 +1620,7 @@ fn stream_text_and_reasoning_with_flag_and_config() {
                     json!({"role": "assistant", "reasoning_content": "think-"}),
                     json!({"reasoning_content": "1"}),
                     json!({"content": "hel"}),
-                    json!({"content": "lo", "finish_reason": "stop"}) ,
+                    json!({"content": "lo", "finish_reason": "stop"}),
                     json!({}),
                 ],
                 true,
@@ -1613,7 +1653,9 @@ fn stream_text_and_reasoning_with_flag_and_config() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let reasoning_pos = stdout.find("think-1").expect("reasoning printed when enabled");
+    let reasoning_pos = stdout
+        .find("think-1")
+        .expect("reasoning printed when enabled");
     let content_pos = stdout.find("hello").expect("content printed");
     assert!(reasoning_pos < content_pos, "{stdout}");
     assert!(stdout.ends_with("hello\n"), "{stdout:?}");
@@ -1689,7 +1731,10 @@ fn stream_tool_call_runs_and_continues() {
                 ),
             )
         } else {
-            (200, sse_deltas(&[json!({"content": "done", "finish_reason": "stop"})], true))
+            (
+                200,
+                sse_deltas(&[json!({"content": "done", "finish_reason": "stop"})], true),
+            )
         }
     });
     let (dir, ctx) = setup(&server, "streamtool", "");
@@ -1809,13 +1854,16 @@ data: {\"error\":{\"message\":\"boom\"}}\n\n"
 
 #[test]
 fn stream_conflicts_and_preview_reflects_stream_flag() {
-    let server = MockServer::start_sse(|_, _n, _| {
-        (200, sse_deltas(&[json!({"content": "ok"})], true))
-    });
+    let server =
+        MockServer::start_sse(|_, _n, _| (200, sse_deltas(&[json!({"content": "ok"})], true)));
 
     // CLI conflict: --stream with --json.
     let dir = temp_dir("streamconflict");
-    fs::write(dir.join("gish.jsonl"), "{\"role\":\"system\",\"content\":\"s\"}\n").unwrap();
+    fs::write(
+        dir.join("gish.jsonl"),
+        "{\"role\":\"system\",\"content\":\"s\"}\n",
+    )
+    .unwrap();
     for args in [
         vec!["--stream", "--json"],
         vec!["--stream", "--init"],
@@ -1848,10 +1896,7 @@ fn stream_conflicts_and_preview_reflects_stream_flag() {
         stderr.contains("streaming output cannot be combined with JSON output"),
         "{stderr}"
     );
-    assert!(
-        stderr.contains("Try 'gish --help' for usage."),
-        "{stderr}"
-    );
+    assert!(stderr.contains("Try 'gish --help' for usage."), "{stderr}");
     assert!(!stderr.contains("Usage:"), "{stderr}");
     assert!(server.requests.lock().unwrap().is_empty());
     fs::remove_dir_all(dir).unwrap();

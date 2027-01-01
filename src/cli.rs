@@ -215,7 +215,6 @@ pub(crate) fn obfuscate_conflict(args: &Args) -> Option<&'static str> {
     None
 }
 
-
 /// Return the first option that cannot be combined with `--print-request`.
 pub(crate) fn print_request_conflict(args: &Args) -> Option<&'static str> {
     if args.init {

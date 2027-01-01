@@ -182,14 +182,32 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          python3 - "$tag" <<'PY'
+          import re, sys, pathlib
+          tag = sys.argv[1]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = rf"^## \[{re.escape(tag)}\][^\n]*\n(.*?)(?=^## \[|\Z)"
+          m = re.search(pattern, text, re.M | re.S)
+          if not m:
+              sys.exit(f"CHANGELOG.md has no section for [{tag}]; add it before tagging")
+          body = m.group(1).strip() + "\n"
+          if not body.strip():
+              sys.exit(f"CHANGELOG.md section for [{tag}] is empty")
+          pathlib.Path(".release-notes.md").write_text(body, encoding="utf-8")
+          PY
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
-          generate_release_notes: true
+          body_path: .release-notes.md
 
   publish:
     needs: verify
@@ -206,13 +224,14 @@ jobs:
 Notes:
 
 - Manual `workflow_dispatch` has no tag, so `verify/build` still run as a dry run while `release` and `publish` are skipped.
+- Release body comes from `CHANGELOG.md`: the workflow extracts the `## [<version>]` section matching the tag and fails if it is missing or empty. Only the latest release notes are kept in `CHANGELOG.md` (delete older sections when preparing a new release); older notes remain in git history and on the GitHub Releases page.
 - Optional: add `ubuntu-24.04-arm` for Linux arm64 (subject to arm64 runner availability on public repos); for Windows without VC++ runtime add `env: RUSTFLAGS: -C target-feature=+crt-static` to the build step; unsigned macOS binaries may be blocked by Gatekeeper on first run—document right-click open in the README or add codesign+notarization later.
 - For Trusted Publishing: remove the `env` from the `publish` job, add `environment: crates-io` and `permissions: { id-token: write }` to that job, and bind the repo/workflow in crates.io settings.
 - For `cargo-binstall` later, keep the `gish-vX.Y.Z-<target>.tar.gz` naming (or follow binstall docs); Homebrew tap/Scoop/winget manifests can be maintained separately after stable releases.
 
 ## 4. Release checklist (every release)
 
-1. bump `version` in `Cargo.toml`, update CHANGELOG (if any), commit and push `main`.
+1. bump `version` in `Cargo.toml`; replace `CHANGELOG.md` with the `## [X.Y.Z]` section for this release (English, sections Added/Changed/Breaking as needed; only the latest release is kept—older notes live in git history and GitHub Releases; include a compare link to the previous tag); commit and push `main`.
 2. Ensure CI is green (especially the first Linux/macOS verification).
 3. Tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 4. Watch the `Release` workflow in Actions: verify → build (4 platforms) → GitHub Release → crates.io publish.

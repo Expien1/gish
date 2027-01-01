@@ -363,7 +363,9 @@ mod tests {
         let err = parse_chunk(r#"{"error":{"message":"rate limited","type":"x"}}"#).unwrap_err();
         assert!(err.contains("stream error: rate limited"), "{err}");
         // Chunk with only usage and no choices is valid.
-        let deltas = parse_chunk(r#"{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2}}"#).unwrap();
+        let deltas =
+            parse_chunk(r#"{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":2}}"#)
+                .unwrap();
         assert!(matches!(deltas.as_slice(), [Delta::Usage(_)]));
     }
 
@@ -374,10 +376,19 @@ mod tests {
             &mut acc,
             r#"{"choices":[{"delta":{"role":"assistant","reasoning_content":"thin"}}]}"#,
         );
-        apply_all(&mut acc, r#"{"choices":[{"delta":{"reasoning_content":"king"}}]}"#);
+        apply_all(
+            &mut acc,
+            r#"{"choices":[{"delta":{"reasoning_content":"king"}}]}"#,
+        );
         apply_all(&mut acc, r#"{"choices":[{"delta":{"content":"你"}}]}"#);
-        apply_all(&mut acc, r#"{"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}"#);
-        apply_all(&mut acc, r#"{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4}}"#);
+        apply_all(
+            &mut acc,
+            r#"{"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}"#,
+        );
+        apply_all(
+            &mut acc,
+            r#"{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4}}"#,
+        );
         let resp = acc.finish();
         assert_eq!(resp.content.as_deref(), Some("你好"));
         assert_eq!(resp.reasoning_content.as_deref(), Some("thinking"));
@@ -440,7 +451,10 @@ mod tests {
         let mut acc = SseAccumulator::new();
         apply_all(&mut acc, r#"{"choices":[{"delta":{"content":""}}]}"#);
         apply_all(&mut acc, r#"{"choices":[{"delta":{"tags":["a"]}}]}"#);
-        apply_all(&mut acc, r#"{"choices":[{"delta":{"tags":["b"],"content":null}}]}"#);
+        apply_all(
+            &mut acc,
+            r#"{"choices":[{"delta":{"tags":["b"],"content":null}}]}"#,
+        );
         let resp = acc.finish();
         assert_eq!(resp.content, None);
         assert_eq!(resp.extra["tags"], json!(["a", "b"]));

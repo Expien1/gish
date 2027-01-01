@@ -243,7 +243,6 @@ pub(crate) fn print_json_output(collector: &JsonCollector, metadata: bool) {
     println!("{}", Value::Object(map));
 }
 
-
 /// Print a prepared request for `--print-request` (headers masked).
 pub(crate) fn print_prepared_request(prepared: &PreparedRequest) {
     println!("POST {}", prepared.url);
@@ -288,14 +287,26 @@ mod tests {
 
     #[test]
     fn mask_header_value_masks_sensitive_names_only() {
-        assert_eq!(mask_header_value("Authorization", "Bearer sk-123"), "Bearer ***");
-        assert_eq!(mask_header_value("authorization", "Bearer sk-123"), "Bearer ***");
+        assert_eq!(
+            mask_header_value("Authorization", "Bearer sk-123"),
+            "Bearer ***"
+        );
+        assert_eq!(
+            mask_header_value("authorization", "Bearer sk-123"),
+            "Bearer ***"
+        );
         assert_eq!(mask_header_value("Authorization", "raw"), "***");
-        assert_eq!(mask_header_value("Authorization", "Bearer <unset>"), "Bearer <unset>");
+        assert_eq!(
+            mask_header_value("Authorization", "Bearer <unset>"),
+            "Bearer <unset>"
+        );
         assert_eq!(mask_header_value("x-api-key", "abc"), "***");
         assert_eq!(mask_header_value("X-Auth-Token", "abc"), "***");
         assert_eq!(mask_header_value("Cookie", "a=b"), "***");
-        assert_eq!(mask_header_value("Content-Type", "application/json"), "application/json");
+        assert_eq!(
+            mask_header_value("Content-Type", "application/json"),
+            "application/json"
+        );
         assert_eq!(mask_header_value("X-Custom", "visible"), "visible");
     }
 }

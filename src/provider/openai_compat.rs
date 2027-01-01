@@ -9,12 +9,12 @@ use serde_json::{Map, Value, json};
 
 use crate::provider::sse::{self, SseAccumulator, SseLine};
 use crate::provider::{ChatRequest, ChatResponse, Provider, ProviderError};
-use crate::tools::shell_tool_schema;
 #[cfg(test)]
 use crate::tools::parse_shell_args;
-use crate::types::{ToolCall, Usage};
+use crate::tools::shell_tool_schema;
 #[cfg(test)]
 use crate::types::Message;
+use crate::types::{ToolCall, Usage};
 
 /// Global HTTP timeout for one chat request (covers long reasoning turns).
 const HTTP_TIMEOUT_S: u64 = 600;
@@ -455,7 +455,6 @@ mod tests {
         let body_no_tools = build_request_body(&req_no_tools);
         assert!(body_no_tools.get("tools").is_none());
         assert!(body_no_tools.get("tool_choice").is_none());
-
     }
 
     #[test]
@@ -495,7 +494,10 @@ mod tests {
             stream: false,
         };
         let body = build_request_body(&req);
-        assert_eq!(body["thinking"], json!({"type": "enabled", "clear_thinking": false}));
+        assert_eq!(
+            body["thinking"],
+            json!({"type": "enabled", "clear_thinking": false})
+        );
         assert_eq!(body["enable_thinking"], json!(true));
         assert_eq!(body["temperature"], json!(0.7));
         assert_eq!(body["stop"], json!(["###", "END"]));
@@ -576,8 +578,8 @@ mod tests {
         };
         let mut headers = BTreeMap::new();
         headers.insert("X-Custom".to_string(), "v".to_string());
-        let provider = OpenAiCompat::new("https://example.test/api/v4/", "sk-test")
-            .with_headers(headers);
+        let provider =
+            OpenAiCompat::new("https://example.test/api/v4/", "sk-test").with_headers(headers);
         let prepared = provider.prepare(&req);
         assert_eq!(prepared.url, "https://example.test/api/v4/chat/completions");
         assert_eq!(
@@ -641,14 +643,25 @@ mod tests {
         let value = serde_json::to_value(&plain).unwrap();
         let tc_keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
         assert_eq!(tc_keys, vec!["function", "id", "type"]);
-        let fn_keys: Vec<_> = value["function"].as_object().unwrap().keys().cloned().collect();
+        let fn_keys: Vec<_> = value["function"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
         assert_eq!(fn_keys, vec!["arguments", "name"]);
     }
 
     #[test]
     fn chat_endpoint_handles_override_trailing_slashes_and_query() {
-        assert_eq!(chat_endpoint("https://x/api", None), "https://x/api/chat/completions");
-        assert_eq!(chat_endpoint("https://x/api/", None), "https://x/api/chat/completions");
+        assert_eq!(
+            chat_endpoint("https://x/api", None),
+            "https://x/api/chat/completions"
+        );
+        assert_eq!(
+            chat_endpoint("https://x/api/", None),
+            "https://x/api/chat/completions"
+        );
         assert_eq!(
             chat_endpoint("https://x/v1?api-version=2024-01&x=1", None),
             "https://x/v1/chat/completions?api-version=2024-01&x=1"
@@ -832,9 +845,7 @@ data: [DONE]\n\n";
         let req = request(&msgs);
         let provider = OpenAiCompat::new(base, "sk-test");
         let mut called = false;
-        let resp = provider
-            .chat_stream(&req, &mut |_| called = true)
-            .unwrap();
+        let resp = provider.chat_stream(&req, &mut |_| called = true).unwrap();
         assert_eq!(resp.content.as_deref(), Some("plain"));
         assert!(!called, "no deltas on JSON fallback");
         assert_eq!(

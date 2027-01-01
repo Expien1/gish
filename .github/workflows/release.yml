@@ -74,14 +74,32 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          python3 - "$tag" <<'PY'
+          import re, sys, pathlib
+          tag = sys.argv[1]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = rf"^## \[{re.escape(tag)}\][^\n]*\n(.*?)(?=^## \[|\Z)"
+          m = re.search(pattern, text, re.M | re.S)
+          if not m:
+              sys.exit(f"CHANGELOG.md has no section for [{tag}]; add it before tagging")
+          body = m.group(1).strip() + "\n"
+          if not body.strip():
+              sys.exit(f"CHANGELOG.md section for [{tag}] is empty")
+          pathlib.Path(".release-notes.md").write_text(body, encoding="utf-8")
+          PY
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
-          generate_release_notes: true
+          body_path: .release-notes.md
 
   publish:
     needs: verify

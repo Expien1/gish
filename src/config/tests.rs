@@ -3,7 +3,6 @@
 use super::*;
 use std::fs;
 
-
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "gish-config-test-{}-{}-{}",
@@ -21,7 +20,10 @@ fn temp_dir(tag: &str) -> PathBuf {
 #[test]
 fn color_choice_parses() {
     assert_eq!(ColorChoice::from_str("auto").unwrap(), ColorChoice::Auto);
-    assert_eq!(ColorChoice::from_str("always").unwrap(), ColorChoice::Always);
+    assert_eq!(
+        ColorChoice::from_str("always").unwrap(),
+        ColorChoice::Always
+    );
     assert_eq!(ColorChoice::from_str("never").unwrap(), ColorChoice::Never);
     assert!(ColorChoice::from_str("sometimes").is_err());
 }
@@ -166,7 +168,8 @@ fn passthrough_values_parse_into_json() {
 
 #[test]
 fn endpoint_override_parses_and_empty_means_unset() {
-    let cfg = parse("[provider]\nendpoint = \"https://example.test/v1/chat/completions\"\n").unwrap();
+    let cfg =
+        parse("[provider]\nendpoint = \"https://example.test/v1/chat/completions\"\n").unwrap();
     assert_eq!(
         cfg.provider.endpoint.as_deref(),
         Some("https://example.test/v1/chat/completions")
@@ -194,7 +197,12 @@ fn headers_parse_and_gish_owned_headers_are_filtered_with_warning() {
     assert_eq!(loaded.config.provider.headers.len(), 1);
     assert_eq!(loaded.config.provider.headers["X-Custom"], "v");
     assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
-    assert!(loaded.warnings.iter().any(|w| w.contains("`Authorization`")));
+    assert!(
+        loaded
+            .warnings
+            .iter()
+            .any(|w| w.contains("`Authorization`"))
+    );
     assert!(loaded.warnings.iter().any(|w| w.contains("`Content-Type`")));
     fs::remove_dir_all(dir).unwrap();
 }
@@ -232,7 +240,12 @@ fn provider_warnings_dedupe_and_flag_stream_options() {
     let loaded = resolve_explicit(&path).unwrap();
     assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
     assert!(loaded.warnings.iter().any(|w| w.contains("`stream`")));
-    assert!(loaded.warnings.iter().any(|w| w.contains("`stream_options`")));
+    assert!(
+        loaded
+            .warnings
+            .iter()
+            .any(|w| w.contains("`stream_options`"))
+    );
     // Dedupe across layers: user + project both ignoring `stream` -> one warning.
     let project = dir.join("project.toml");
     fs::write(&project, "[provider]\nstream = true\n").unwrap();
@@ -261,7 +274,10 @@ fn passthrough_merges_per_key_across_layers_with_shallow_replacement() {
     let loaded = resolve_layered(Some(&project), Some(&user)).unwrap();
     let p = &loaded.config.provider;
     // Shallow replacement of the nested object; sibling keys are kept.
-    assert_eq!(p.body_extras["thinking"], serde_json::json!({"type": "disabled"}));
+    assert_eq!(
+        p.body_extras["thinking"],
+        serde_json::json!({"type": "disabled"})
+    );
     assert_eq!(p.body_extras["stop"], serde_json::json!(["a"]));
     assert_eq!(p.headers["X-A"], "project");
     assert_eq!(p.headers["X-B"], "b");
@@ -296,10 +312,9 @@ fn output_section_parses() {
     assert_eq!(cfg.output.metadata, Some(true));
     assert_eq!(cfg.output.tools, Some(ToolOutputMode::CallOnly));
     assert_eq!(cfg.output.thinking, Some(true));
-    let cfg = parse(
-        "[output]\nformat = \"text\"\nmetadata = false\ntools = \"off\"\nthinking = false\n",
-    )
-    .unwrap();
+    let cfg =
+        parse("[output]\nformat = \"text\"\nmetadata = false\ntools = \"off\"\nthinking = false\n")
+            .unwrap();
     assert_eq!(cfg.output.format, Some(OutputFormat::Text));
     assert_eq!(cfg.output.metadata, Some(false));
     assert_eq!(cfg.output.tools, Some(ToolOutputMode::Off));
@@ -584,7 +599,10 @@ fn provider_templates_parse_and_contain_required_fields() {
         let cfg = parse(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         assert_eq!(cfg.provider.api_key, None, "{}", path.display());
         assert!(
-            cfg.provider.base_url.as_deref().is_some_and(|v| !v.is_empty()),
+            cfg.provider
+                .base_url
+                .as_deref()
+                .is_some_and(|v| !v.is_empty()),
             "{}: missing base_url",
             path.display()
         );
@@ -617,10 +635,7 @@ fn higher_layer_empty_strings_do_not_clear_lower_values() {
     assert_eq!(p.base_url, "https://user.example");
     assert_eq!(p.model, "user-model");
     assert_eq!(p.endpoint.as_deref(), Some("https://user.example/ep"));
-    assert_eq!(
-        loaded.config.runtime.shell,
-        Some(PathBuf::from("/bin/sh"))
-    );
+    assert_eq!(loaded.config.runtime.shell, Some(PathBuf::from("/bin/sh")));
     fs::remove_dir_all(dir).unwrap();
 }
 

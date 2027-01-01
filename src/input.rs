@@ -89,4 +89,3 @@ pub(crate) fn gather_input(args: &Args) -> Result<Option<String>, UiError> {
         )),
     }
 }
-

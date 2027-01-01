@@ -12,7 +12,6 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-
 /// Default per-command timeout in seconds.
 pub const DEFAULT_TIMEOUT_S: u64 = 600;
 /// Hard upper bound for `timeout_s` in seconds.

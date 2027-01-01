@@ -127,12 +127,10 @@ pub fn run(
         if response.tool_calls.len() > 1 {
             eprintln!(
                 "{}",
-                output
-                    .style()
-                    .paint_stderr(
-                        YELLOW,
-                        "gish: multiple tool_calls returned; only the first is executed"
-                    )
+                output.style().paint_stderr(
+                    YELLOW,
+                    "gish: multiple tool_calls returned; only the first is executed"
+                )
             );
         }
         let tool_call = response
@@ -141,7 +139,8 @@ pub fn run(
             .next()
             .expect("non-empty tool_calls");
         let reasoning = response.reasoning_content;
-        let mut assistant = Message::assistant(None, reasoning.clone(), Some(vec![tool_call.clone()]));
+        let mut assistant =
+            Message::assistant(None, reasoning.clone(), Some(vec![tool_call.clone()]));
         assistant.extra = response.extra.clone();
         context::append(context_path, &assistant).map_err(anyhow::Error::msg)?;
         if output.tools() != ToolOutputMode::Off {
@@ -183,9 +182,10 @@ pub fn run(
             if !summary.is_empty() {
                 eprintln!(
                     "{}",
-                    output
-                        .style()
-                        .paint_stderr(crate::style::DIM, &format!("gish: last tool result: {summary}"))
+                    output.style().paint_stderr(
+                        crate::style::DIM,
+                        &format!("gish: last tool result: {summary}")
+                    )
                 );
             }
             eprintln!(

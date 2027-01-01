@@ -17,7 +17,6 @@ use std::str::FromStr;
 
 use serde_json::{Map, Value};
 
-
 mod parse;
 mod paths;
 mod template;
@@ -319,9 +318,9 @@ pub fn resolve_explicit(path: &Path) -> Result<LoadedConfig, String> {
     let mut config = Config::defaults();
     let layer = load_file_required(path)?;
     let api_key_source = layer.provider.api_key.is_some().then(|| path.to_path_buf());
-    let mut ignored = layer.provider.ignored_keys.clone();
+    let ignored = layer.provider.ignored_keys.clone();
     apply(&mut config, layer);
-    let warnings = finalize_provider(&mut config, &mut ignored);
+    let warnings = finalize_provider(&mut config, &ignored);
     Ok(LoadedConfig {
         config,
         source_file: Some(path.to_path_buf()),
@@ -352,7 +351,7 @@ pub fn resolve_layered(
             source_file = Some(path.to_path_buf());
         }
     }
-    let warnings = finalize_provider(&mut config, &mut ignored);
+    let warnings = finalize_provider(&mut config, &ignored);
     Ok(LoadedConfig {
         config,
         source_file,
@@ -425,7 +424,7 @@ fn apply(config: &mut Config, layer: FileConfig) {
 ///
 /// Pure with respect to the effective config: mutates only to remove
 /// gish-managed headers. Warning order is stable and deduplicated.
-fn finalize_provider(config: &mut Config, ignored: &mut Vec<String>) -> Vec<String> {
+fn finalize_provider(config: &mut Config, ignored: &[String]) -> Vec<String> {
     let (headers, mut warnings) = filter_managed_headers(&config.provider.headers);
     config.provider.headers = headers;
     warnings.extend(provider_warnings(&config.provider.body_extras, ignored));
@@ -440,7 +439,8 @@ fn filter_managed_headers(
     let mut warnings = Vec::new();
     for (name, value) in headers {
         if name.eq_ignore_ascii_case("authorization") || name.eq_ignore_ascii_case("content-type") {
-            let warning = format!("provider: header `{name}` is managed by gish and will be ignored");
+            let warning =
+                format!("provider: header `{name}` is managed by gish and will be ignored");
             push_unique(&mut warnings, warning);
         } else {
             kept.insert(name.clone(), value.clone());
@@ -492,4 +492,3 @@ pub fn load_file(path: &Path) -> Result<Option<FileConfig>, String> {
 pub fn load_file_required(path: &Path) -> Result<FileConfig, String> {
     load_file(path)?.ok_or_else(|| format!("config file not found: {}", path.display()))
 }
-

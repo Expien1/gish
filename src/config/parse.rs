@@ -14,7 +14,6 @@ use std::str::FromStr;
 
 use serde_json::{Map, Value};
 
-
 use super::{ColorChoice, FileConfig, OutputFormat, ToolOutputMode};
 
 /// Request-body keys gish computes itself; user values are ignored with a warning.
@@ -245,9 +244,9 @@ fn validate_header_name(name: &str, line_no: usize) -> Result<(), String> {
     if name.is_empty() {
         return Err(format!("line {line_no}: header name must not be empty"));
     }
-    let valid = name.chars().all(|c| {
-        c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c)
-    });
+    let valid = name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c));
     if !valid {
         return Err(format!("line {line_no}: invalid header name `{name}`"));
     }
@@ -543,7 +542,15 @@ impl<'a> ValueParser<'a> {
         let lower = token.to_ascii_lowercase();
         if matches!(
             lower.as_str(),
-            "nan" | "+nan" | "-nan" | "inf" | "+inf" | "-inf" | "infinity" | "+infinity" | "-infinity"
+            "nan"
+                | "+nan"
+                | "-nan"
+                | "inf"
+                | "+inf"
+                | "-inf"
+                | "infinity"
+                | "+infinity"
+                | "-infinity"
         ) {
             return Err(format!(
                 "line {line_no}: `{token}` is not representable in JSON"
