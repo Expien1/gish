@@ -422,6 +422,47 @@ fn truncate_output(full: &str) -> (String, Option<PathBuf>) {
     (output, saved.then_some(path))
 }
 
+/// Result of running one shell command.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShellOutput {
+    /// Process exit code; `None` when the command timed out before exiting.
+    pub exit_code: Option<i32>,
+    /// Merged stdout+stderr, middle-truncated when larger than `OUTPUT_MAX_CHARS`.
+    pub output: String,
+    /// Whether the command was killed by the timeout.
+    pub timed_out: bool,
+    /// Wall-clock execution time in seconds.
+    pub duration_s: f64,
+    /// Path to the full, untruncated output if truncation occurred.
+    pub full_output_path: Option<PathBuf>,
+}
+
+impl ShellOutput {
+    /// Render this result as the text content of a `role: "tool"` message.
+    pub fn tool_content(&self) -> String {
+        let mut content = self.output.clone();
+        if !content.is_empty() && !content.ends_with('\n') {
+            content.push('\n');
+        }
+        if let Some(path) = &self.full_output_path {
+            content.push_str(&format!("[full output: {}]\n", path.display()));
+        }
+        if self.timed_out {
+            content.push_str(&format!(
+                "[timeout: killed after {}s]",
+                self.duration_s.round() as u64
+            ));
+        } else {
+            let exit = match self.exit_code {
+                Some(code) => code.to_string(),
+                None => "none".into(),
+            };
+            content.push_str(&format!("[exit: {}, {:.1}s]", exit, self.duration_s));
+        }
+        content
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -682,46 +723,5 @@ mod tests {
         let err = resolve(Some(&unknown.to_string_lossy())).unwrap_err();
         assert!(err.0.contains("unsupported shell"), "{}", err.0);
         let _ = std::fs::remove_file(&unknown);
-    }
-}
-
-/// Result of running one shell command.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ShellOutput {
-    /// Process exit code; `None` when the command timed out before exiting.
-    pub exit_code: Option<i32>,
-    /// Merged stdout+stderr, middle-truncated when larger than `OUTPUT_MAX_CHARS`.
-    pub output: String,
-    /// Whether the command was killed by the timeout.
-    pub timed_out: bool,
-    /// Wall-clock execution time in seconds.
-    pub duration_s: f64,
-    /// Path to the full, untruncated output if truncation occurred.
-    pub full_output_path: Option<PathBuf>,
-}
-
-impl ShellOutput {
-    /// Render this result as the text content of a `role: "tool"` message.
-    pub fn tool_content(&self) -> String {
-        let mut content = self.output.clone();
-        if !content.is_empty() && !content.ends_with('\n') {
-            content.push('\n');
-        }
-        if let Some(path) = &self.full_output_path {
-            content.push_str(&format!("[full output: {}]\n", path.display()));
-        }
-        if self.timed_out {
-            content.push_str(&format!(
-                "[timeout: killed after {}s]",
-                self.duration_s.round() as u64
-            ));
-        } else {
-            let exit = match self.exit_code {
-                Some(code) => code.to_string(),
-                None => "none".into(),
-            };
-            content.push_str(&format!("[exit: {}, {:.1}s]", exit, self.duration_s));
-        }
-        content
     }
 }
