@@ -19,8 +19,6 @@ use super::{ColorChoice, FileConfig, OutputFormat, ToolOutputMode};
 
 /// Request-body keys gish computes itself; user values are ignored with a warning.
 pub(crate) const GISH_OWNED_BODY_KEYS: &[&str] = &["messages", "tools", "tool_choice", "stream"];
-/// Provider keys reserved for future gish features; written values are ignored.
-pub(crate) const RESERVED_PROVIDER_KEYS: &[&str] = &["preset"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Section {
@@ -230,7 +228,7 @@ fn parse_provider_key(
         other => {
             // Accepted TOML value for every passthrough key (also validates ignored keys).
             let value = parse_value(raw_value, line_no)?;
-            if GISH_OWNED_BODY_KEYS.contains(&other) || RESERVED_PROVIDER_KEYS.contains(&other) {
+            if GISH_OWNED_BODY_KEYS.contains(&other) {
                 cfg.provider.ignored_keys.push(other.to_string());
             } else {
                 cfg.provider.body_extras.insert(other.to_string(), value);

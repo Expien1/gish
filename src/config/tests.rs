@@ -199,9 +199,9 @@ fn headers_parse_and_gish_owned_headers_are_filtered_with_warning() {
 }
 
 #[test]
-fn gish_owned_and_reserved_keys_warn_and_are_not_passed_through() {
+fn gish_owned_keys_warn_and_are_not_passed_through() {
     let cfg = parse(
-        "[provider]\nstream = true\ntools = []\nmessages = []\ntool_choice = \"none\"\npreset = \"doubao\"\nthinking = { type = \"enabled\" }\n",
+        "[provider]\nstream = true\ntools = []\nmessages = []\ntool_choice = \"none\"\nthinking = { type = \"enabled\" }\n",
     )
     .unwrap();
     assert_eq!(cfg.provider.body_extras.len(), 1);
@@ -212,7 +212,6 @@ fn gish_owned_and_reserved_keys_warn_and_are_not_passed_through() {
         ignored,
         vec![
             "messages".to_string(),
-            "preset".to_string(),
             "stream".to_string(),
             "tool_choice".to_string(),
             "tools".to_string(),
@@ -226,14 +225,13 @@ fn provider_warnings_dedupe_and_flag_stream_options() {
     let path = dir.join("gish.toml");
     fs::write(
         &path,
-        "[provider]\nstream = true\nstream_options = { include_usage = true }\npreset = \"p\"\n",
+        "[provider]\nstream = true\nstream_options = { include_usage = true }\n",
     )
     .unwrap();
     let loaded = resolve_explicit(&path).unwrap();
-    assert_eq!(loaded.warnings.len(), 3, "{:?}", loaded.warnings);
+    assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
     assert!(loaded.warnings.iter().any(|w| w.contains("`stream`")));
     assert!(loaded.warnings.iter().any(|w| w.contains("`stream_options`")));
-    assert!(loaded.warnings.iter().any(|w| w.contains("`preset`")));
     // Dedupe across layers: user + project both ignoring `stream` -> one warning.
     let project = dir.join("project.toml");
     fs::write(&project, "[provider]\nstream = true\n").unwrap();

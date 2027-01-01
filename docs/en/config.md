@@ -79,7 +79,7 @@ Merge order for one request body (per key; later wins):
 1. passthrough entries (project `gish.toml` overrides user config per key; nested objects are replaced wholesale, not deep-merged);
 2. gish-owned fields (`model`; `messages`; `tools` + `tool_choice` only when `enable_tools`; `stream: false`).
 
-The only typed (non-passthrough) `[provider]` keys are `api_key`, `base_url`, `endpoint`, `model`, `headers`. Keys gish owns are **ignored with a stderr warning** if the user writes them: `model` via extras is impossible (it is typed), and `messages`, `tools`, `tool_choice`, `stream` are ignored with a warning. `preset` is reserved for future features and also ignored with a warning (it never reaches the body). `stream_options` is passed through with a warning because gish sends non-streaming requests and some providers may reject it.
+The only typed (non-passthrough) `[provider]` keys are `api_key`, `base_url`, `endpoint`, `model`, `headers`. Keys gish owns are **ignored with a stderr warning** if the user writes them: `model` via extras is impossible (it is typed), and `messages`, `tools`, `tool_choice`, `stream` are ignored with a warning. `stream_options` is passed through with a warning because gish sends non-streaming requests and some providers may reject it.
 
 `headers = { "X-Custom" = "value" }` adds extra HTTP headers (inline table of string values; header names must be valid HTTP tokens; values must not contain CR/LF). `Authorization` and `Content-Type` are managed by gish (`Bearer <api_key>` / `application/json`) and are ignored with a warning if the user sets them; `api_key` remains required. Header names merge per key across layers.
 

@@ -445,14 +445,13 @@ fn filter_managed_headers(
 fn provider_warnings(body_extras: &Map<String, Value>, ignored: &[String]) -> Vec<String> {
     let mut warnings = Vec::new();
     for key in ignored {
-        let warning = if parse::GISH_OWNED_BODY_KEYS.contains(&key.as_str()) {
-            format!("provider: field `{key}` is managed by gish and will be ignored")
-        } else if parse::RESERVED_PROVIDER_KEYS.contains(&key.as_str()) {
-            format!("provider: field `{key}` is not supported yet and will be ignored")
-        } else {
+        if !parse::GISH_OWNED_BODY_KEYS.contains(&key.as_str()) {
             continue;
-        };
-        push_unique(&mut warnings, warning);
+        }
+        push_unique(
+            &mut warnings,
+            format!("provider: field `{key}` is managed by gish and will be ignored"),
+        );
     }
     if body_extras.contains_key("stream_options") {
         push_unique(
