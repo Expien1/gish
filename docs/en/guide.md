@@ -128,6 +128,7 @@ format = "text"             # text | json
 metadata = false            # JSON only: aggregate usage
 tools = "off"               # off | call_only | all
 thinking = false            # output reasoning_content
+stream = false              # stream plain-text output (not with JSON output)
 color = "auto"              # auto | always | never
 
 [repair]

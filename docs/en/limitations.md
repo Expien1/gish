@@ -12,7 +12,9 @@ This document lists gish's known boundaries, caveats, and notes (reference check
 
 ## Feature boundaries (not supported)
 
-- No streaming output (no intermediate progress during long responses); no real-time event-stream JSON.
+- Streaming (`[output] stream = true` / `--stream`) is plain-text only (JSON output requires buffering and is rejected with streaming). Tool-call arguments are buffered until the stream ends; only the first tool call still runs. Streaming does not request `stream_options`/usage, so usage aggregation remains unavailable in streaming mode. Vendor SSE differences (`[DONE]` may be missing, comment keep-alives, unknown delta fields merged by simple rules, `Content-Type` fallback to JSON) are handled defensively but not verified against every provider.
+- With streaming, an interrupted stream may leave partial text on stdout while exiting 1; the partial assistant message is never appended to the context. In streaming mode, intermediate `content` returned on a tool-call turn is printed as it arrives (non-streaming mode suppresses it on tool turns).
+- SSE delta-level unknown fields are accumulated heuristically (strings concatenated, arrays extended, objects shallow-merged, other values last-wins); some providers may require different replay semantics — verify with `--stream` on your provider.
 - No parallel tool calls: when the model returns multiple `tool_calls`, only the first runs, the rest are ignored with a stderr warning.
 - No automatic context compaction: long sessions require manual JSONL editing or shortening history; `max_turns` is only an optional turn cap.
 - No session database/recovery, no TUI, no multi-provider abstraction layer, no cost/budget control (compute from JSON usage externally), no automatic AGENTS.md/SYSTEM.md loading.

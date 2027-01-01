@@ -92,6 +92,7 @@ format = "text"               # text | json
 metadata = false              # JSON only: include aggregate usage
 tools = "off"                 # off | call_only | all
 thinking = false              # include reasoning_content
+stream = false                # stream plain-text output (not with format = "json")
 color = "auto"                # auto | always | never
 
 [repair]                      # context auto-repair switches (default true)
@@ -159,6 +160,7 @@ See [docs/en/shell.md](docs/en/shell.md) for the full contract, timeouts, and Po
 
 ```sh
 gish --show-thinking "task"                # include reasoning
+gish --stream "task"                       # stream plain-text output incrementally
 gish --show-tools call_only "task"         # show tool commands
 gish -j --show-metadata "task"             # JSON output for this run
 gish -j --show-metadata "task" | jq .usage # extract aggregate usage for this run
@@ -209,7 +211,7 @@ At its core, gish sends requests to an LLM provider, receives responses, and doe
 - The model can run arbitrary shell commands, including modifying the context file's `system` message; the system hash check only warns on stderr at the end of a run—it does not block or restore anything, and there is no sandbox or approval flow.
 - The full context history is sent to the configured API; do not put sensitive data in it. `gish.toml` contains your key—add it to `.gitignore` and restrict permissions.
 - `api_key` obfuscation is not encryption (recoverable on the same machine); after moving machines or reinstalling, you must re-enter the plaintext key (`obfuscate_api_key = false` only disables automatic write-back and cannot decrypt existing ciphertext).
-- Currently unsupported: streaming output, parallel tool calls (only the first `tool_calls` entry runs), automatic context compaction, session database, TUI; trim long contexts manually.
+- Currently unsupported: streaming with JSON output (streaming is plain-text only), parallel tool calls (only the first `tool_calls` entry runs), automatic context compaction, session database, TUI; trim long contexts manually. Streaming flags: `--stream` / `[output] stream`; interrupted streams may leave partial text on stdout and never append a partial message to the context.
 - Provider adaptation is configuration-only: any extra `[provider]` key is passed through into the request body, extra HTTP headers go in `headers`, and unknown message-level response fields are preserved verbatim in the JSONL. gish-managed fields (`messages`, `tools`, `tool_choice`, `stream`, `Authorization`, `Content-Type`) cannot be overridden; see [docs/en/config.md](docs/en/config.md) and the vendor fragments in [`templates/providers/`](templates/providers/). Preview a request with `--print-request` (current context) or `--dry-run` (with pending input, no writes).
 - Concurrent runs on the same context file have no file lock and results are not guaranteed; use separate context files and working directories for multiple agents. Models can recursively invoke gish through shell, but there is no recursion depth or budget limit.
 - Tested only with DeepSeek; other [OpenAI](https://platform.openai.com/docs/api-reference/chat)-compatible providers require you to verify authentication, endpoint paths, and field support — start from the fragments in [`templates/providers/`](templates/providers/) (each links official docs and a verified date). Linux/macOS code paths are implemented but this repository was tested on Windows.

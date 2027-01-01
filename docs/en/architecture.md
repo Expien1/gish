@@ -25,9 +25,11 @@ src/
                            model-visible shell description, ShellOutput
   tools.rs                 Hard-coded `shell` tool schema and argument parsing
   provider/
-    mod.rs                 Provider trait with ChatRequest/ChatResponse/ProviderError
+    mod.rs                 Provider trait (chat + chat_stream) with ChatRequest/ChatResponse/ProviderError
     openai_compat.rs       Request assembly (passthrough + typed + gish-owned), PreparedRequest,
-                           response parsing with unknown-field preservation, HTTP transport
+                           response parsing with unknown-field preservation, HTTP transport,
+                           blocking SSE reading with JSON fallback
+    sse.rs                 Pure SSE line/chunk parsing, delta merging and SseAccumulator
   loop.rs                  Agent loop; emits events to RunOutput; only module calling provider + shell
   types.rs                 Message (with passthrough `extra`), ToolCall, FunctionCall, Usage
   style.rs                 optional ANSI styling
@@ -78,7 +80,7 @@ main: stdout outputs only user-selected content; stderr outputs all diagnostics;
 - Reload JSONL from disk every turn: exercises the `reasoning_content`/`tool_calls` round-trip for real on every turn and stays in sync with manual edits; repair rules in [context.md](context.md#context-auto-repair-delete-first).
 - `shell.rs` depends only on the standard library, so timeout, truncation, and process-tree cleanup are independently testable.
 - No TOML crate: the hand-written parser supports a small subset (four tables + one-line strings/booleans/numbers/arrays/inline tables), smaller and predictable.
-- The agent loop reports events to `RunOutput` (plain-text printing + JSON collection live in `output.rs`), so output modes and future streaming do not add branches to `loop.rs`.
+- The agent loop reports events to `RunOutput` (plain-text printing + JSON collection live in `output.rs`); streaming forwards `Delta::Content`/`Delta::Reasoning` to the same sink, tool calls are still accumulated and handled after the stream ends.
 - Request assembly is pure and single-sourced: `build_request_body` (extras -> typed -> gish-owned) and `OpenAiCompat::prepare` (endpoint + ordered headers + body) are shared by the real send path and `--print-request`, so the preview cannot drift from what is sent.
 - Config validation/warnings are pure functions over the merged config (`filter_managed_headers`, `provider_warnings`), collected once in `LoadedConfig::warnings` and printed by `main`.
 - Appending uses `OpenOptions::append + sync_all` to avoid Windows rename file-lock issues.

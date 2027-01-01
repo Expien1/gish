@@ -45,6 +45,7 @@ format = "text"               # text | json (text default; -j/--json forces json
 metadata = false              # JSON only: include aggregate usage (tokens/cache)
 tools = "off"                 # off | call_only | all; see below
 thinking = false              # include model reasoning_content in output
+stream = false                # stream plain-text output incrementally (cannot be combined with format = "json")
 color = "auto"                # auto | always | never (text only; JSON stdout never colored)
 
 # Context auto-repair (both true by default; when false, matching problems error with exit 1 and no file changes)
@@ -66,8 +67,9 @@ tool_pairing = true           # drop unpaired tool / tool_calls messages and wri
 - `metadata`: JSON only; if effective output is text and `--show-metadata`/`metadata = true`, gish errors before startup (exit 2).
 - `tools`: `off` (default, no tool output), `call_only` (tool call commands only), `all` (commands + model-visible tool results); no results-only mode. Applies to both plain-text and JSON output.
 - `thinking`: whether to include model `reasoning_content`; the final reply is always output.
+- `stream`: default `false`. When `true`, requests set `stream: true` and plain-text output is printed incrementally as SSE deltas arrive (text and, with `thinking`, reasoning). Requires text output: `stream` combined with JSON output (`-j` or `format = "json"`) is a usage error (exit 2). `--stream` forces it for one run. Streaming does not request `stream_options`/usage; tool calls are still buffered until the stream ends and only the first tool call runs; interrupted streams report an error and never append a partial assistant message (see [limitations.md](limitations.md)). Providers that ignore `stream` and return `application/json` are handled like a normal non-streaming reply.
 - `color`: `auto` decides per stream TTY (off for non-terminal, non-empty `NO_COLOR`, or `TERM=dumb`); `always` forces color (except JSON stdout); `never` disables. No extra dependencies (raw ANSI; Windows terminals try enabling VT mode).
-- CLI `--show-metadata` / `--show-tools` / `--show-thinking` merge with `[output]`: `--show-tools` overrides config when given; bool flags OR with config.
+- CLI `--show-metadata` / `--show-tools` / `--show-thinking` / `--stream` merge with `[output]`: `--show-tools` overrides config when given; bool flags OR with config.
 - Parser supports `[provider]`/`[runtime]`/`[output]`/`[repair]`, `#` comments, double-quoted strings (`\"` `\\` `\n` `\t` escapes), `true|false`, integers (negative allowed for passthrough), floats, single-line arrays, single-line inline tables; legacy table `[gish]` is no longer recognized. Unsupported syntax errors with a line number: single-quoted/multiline strings, dates, `nan`/`inf`, dotted keys, nested sections such as `[provider.headers]`, duplicate keys within a section. There is no JSON `null` (TOML has none).
 
 ## Provider passthrough fields and headers
@@ -79,7 +81,7 @@ Merge order for one request body (per key; later wins):
 1. passthrough entries (project `gish.toml` overrides user config per key; nested objects are replaced wholesale, not deep-merged);
 2. gish-owned fields (`model`; `messages`; `tools` + `tool_choice` only when `enable_tools`; `stream: false`).
 
-The only typed (non-passthrough) `[provider]` keys are `api_key`, `base_url`, `endpoint`, `model`, `headers`. Keys gish owns are **ignored with a stderr warning** if the user writes them: `model` via extras is impossible (it is typed), and `messages`, `tools`, `tool_choice`, `stream` are ignored with a warning. `stream_options` is passed through with a warning because gish sends non-streaming requests and some providers may reject it.
+The only typed (non-passthrough) `[provider]` keys are `api_key`, `base_url`, `endpoint`, `model`, `headers`. Keys gish owns are **ignored with a stderr warning** if the user writes them: `model` via extras is impossible (it is typed), and `messages`, `tools`, `tool_choice`, `stream` are ignored with a warning. `stream_options` is passed through with a warning because gish normally sends non-streaming requests and some providers may reject it (the warning is suppressed when streaming is enabled for the run).
 
 `headers = { "X-Custom" = "value" }` adds extra HTTP headers (inline table of string values; header names must be valid HTTP tokens; values must not contain CR/LF). `Authorization` and `Content-Type` are managed by gish (`Bearer <api_key>` / `application/json`) and are ignored with a warning if the user sets them; `api_key` remains required. Header names merge per key across layers.
 
@@ -95,7 +97,7 @@ gish has no built-in model names or vendor defaults: `model` and `base_url` must
 
 `gish --init` generates a template when config does not exist (existing file is not overwritten and a stderr notice is printed; `-f` chooses the path):
 
-- `[runtime]`, `[output]`, `[repair]` explicitly list all gish defaults with a trailing explanation (detected absolute `shell` path, `max_turns=0`, `obfuscate_api_key=true`, `enable_tools=true`, `format="text"`, `metadata=false`, `tools="off"`, `thinking=false`, `color="auto"`, `invalid_lines=true`, `tool_pairing=true`);
+- `[runtime]`, `[output]`, `[repair]` explicitly list all gish defaults with a trailing explanation (detected absolute `shell` path, `max_turns=0`, `obfuscate_api_key=true`, `enable_tools=true`, `format="text"`, `metadata=false`, `tools="off"`, `thinking=false`, `stream=false`, `color="auto"`, `stream=false`, `invalid_lines=true`, `tool_pairing=true`);
 - `[provider]` has only the three required fields as active, empty values (`api_key = ""`, `base_url = ""`, `model = ""`); fill them in before running (isEmpty counts as not configured, so the template parses but a run exits 2 until `base_url`/`model` are set);
 - provider-specific optional fields are not in the `--init` template; use the vendor fragments in [`templates/providers/`](../../templates/providers/README.md) (copy the `[provider]` block into `gish.toml`, or run `gish -f templates/providers/<vendor>.toml`).
 
