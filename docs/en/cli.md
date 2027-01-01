@@ -26,6 +26,7 @@ gish --version
 | `--show-tools <mode>` | none | Tool output granularity: `off` (default) / `call_only` (commands only) / `all` (commands + model-visible results); overrides `[output] tools` when given |
 | `--show-thinking` | none | Include model `reasoning_content` in output (off by default) |
 | `--print-request` | none | Print the request gish would send for the current context (endpoint, headers with secrets masked, pretty JSON body) to stdout and exit 0. Read-only: no context repair/write, no shell write-back, no api_key obfuscation write-back, no network request; `api_key` may be unset (prints `Bearer <unset>`). Loads the context with repair disabled, so a context that needs repair errors (exit 1). Cannot be combined with `--init`/`--version`/`--obfuscate-key`/`--json`/`--show-*`/`--input`/positional `MESSAGE` (exit 2); `-c`, `-f`, `--no-tools`, `--color` are allowed |
+| `--dry-run` | none | Simulate the first request of a run and print it to stdout (same format as `--print-request`) and exit 0. Unlike `--print-request`, it **accepts input** (`--input`/positional/`MESSAGE`/stdin, same source rules; multiple sources exit 2) and appends it to the previewed `messages` in memory. Fully side-effect free: context repairs from `[repair]` are applied in memory only (warnings printed; never written back), the shell and `api_key` are never persisted/obfuscated, `api_key` may be unset (`Bearer <unset>`), no network request. Missing `base_url` (unless `endpoint` is set) or `model` exits 2 like a real run; no input and no pending user prints the no-pending-input notice and exits 0. Only the first turn is shown. Cannot be combined with `--init`/`--version`/`--obfuscate-key`/`--json`/`--print-request`/`--show-*` (exit 2); `-c`, `-f`, `--no-tools`, `--color`, input sources are allowed |
 | `--no-tools` | `-nt` | Disables shell tool calls (plain-text chat): requests omit `tools`/`tool_choice`, no commands run, the loop ends after one turn; overrides `[runtime] enable_tools`; unrelated to `--show-tools` (display only) |
 | `--color <mode>` | none | Terminal color: `auto` (default, based on TTY/NO_COLOR/TERM), `always`, `never`; JSON stdout is never colored |
 | `--help` | `-h` | Prints usage and exits 0 |
@@ -80,7 +81,8 @@ When none of the three is provided: if the last JSONL line has `role:"user"`, it
 - `gish: --json cannot be combined with --init, --version, or --obfuscate-key`
 - `gish: <option> cannot be combined with --obfuscate-key` (`option` is `--init`/`--version`/`--input`/`--show-*`/`--no-tools`/`MESSAGE`)
 - `gish: <option> cannot be combined with --init` (`option` is `--input`/`--version`/`--obfuscate-key`/`--show-tools`/`--show-thinking`/`--show-metadata`/`--no-tools`)
-- `gish: <option> cannot be combined with --print-request` (`option` is `--init`/`--version`/`--obfuscate-key`/`--json`/`--show-*`/`--input`/`MESSAGE`)
+- `gish: <option> cannot be combined with --print-request` (`option` is `--init`/`--version`/`--obfuscate-key`/`--json`/`--show-*`/`--input`/`MESSAGE`/`--dry-run`)
+- `gish: <option> cannot be combined with --dry-run` (`option` is `--init`/`--version`/`--obfuscate-key`/`--json`/`--show-*`/`--print-request`)
 - `gish: multiple system prompt sources provided; provide positional text/file or stdin, not both`
 - `gish: --show-metadata requires JSON output (--json or [output] format = "json")`
 - `gish: multiple tool_calls returned; only the first is executed`

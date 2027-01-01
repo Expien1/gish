@@ -27,6 +27,7 @@ This document lists gish's known boundaries, caveats, and notes (reference check
 - Usage errors (argument parsing, option conflicts, multiple input sources, `--show-metadata` without JSON) and `--init` notices print the full help text to stderr; other errors do not.
 - `reasoning_effort`/`max_tokens` are passthrough fields (no gish-side validation); values such as `max_tokens = 0` or unknown effort names are sent verbatim and rejected or ignored by the provider.
 - `--print-request` is a provider-level preview only: it does not include pending CLI/stdin input (that is rejected), does not apply repair, and cannot simulate later turns of the agent loop.
+- `--dry-run` simulates the first request only (later turns depend on model responses), ignores `[output]` settings, and never writes files (repairs applied in memory, pending input not appended, shell/api_key not persisted); an unset `api_key` is allowed and shown as `Bearer <unset>`.
 - Constants such as timeouts/truncation/HTTP timeout (`DEFAULT_TIMEOUT_S=600`, `MAX_TIMEOUT_S=3600`, `OUTPUT_MAX_CHARS=100_000`, provider global request timeout 600s) are code constants, not exposed in config.
 - Linux/macOS code paths are implemented, but this repository is tested on Windows (Git Bash + PowerShell 5.1/7+); verify with `cargo test` on those platforms.
 
