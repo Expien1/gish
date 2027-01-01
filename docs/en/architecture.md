@@ -1,17 +1,18 @@
 # Architecture and Data Flow
 
-See [SPEC.md](SPEC.md) for authoritative requirements. This document explains module boundaries and the data flow of a run.
+See [SPEC.md](SPEC.md) for requirements. This document covers module boundaries, dependency direction, and the current run flow; design rationale lives in [design-notes.md](design-notes.md).
 
 ## Module responsibilities
 
 ```text
 src/
-  main.rs                  Orchestration: action modes (--init/--obfuscate-key), run flow, config warnings,
-                           --print-request handling, key/shell resolution, exit codes
+  main.rs                  Orchestration: action modes (--init/--obfuscate-key/--version/--help),
+                           previews (--print-request/--dry-run), normal run flow, config warnings,
+                           key/shell resolution, output printing, exit codes
   cli.rs                   Args, help text, conflict rules, UiError
   input.rs                 Input gathering (--input / positional / stdin), BOM stripping
-  output.rs                output sink (OutputOptions, JsonCollector, RunOutput, emit_stdout),
-                           JSON output formatting, --print-request preview, header masking
+  output.rs                output sink (OutputOptions, JsonCollector, RunOutput, streaming delta methods,
+                           emit_stdout), JSON output formatting, preview printing, header masking
   config/
     mod.rs                 Config types, defaults, layered resolve, apply, provider warnings
     parse.rs               Hand-written TOML-subset parser (typed fields, passthrough values, headers)
@@ -19,7 +20,7 @@ src/
     write.rs               Line-preserving write-back of shell/api_key
     paths.rs               Project/user config discovery
     tests.rs               Config unit tests
-  context.rs               JSONL parsing/appending/init, auto-repair and switches, system hash
+  context.rs               JSONL parsing/appending/init, auto-repair (read-only and write-back modes), system hash
   secret.rs                machine-bound api_key obfuscation/decryption (only std/sha2/base64/machine-uid)
   shell.rs                 shell resolution, command execution, timeout process-tree kill, output truncation,
                            model-visible shell description, ShellOutput
@@ -53,36 +54,46 @@ style -> config             (reuses the ColorChoice enum only)
 ## Data flow of one run
 
 ```text
-main: resolve config (--config/default layers) and merge CLI output/tool overrides; check context file exists
+main: resolve config (--config/default layers), apply --no-tools, resolve color style, print config warnings
+      (suppress the stream_options warning when streaming is effective)
+  ├─ --version / --help / action and preview conflict checks: exit early on conflicts (error + hint)
   ├─ --init: resolve system prompt (positional/stdin/default) and create context + config template; exit
   ├─ --obfuscate-key: obfuscate plaintext api_key in config and write back to its source file; exit
-  ├─ --version / --help: exit immediately
+  ├─ check context file exists
+  ├─ --print-request: require base_url/endpoint + model; load context with repair disabled;
+  │                   build PreparedRequest via shared prepare_preview (placeholder key); print; exit
+  ├─ --dry-run: gather input; require base_url/endpoint + model; load context read-only with [repair]
+  │             (in-memory repairs + warnings); append input/pending user in memory; prepare/pint; exit
   ▼
-gather_input (one of: --input / positional args / piped stdin)
-  ├─ input present: resolve api_key (decrypt or obfuscate+write back per switch) → resolve shell and write back
-  │                  absolute path → append user line
+normal run: compute effective json/stream (reject both), validate --show-metadata requires JSON
+  ├─ gather_input (one of: --input / positional args / piped stdin)
+  ├─ input present: require api_key (decrypt or obfuscate+write back per switch) → require base_url/model
+  │                  → resolve shell and write back absolute path → append user line
   └─ no input: context::load (apply [repair] or error) → if last line is user continue, otherwise notice and exit 0
   ▼
 loop::run
   ├─ initial load: record hash of first system message; warn if tools disabled but tool history exists
-  ├─ each turn: reload JSONL from disk (applying [repair]) -> provider.chat -> append assistant line
+  ├─ each turn: reload JSONL from disk (applying [repair]) -> build ChatRequest (stream flag from output)
+  │    ├─ non-stream: provider.chat(request)
+  │    └─ stream: provider.chat_stream(request, |delta| forward Content/Reasoning deltas to RunOutput)
+  │                then output.finish_response() (close styles, trailing newline)
+  │    ├─ append assistant line (Model-generated message including unknown extra fields)
   │    ├─ tools disabled: warn/ignore unexpected tool_calls, finish with text reply
-  │    ├─ no tool_calls: append assistant text line and finish
+  │    ├─ no tool_calls: finish with text reply
   │    └─ tool_calls: take the first -> shell::run -> append tool line -> next turn
   └─ at the end, reload first line and compare hash; warn on stderr on mismatch
   ▼
-main: stdout outputs only user-selected content; stderr outputs all diagnostics; map outcome to exit code
-      (see [cli.md](cli.md#exit-codes))
+main: stdout outputs only user-selected content (JSON object, or final text unless already streamed);
+      stderr outputs all diagnostics; map outcome to exit code (see [cli.md](cli.md#exit-codes))
 ```
 
-## Key design decisions
+## Structural conventions
 
-- Reload JSONL from disk every turn: exercises the `reasoning_content`/`tool_calls` round-trip for real on every turn and stays in sync with manual edits; repair rules in [context.md](context.md#context-auto-repair-delete-first).
-- `shell.rs` depends only on the standard library, so timeout, truncation, and process-tree cleanup are independently testable.
-- No TOML crate: the hand-written parser supports a small subset (four tables + one-line strings/booleans/numbers/arrays/inline tables), smaller and predictable.
-- The agent loop reports events to `RunOutput` (plain-text printing + JSON collection live in `output.rs`); streaming forwards `Delta::Content`/`Delta::Reasoning` to the same sink, tool calls are still accumulated and handled after the stream ends.
-- Request assembly is pure and single-sourced: `build_request_body` (extras -> typed -> gish-owned) and `OpenAiCompat::prepare` (endpoint + ordered headers + body) are shared by the real send path and `--print-request`, so the preview cannot drift from what is sent.
-- Config validation/warnings are pure functions over the merged config (`filter_managed_headers`, `provider_warnings`), collected once in `LoadedConfig::warnings` and printed by `main`.
-- Appending uses `OpenOptions::append + sync_all` to avoid Windows rename file-lock issues.
-- stdout/stderr are read by threads into one channel and merged; the main thread drains with a timeout so background grandchildren holding pipes open cannot hang gish.
-- CLI `-nt` is mapped to `--no-tools` before parsing (argh short options support only one character).
+- Reload JSONL from disk every turn (no in-memory message cache); repair rules in [context.md](context.md#context-auto-repair-delete-first).
+- `shell.rs` depends only on the standard library; timeout/truncation/process-tree logic is independently testable.
+- `tools.rs` owns the hard-coded `shell` tool schema/argument parsing; `provider/` only handles transport.
+- Request assembly is pure and single-sourced: `build_request_body` (passthrough → gish-owned) and `OpenAiCompat::prepare` (endpoint + ordered headers + body) are shared by the real send path and both preview modes, so previews cannot drift from what is sent.
+- `RunOutput` in `output.rs` owns all stdout/JSON collection and streaming delta state; `loop.rs` only emits events (`reasoning`, `content`, `tool_call`, `tool_result`, `usage`, `message`), so output modes do not branch inside the loop.
+- Config warnings are pure functions over the merged config (`filter_managed_headers`, `provider_warnings`), collected once in `LoadedConfig::warnings` and printed by `main`.
+- Unknown provider fields at every message nesting level (`Message`, `ToolCall`, `FunctionCall`) are preserved via `#[serde(flatten)] extra` and replayed verbatim.
+- Preview paths share `prepare_preview` and never call key/shell write-back or context append; `--dry-run` uses the read-only context loader.
