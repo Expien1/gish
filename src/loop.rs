@@ -73,6 +73,7 @@ pub fn run(
             enable_tools: config.runtime.enable_tools,
             shell_info: &shell_info,
             body_extras: &config.provider.body_extras,
+            stream: false,
         };
         let response = provider.chat(&request).map_err(anyhow::Error::new)?;
         if let Some(usage) = &response.usage {

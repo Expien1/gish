@@ -6,7 +6,7 @@
 //! [`SseAccumulator`] into the same [`ChatResponse`] shape as the non-streaming
 //! path.
 
-#![allow(dead_code)] // removed once the streaming transport wires this module up
+#![allow(dead_code)] // remove once the streaming CLI wires this module up
 
 use std::collections::BTreeMap;
 

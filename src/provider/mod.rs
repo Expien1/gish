@@ -19,6 +19,8 @@ pub struct ChatRequest<'a> {
     pub shell_info: &'a str,
     /// Provider passthrough fields merged into the request body top level.
     pub body_extras: &'a serde_json::Map<String, serde_json::Value>,
+    /// Whether the request asks for SSE streaming (`stream` in the body).
+    pub stream: bool,
 }
 
 /// Parsed model reply.
@@ -40,6 +42,15 @@ pub struct ChatResponse {
 pub trait Provider {
     /// Send the request and return the parsed response.
     fn chat(&self, request: &ChatRequest<'_>) -> Result<ChatResponse, ProviderError>;
+
+    /// Send a streaming request, forwarding each parsed delta to `on_delta`,
+    /// and return the same aggregated response shape as [`Provider::chat`].
+    #[allow(dead_code)] // remove once loop wires streaming
+    fn chat_stream(
+        &self,
+        request: &ChatRequest<'_>,
+        on_delta: &mut dyn FnMut(&sse::Delta),
+    ) -> Result<ChatResponse, ProviderError>;
 }
 
 /// Provider failures mapped to gish exit codes by the caller.

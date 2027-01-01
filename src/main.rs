@@ -543,6 +543,7 @@ fn prepare_preview(cfg: &Config, messages: &[Message]) -> Result<PreparedRequest
         enable_tools: cfg.runtime.enable_tools,
         shell_info: &shell_info,
         body_extras: &cfg.provider.body_extras,
+        stream: false,
     };
     let provider = OpenAiCompat::new(cfg.provider.base_url.clone(), placeholder_key)
         .with_headers(cfg.provider.headers.clone())
