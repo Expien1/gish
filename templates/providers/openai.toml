@@ -1,0 +1,20 @@
+# Provider: OpenAI
+# Docs: https://platform.openai.com/docs/api-reference/chat/create
+# Verified: 2026-01-01
+# Notes: OpenAI recommends the Responses API for new projects, but Chat Completions remains supported. Newer reasoning models may prefer max_completion_tokens over max_tokens.
+#
+# Fragment: copy this [provider] block into your gish.toml, or run:
+#   gish -f templates/providers/openai.toml
+# Fill in api_key (it is obfuscated and written back on first run).
+# Any key not listed below is passed through to the request body as-is;
+# see docs/en/config.md for the full rules.
+
+[provider]
+api_key = ""
+base_url = "https://api.openai.com/v1"
+model = "gpt-4o-mini"
+
+# Optional fields (common / officially recommended only; see Docs above):
+# reasoning_effort = "medium"   # reasoning models; values are model-dependent
+# max_tokens = 4096             # or max_completion_tokens = 4096 for newer models
+# temperature = 0.7

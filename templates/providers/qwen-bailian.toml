@@ -1,0 +1,22 @@
+# Provider: Alibaba Cloud Bailian / Qwen (DashScope OpenAI-compatible mode)
+# Docs: https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions
+# Verified: 2026-01-01
+# Notes: enable_thinking toggles hybrid thinking models; defaults differ per model. Also serves DeepSeek/Kimi/GLM/MiniMax on the same endpoint.
+#
+# Fragment: copy this [provider] block into your gish.toml, or run:
+#   gish -f templates/providers/qwen-bailian.toml
+# Fill in api_key (it is obfuscated and written back on first run).
+# Any key not listed below is passed through to the request body as-is;
+# see docs/en/config.md for the full rules.
+
+[provider]
+api_key = ""
+base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+model = "qwen-plus"
+
+# Optional fields (common / officially recommended only; see Docs above):
+# enable_thinking = true        # hybrid thinking models (Qwen3+, DeepSeek-V3.1+, GLM, ...)
+# reasoning_effort = "high"     # newer models only (e.g. DeepSeek-V4, Qwen4); check model docs
+# max_tokens = 4096
+# temperature = 0.7
+# top_p = 0.95

@@ -56,7 +56,7 @@ See [docs/en/publishing.md](docs/en/publishing.md) for the release process and p
 
 ```sh
 gish --init "system prompt"  # create gish.jsonl and a gish.toml template (never overwrites)
-# Edit gish.toml: uncomment and fill in [provider] api_key
+# Edit gish.toml: fill in [provider] api_key, base_url, model
 gish "hello"                 # uses ./gish.jsonl by default, prints only the final answer
 gish -c ctx.jsonl "continue" # use an existing context file to continue a conversation
 echo "explain this project" | gish  # input via stdin
@@ -69,18 +69,16 @@ See [docs/en/cli.md](docs/en/cli.md) for all options, conflict rules, and exit c
 
 ### Configuration and API key
 
-Configuration lives in `gish.toml` (`gish --init` generates a template with commented defaults):
+Configuration lives in `gish.toml` (`gish --init` generates a template with empty required `[provider]` fields and explicit defaults for the other tables). Provider-specific optional fields live in [`templates/providers/`](templates/providers/) (one file per vendor, with official docs links):
 
 ```toml
-[provider]                    # model / endpoint / key
+[provider]                    # model / endpoint / key (all required; no vendor defaults)
 api_key = "sk-..."            # required; may hold gish-enc:... after first-run obfuscation
-base_url = "https://api.deepseek.com"
-model = "deepseek-flash"      # other option: deepseek-v4-pro
-reasoning_effort = "high"     # optional: minimal|low|medium|high|xhigh|max|ultra
-max_tokens = 4096             # optional
-# Any other [provider] key is merged into the request body as-is (provider-specific
-# switches, e.g. thinking = { type = "enabled" }); extra headers via:
-# headers = { "X-Custom" = "value" }
+base_url = "https://api.deepseek.com"   # required; API base URL without /chat/completions
+model = "deepseek-flash"      # required; model name
+# Any other [provider] key is merged into the request body as-is, e.g.
+# thinking = { type = "enabled" }, reasoning_effort = "high", max_tokens = 4096;
+# extra headers via: headers = { "X-Custom" = "value" }
 
 [runtime]                     # execution environment
 shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # auto-detected if omitted
@@ -102,7 +100,7 @@ tool_pairing = true           # drop unpaired tool / tool_calls messages and wri
 
 Configuration lookup order:
 
-Built-in defaults → user config (`$XDG_CONFIG_HOME/gish/config.toml` or `~/.config/gish/config.toml`) → nearest project `gish.toml` (walking up from cwd to the git root); fields override layer by layer. `-f/--config <path>` uses only built-in defaults + that file.
+Built-in defaults (runtime/output/repair only; gish has no vendor defaults for `base_url`/`model`) → user config (`$XDG_CONFIG_HOME/gish/config.toml` or `~/.config/gish/config.toml`) → nearest project `gish.toml` (walking up from cwd to the git root); fields override layer by layer. `-f/--config <path>` uses only built-in defaults + that file.
 
 The API key is read only from configuration (no environment variables, no `--api-key`, never written to stdout/JSONL/logs).
 
@@ -210,9 +208,9 @@ At its core, gish sends requests to an LLM provider, receives responses, and doe
 - The full context history is sent to the configured API; do not put sensitive data in it. `gish.toml` contains your key—add it to `.gitignore` and restrict permissions.
 - `api_key` obfuscation is not encryption (recoverable on the same machine); after moving machines or reinstalling, you must re-enter the plaintext key (`obfuscate_api_key = false` only disables automatic write-back and cannot decrypt existing ciphertext).
 - Currently unsupported: streaming output, parallel tool calls (only the first `tool_calls` entry runs), automatic context compaction, session database, TUI; trim long contexts manually.
-- Provider adaptation is configuration-only: any extra `[provider]` key is passed through into the request body, extra HTTP headers go in `headers`, and unknown message-level response fields are preserved verbatim in the JSONL. gish-managed fields (`messages`, `tools`, `tool_choice`, `stream`, `Authorization`, `Content-Type`) cannot be overridden; see [docs/en/config.md](docs/en/config.md).
+- Provider adaptation is configuration-only: any extra `[provider]` key is passed through into the request body, extra HTTP headers go in `headers`, and unknown message-level response fields are preserved verbatim in the JSONL. gish-managed fields (`messages`, `tools`, `tool_choice`, `stream`, `Authorization`, `Content-Type`) cannot be overridden; see [docs/en/config.md](docs/en/config.md) and the vendor fragments in [`templates/providers/`](templates/providers/).
 - Concurrent runs on the same context file have no file lock and results are not guaranteed; use separate context files and working directories for multiple agents. Models can recursively invoke gish through shell, but there is no recursion depth or budget limit.
-- Tested only with DeepSeek; other [OpenAI](https://platform.openai.com/docs/api-reference/chat)-compatible providers require you to verify authentication, endpoint paths, and field support. Linux/macOS code paths are implemented but this repository was tested on Windows.
+- Tested only with DeepSeek; other [OpenAI](https://platform.openai.com/docs/api-reference/chat)-compatible providers require you to verify authentication, endpoint paths, and field support — start from the fragments in [`templates/providers/`](templates/providers/) (each links official docs and a verified date). Linux/macOS code paths are implemented but this repository was tested on Windows.
 
 See [docs/en/limitations.md](docs/en/limitations.md) for the complete list of known boundaries, caveats, and notes.
 

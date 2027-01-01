@@ -1,0 +1,21 @@
+# Provider: Tencent Hunyuan / TokenHub
+# Docs: https://cloud.tencent.com/document/product/1823/135872
+# Verified: 2026-01-01
+# Notes: TokenHub also supports region/backup hosts; the legacy Hunyuan endpoint is https://api.hunyuan.cloud.tencent.com/v1.
+#
+# Fragment: copy this [provider] block into your gish.toml, or run:
+#   gish -f templates/providers/hunyuan-tokenhub.toml
+# Fill in api_key (it is obfuscated and written back on first run).
+# Any key not listed below is passed through to the request body as-is;
+# see docs/en/config.md for the full rules.
+
+[provider]
+api_key = ""
+base_url = "https://tokenhub.tencentmaas.com"
+model = "hy4-flash"
+
+# Optional fields (common / officially recommended only; see Docs above):
+# thinking = { type = "enabled" }  # check model docs for defaults
+# reasoning_effort = "high"        # low | medium | high
+# max_tokens = 4096
+# temperature = 0.7

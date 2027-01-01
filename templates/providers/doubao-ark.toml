@@ -1,0 +1,21 @@
+# Provider: Volcano Engine Ark / Doubao
+# Docs: https://docs.volcengine.com/docs/ark/compatible-with-openai-sdk
+# Verified: 2026-01-01
+# Notes: model may be a model ID or an endpoint ID (ep-xxxxxxxx). Some models return encrypted reasoning content (encrypted_content); gish preserves and replays unknown fields verbatim.
+#
+# Fragment: copy this [provider] block into your gish.toml, or run:
+#   gish -f templates/providers/doubao-ark.toml
+# Fill in api_key (it is obfuscated and written back on first run).
+# Any key not listed below is passed through to the request body as-is;
+# see docs/en/config.md for the full rules.
+
+[provider]
+api_key = ""
+base_url = "https://ark.cn-beijing.volces.com/api/v3"
+model = "doubao-seed-2-2-turbo-261215"
+
+# Optional fields (common / officially recommended only; see Docs above):
+# thinking = { type = "enabled" }  # enabled (default) | disabled
+# reasoning_effort = "high"        # default high; none/minimal disable thinking; low/high/max on Turbo/Evolving
+# max_tokens = 4096
+# temperature = 0.7

@@ -1,0 +1,19 @@
+# Provider: DeepSeek
+# Docs: https://api-docs.deepseek.com/api/create-chat-completion
+# Verified: 2026-01-01
+# Notes: Thinking is on by default; reasoning_content is replayed by gish automatically.
+#
+# Fragment: copy this [provider] block into your gish.toml, or run:
+#   gish -f templates/providers/deepseek.toml
+# Fill in api_key (it is obfuscated and written back on first run).
+# Any key not listed below is passed through to the request body as-is;
+# see docs/en/config.md for the full rules.
+
+[provider]
+api_key = ""
+base_url = "https://api.deepseek.com"
+model = "deepseek-flash"
+
+# Optional fields (common / officially recommended only; see Docs above):
+# reasoning_effort = "high"     # minimal | low | medium | high | xhigh | max | ultra (vendor maps values)
+# max_tokens = 4096

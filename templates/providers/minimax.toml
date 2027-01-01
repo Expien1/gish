@@ -1,0 +1,20 @@
+# Provider: MiniMax
+# Docs: https://platform.minimax.cn/docs/api-reference/text-openai-api
+# Verified: 2026-01-01
+# Notes: International endpoint: https://api.minimax.io/v1. Check the docs for model-specific thinking parameters.
+#
+# Fragment: copy this [provider] block into your gish.toml, or run:
+#   gish -f templates/providers/minimax.toml
+# Fill in api_key (it is obfuscated and written back on first run).
+# Any key not listed below is passed through to the request body as-is;
+# see docs/en/config.md for the full rules.
+
+[provider]
+api_key = ""
+base_url = "https://api.minimax.cn/v1"
+model = "MiniMax-M3"
+
+# Optional fields (common / officially recommended only; see Docs above):
+# max_tokens = 4096
+# temperature = 0.7
+# top_p = 0.95

@@ -14,7 +14,7 @@ src/
   config/
     mod.rs                 Config types, defaults, layered resolve, apply, provider warnings
     parse.rs               Hand-written TOML-subset parser (typed fields, passthrough values, headers)
-    template.rs            `gish --init` config template generation/writing
+    template.rs            `gish --init` config template generation/writing (empty required provider fields)
     write.rs               Line-preserving write-back of shell/api_key
     paths.rs               Project/user config discovery
     tests.rs               Config unit tests

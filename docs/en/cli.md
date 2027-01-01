@@ -18,7 +18,7 @@ gish --version
 | `--context <path>` | `-c` | JSONL context file; default `gish.jsonl` |
 | `--config <path>` | `-f` | Explicit TOML config file; disables automatic `gish.toml`/user config lookup and uses defaults + this file only; missing/invalid exits 2 |
 | `--input <value>` | none | One user input: reads the whole file if the value is an existing file path, otherwise literal text |
-| `--init` | `-i` | Creates a context template (default `gish.jsonl`; exists -> exit 2) and a `gish.toml` template (existing file kept with a stderr warning); stdout empty, exit 0. The system prompt comes from positional args (existing file read in full, otherwise literal text, multiple args joined by spaces) or piped stdin (empty stdin ignored), falling back to the built-in prompt; providing both sources exits 2. Cannot be combined with `--input`/`--json`/`--version`/`--obfuscate-key`/`--show-*`/`--no-tools` (exit 2) |
+| `--init` | `-i` | Creates a context template (default `gish.jsonl`; exists -> exit 2) and a `gish.toml` template with empty required `[provider]` fields (`api_key`/`base_url`/`model`) and explicit defaults for the other tables (existing file kept with a stderr warning); stdout empty, exit 0. The system prompt comes from positional args (existing file read in full, otherwise literal text, multiple args joined by spaces) or piped stdin (empty stdin ignored), falling back to the built-in prompt; providing both sources exits 2. Cannot be combined with `--input`/`--json`/`--version`/`--obfuscate-key`/`--show-*`/`--no-tools` (exit 2) |
 | `--obfuscate-key` | none | Only obfuscates a plaintext `api_key` in config and writes back to its source file, then exits 0 (no context read, no network; ignores the `[runtime] obfuscate_api_key` switch; already-obfuscated keys are verified and left unchanged); missing `api_key` exits 2. Cannot be combined with `--init`/`--version`/`--input`/`--json`/`--show-*`/`--no-tools`/positional args (exit 2) |
 | `--version` | `-v` | Prints `gish <version>` and exits 0 |
 | `--json` | `-j` | Sets output format to JSON (equivalent to `[output] format = "json"`); cannot be combined with `--init`/`--version`/`--obfuscate-key` |
@@ -69,6 +69,7 @@ When none of the three is provided: if the last JSONL line has `role:"user"`, it
 ## Key error messages
 
 - `gish: api_key not set in config`
+- `gish: base_url not set in config` / `gish: model not set in config` (required; gish has no vendor defaults; empty strings count as unset)
 - `gish: line N: invalid JSON line (...); repair.invalid_lines is false` (exit 1, file untouched)
 - `gish: broken tool pairing (...); repair.tool_pairing is false` (exit 1, file untouched)
 - `gish: malformed obfuscated api_key ...` (`api_key` starts with `gish-enc:` but the format is invalid; exit 2)

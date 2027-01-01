@@ -1,0 +1,22 @@
+# Provider: Moonshot Kimi
+# Docs: https://platform.kimi.com/docs/api/chat
+# Verified: 2026-01-01
+# Notes: Thinking switch depends on model family: K3 uses reasoning_effort; K2.6 uses thinking.type; K2.5 uses enable_thinking. Verify the current model IDs/parameters in the docs.
+#
+# Fragment: copy this [provider] block into your gish.toml, or run:
+#   gish -f templates/providers/kimi.toml
+# Fill in api_key (it is obfuscated and written back on first run).
+# Any key not listed below is passed through to the request body as-is;
+# see docs/en/config.md for the full rules.
+
+[provider]
+api_key = ""
+base_url = "https://api.moonshot.cn/v1"
+model = "kimi-k3"
+
+# Optional fields (common / officially recommended only; see Docs above):
+# reasoning_effort = "high"     # Kimi K3 series: low | medium | high | xhigh | max (model-dependent)
+# enable_thinking = true        # Kimi K2.5 family
+# thinking = { type = "enabled" }  # Kimi K2.6 family (disabled turns thinking off)
+# max_tokens = 4096
+# temperature = 0.6

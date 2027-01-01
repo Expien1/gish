@@ -78,7 +78,7 @@ Error messages use `gish: <option> cannot be combined with --<action>` or `--jso
   2. Piped stdin: `echo "You are ..." | gish --init` (empty stdin does not count).
   3. Neither provided: use the built-in tool-agnostic minimal default prompt.
 - Both positional args and stdin: exit 2, no files created.
-- The generated context contains only one system message, freely editable; the config template explicitly lists all defaults for `[runtime]`/`[output]`/`[repair]`, comments `[provider]` fields (including the `# api_key` placeholder), and fills in the auto-detected absolute shell path.
+- The generated context contains only one system message, freely editable; the config template explicitly lists all defaults for `[runtime]`/`[output]`/`[repair]`, has only the required empty `[provider]` fields (`api_key`, `base_url`, `model`), and fills in the auto-detected absolute shell path. Provider-specific optional fields: see `templates/providers/`.
 
 ## 5. Input modes (running tasks)
 
@@ -104,17 +104,17 @@ Complete fields, template, and rules in [config.md](config.md).
 
 - With `-f/--config <path>`: built-in defaults + that file; the file must exist and be valid, and no default config is read.
 - Without `-f`, overlay low to high: built-in defaults → user `$XDG_CONFIG_HOME/gish/config.toml` (else `~/.config/gish/config.toml`; Windows falls back to `%USERPROFILE%\.config\gish\config.toml`) → project `gish.toml` (walk up from cwd to a directory containing `.git` or the filesystem root). Fields override layer by layer; missing files are ignored silently.
-- Unknown sections/keys or invalid values exit 2; legacy `.gish.toml` is no longer recognized.
+- Unknown config keys in `[runtime]`/`[output]`/`[repair]`, unknown sections, or invalid values exit 2; unknown `[provider]` keys are passthrough. Legacy `.gish.toml` is no longer recognized.
 
 ### 6.2 Four config tables
 
 ```toml
 [provider]
 api_key = "sk-..."          # required; missing/empty -> exit 2; may be stored as gish-enc:...
-base_url = "https://api.deepseek.com"
-model = "deepseek-flash"    # or deepseek-v4-pro
-reasoning_effort = "high"   # optional: minimal|low|medium|high|xhigh|max|ultra; omitted when unset
-max_tokens = 4096           # optional: positive integer; omitted when unset
+base_url = "https://api.deepseek.com"   # required; API base URL without /chat/completions
+model = "deepseek-flash"    # required; model name (no built-in vendor defaults)
+# Optional provider fields (reasoning_effort, max_tokens, thinking, enable_thinking,
+# temperature, headers, ...) are passthrough keys; see templates/providers/<vendor>.toml.
 
 [runtime]
 shell = "C:\\...\\powershell.exe"  # optional: path or PATH name; auto-detected and written back if unset
@@ -138,8 +138,8 @@ tool_pairing = true         # drop unpaired tool / tool_calls messages and write
 - `max_turns`: reaching a positive limit stops requesting and exits 3 (see section 9).
 - `enable_tools = false` equals `-nt/--no-tools` (overrides to false for this run only).
 - `[output]` fields merge with CLI: `-j` forces json; explicit `--show-tools` overrides config; `--show-thinking`/`--show-metadata` OR with config booleans.
-- Model names and `reasoning_effort` mapping: default `deepseek-flash`; `deepseek-v4-pro` available; legacy aliases like `deepseek-v4-flash` are retired but accepted. `minimal→low`, `low→low`, `medium→high`, `high→high`, `xhigh→high`, `max→max`, `ultra→max`; unset means not sent, using provider default.
-- Constants not in config: `DEFAULT_TIMEOUT_S=600`, `MAX_TIMEOUT_S=3600`, `OUTPUT_MAX_CHARS=100_000`, provider global HTTP timeout 600s, tool schema. Unsupported fields: `temperature`/`top_p`/`penalties` (no effect in thinking mode), `thinking` (not this protocol).
+- Model names: no defaults; set `model` from the vendor docs. `reasoning_effort` is a passthrough field sent verbatim when present and omitted when absent (vendors map values themselves, e.g. DeepSeek `minimal→low`, `medium→high`, `ultra→max`). Vendor fragments with official docs links live in `templates/providers/`.
+- Constants not in config: `DEFAULT_TIMEOUT_S=600`, `MAX_TIMEOUT_S=3600`, `OUTPUT_MAX_CHARS=100_000`, provider global HTTP timeout 600s, tool schema. Common optional request fields (`temperature`, `top_p`, `reasoning_effort`, `max_tokens`, `thinking`, ...) are passthrough keys; gish sends only what is configured.
 
 ### 6.3 API Key and obfuscation
 
@@ -218,7 +218,7 @@ No `exit_code:`/`stdout:` header lines; when output is empty only the status lin
 
 ### 8.3 Loop behavior
 
-- Each turn reloads JSONL from disk and calls `POST {base_url}/chat/completions` with `tools=[shell]`, `tool_choice="auto"`, `stream: false`, plus configured `reasoning_effort` and `max_tokens`; never sends `temperature`/penalties/`thinking`.
+- Each turn reloads JSONL from disk and calls `POST {base_url}/chat/completions` with `tools=[shell]`, `tool_choice="auto"`, `stream: false`, `model`, `messages`, plus any configured passthrough fields (e.g. `reasoning_effort`, `max_tokens`, `thinking`, `temperature`).
 - Plain-text reply: append `{"role":"assistant","content":...,"reasoning_content":...}` and finish.
 - Tool calls: only the first `tool_calls` entry is executed (more than one triggers stderr warning `only the first is executed`); invalid JSON arguments or missing `command` injects `gish: invalid tool arguments\n[exit: -1]` and continues the loop.
 - Tools disabled (`-nt/--no-tools` or `enable_tools=false`): requests omit `tools`/`tool_choice`, loop ends after one turn; if the server still returns `tool_calls`, warn on stderr and ignore; if context has old `tool`/`tool_calls` messages, warn at startup (file untouched; some providers may reject).
@@ -265,7 +265,7 @@ With `-j/--json` or `[output] format = "json"`, normal completion (final answer 
 |---|---|
 | 0 | Success: final text, `--init`, `--obfuscate-key`, `--version`, `--help`, no pending input |
 | 1 | Runtime error: I/O, JSONL parse failure/repair errors when repair disabled, provider parse/transport failure, explicit `--obfuscate-key` write failure |
-| 2 | Config/usage error: missing `api_key`, missing/invalid config, missing context file, multiple input sources, action option conflicts/multiple prompt sources, `--init` target context exists, `--show-metadata` with plain text, `--json` conflicts, invalid obfuscated key or decrypt failure |
+| 2 | Config/usage error: missing `api_key`/`base_url`/`model`, missing/invalid config, missing context file, multiple input sources, action option conflicts/multiple prompt sources, `--init` target context exists, `--show-metadata` with plain text, `--json` conflicts, invalid obfuscated key or decrypt failure |
 | 3 | Configured positive `max_turns` reached without final text (unlimited by default never triggers) |
 | 4 | Provider returned HTTP non-2xx (stderr includes status code and first 500 chars of body) |
 

@@ -1,0 +1,21 @@
+# Provider: SiliconFlow
+# Docs: https://docs.siliconflow.com/cn/api-reference/chat-completions/chat-completions
+# Verified: 2026-01-01
+# Notes: Aggregates open models (Qwen, DeepSeek, GLM, Kimi, ...); capabilities and thinking switches follow the hosted model.
+#
+# Fragment: copy this [provider] block into your gish.toml, or run:
+#   gish -f templates/providers/siliconflow.toml
+# Fill in api_key (it is obfuscated and written back on first run).
+# Any key not listed below is passed through to the request body as-is;
+# see docs/en/config.md for the full rules.
+
+[provider]
+api_key = ""
+base_url = "https://api.siliconflow.cn/v1"
+model = "deepseek-ai/DeepSeek-V3"
+
+# Optional fields (common / officially recommended only; see Docs above):
+# max_tokens = 4096
+# temperature = 0.7
+# top_p = 0.95
+# enable_thinking = true        # model-dependent; check the model page

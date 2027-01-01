@@ -1,0 +1,20 @@
+# Provider: iFlytek Spark
+# Docs: https://www.xfyun.cn/doc/spark/X1http.html
+# Verified: 2026-01-01
+# Notes: Endpoint versions matter: X2 uses https://spark-api-open.xf-yun.com/x2 (base_url .../x2), X1.5 uses /v2; the newer MaaS endpoint is https://tokens.xf-yun.com/v1. Paths must match exactly.
+#
+# Fragment: copy this [provider] block into your gish.toml, or run:
+#   gish -f templates/providers/spark.toml
+# Fill in api_key (it is obfuscated and written back on first run).
+# Any key not listed below is passed through to the request body as-is;
+# see docs/en/config.md for the full rules.
+
+[provider]
+api_key = ""
+base_url = "https://spark-api-open.xf-yun.com/v2"
+model = "spark-x"
+
+# Optional fields (common / officially recommended only; see Docs above):
+# thinking = { type = "enabled" }  # dynamic thinking control (X2 and newer)
+# max_tokens = 4096
+# temperature = 0.7

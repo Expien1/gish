@@ -1,0 +1,21 @@
+# Provider: StepFun
+# Docs: https://platform.stepfun.com/docs/zh/api-reference/chat/chat-completion-create
+# Verified: 2026-01-01
+# Notes: step-5 is the flagship; step-3.7-flash supports reasoning_effort low | medium | high.
+#
+# Fragment: copy this [provider] block into your gish.toml, or run:
+#   gish -f templates/providers/stepfun.toml
+# Fill in api_key (it is obfuscated and written back on first run).
+# Any key not listed below is passed through to the request body as-is;
+# see docs/en/config.md for the full rules.
+
+[provider]
+api_key = ""
+base_url = "https://api.stepfun.com/v1"
+model = "step-5"
+
+# Optional fields (common / officially recommended only; see Docs above):
+# reasoning_effort = "medium"   # low | medium | high (model-dependent)
+# max_tokens = 4096
+# temperature = 0.7
+# top_p = 0.95
