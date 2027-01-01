@@ -1294,3 +1294,71 @@ fn print_request_conflicts_are_usage_errors() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn endpoint_override_and_base_url_query_work() {
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("done"), None));
+
+    // Explicit endpoint wins; base_url may be omitted entirely.
+    let dir = temp_dir("endpointoverride");
+    let ctx = dir.join("context.jsonl");
+    assert_eq!(
+        run_gish(&dir, &["--init", "-c", ctx.to_str().unwrap()])
+            .status
+            .code(),
+        Some(0)
+    );
+    fs::write(
+        dir.join("gish.toml"),
+        format!(
+            "[provider]\napi_key = \"mock-key\"\nmodel = \"mock-model\"\nendpoint = \"{}/epscenario/chat/completions\"\n",
+            server.base_url
+        ),
+    )
+    .unwrap();
+    let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "done\n");
+    {
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].0, "epscenario");
+    }
+    fs::remove_dir_all(dir).unwrap();
+
+    // base_url with a query string keeps the query after /chat/completions.
+    let dir = temp_dir("baseurlquery");
+    let ctx = dir.join("context.jsonl");
+    assert_eq!(
+        run_gish(&dir, &["--init", "-c", ctx.to_str().unwrap()])
+            .status
+            .code(),
+        Some(0)
+    );
+    fs::write(
+        dir.join("gish.toml"),
+        format!(
+            "[provider]\napi_key = \"mock-key\"\nmodel = \"mock-model\"\nbase_url = \"{}/qscenario?api-version=2024-01\"\n",
+            server.base_url
+        ),
+    )
+    .unwrap();
+    let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    {
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[1].0, "qscenario");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

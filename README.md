@@ -76,6 +76,7 @@ Configuration lives in `gish.toml` (`gish --init` generates a template with empt
 api_key = "sk-..."            # required; may hold gish-enc:... after first-run obfuscation
 base_url = "https://api.deepseek.com"   # required; API base URL without /chat/completions
 model = "deepseek-flash"      # required; model name
+# endpoint = "https://host/v1/chat/completions"   # optional full URL override (wins over base_url)
 # Any other [provider] key is merged into the request body as-is, e.g.
 # thinking = { type = "enabled" }, reasoning_effort = "high", max_tokens = 4096;
 # extra headers via: headers = { "X-Custom" = "value" }

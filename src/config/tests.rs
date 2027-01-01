@@ -164,6 +164,18 @@ fn passthrough_values_parse_into_json() {
 }
 
 #[test]
+fn endpoint_override_parses_and_empty_means_unset() {
+    let cfg = parse("[provider]\nendpoint = \"https://example.test/v1/chat/completions\"\n").unwrap();
+    assert_eq!(
+        cfg.provider.endpoint.as_deref(),
+        Some("https://example.test/v1/chat/completions")
+    );
+    let cfg = parse("[provider]\nendpoint = \"\"\n").unwrap();
+    assert_eq!(cfg.provider.endpoint, None);
+    assert!(parse("[provider]\nendpoint = 1\n").is_err());
+}
+
+#[test]
 fn headers_parse_and_gish_owned_headers_are_filtered_with_warning() {
     let cfg = parse("[provider]\nheaders = { \"X-Custom\" = \"v\", Authorization = \"Bearer x\", \"content-type\" = \"text/plain\" }\n").unwrap();
     assert_eq!(cfg.provider.headers["X-Custom"], "v");
@@ -189,7 +201,7 @@ fn headers_parse_and_gish_owned_headers_are_filtered_with_warning() {
 #[test]
 fn gish_owned_and_reserved_keys_warn_and_are_not_passed_through() {
     let cfg = parse(
-        "[provider]\nstream = true\ntools = []\nmessages = []\ntool_choice = \"none\"\npreset = \"doubao\"\nendpoint = \"https://x\"\nthinking = { type = \"enabled\" }\n",
+        "[provider]\nstream = true\ntools = []\nmessages = []\ntool_choice = \"none\"\npreset = \"doubao\"\nthinking = { type = \"enabled\" }\n",
     )
     .unwrap();
     assert_eq!(cfg.provider.body_extras.len(), 1);
@@ -199,7 +211,6 @@ fn gish_owned_and_reserved_keys_warn_and_are_not_passed_through() {
     assert_eq!(
         ignored,
         vec![
-            "endpoint".to_string(),
             "messages".to_string(),
             "preset".to_string(),
             "stream".to_string(),

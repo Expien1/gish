@@ -19,8 +19,9 @@ Layer overriding: fields present in higher layers override lower layers; absent 
 [provider]
 api_key = "sk-..."            # required to run the agent; missing/empty -> gish: api_key not set in config
                               # obfuscated on first run and written back as gish-enc:<salt>:<base64url> (see below)
-base_url = "https://api.deepseek.com"   # required; API base URL without /chat/completions
+base_url = "https://api.deepseek.com"   # required unless endpoint is set; API base URL without /chat/completions
 model = "deepseek-flash"      # required; model name
+# endpoint = "https://host/v1/chat/completions"   # optional: full URL override (wins over base_url)
 # Any other key in [provider] is merged into the request body as-is (passthrough),
 # e.g. common optional fields (see templates/providers/<vendor>.toml for vendor-specific ones):
 # reasoning_effort = "high"
@@ -53,7 +54,8 @@ tool_pairing = true           # drop unpaired tool / tool_calls messages and wri
 ```
 
 - `api_key`: read only from config, **no environment variables**; never written to stdout, JSONL, or logs. Missing/empty exits 2 with `gish: api_key not set in config` and sends no request (no pending input exits 0 without requiring a key). Plaintext is obfuscated and written back per `[runtime] obfuscate_api_key` on first run; see "api_key obfuscation" below.
-- `base_url` / `model`: **required** when a run would send a request. gish has no built-in vendor defaults; missing/empty exits 2 (`gish: base_url not set in config` / `gish: model not set in config`) before any request (no pending input still exits 0). An empty string is treated as "not configured" so `--init` templates parse before being filled in (lower layers can still supply values).
+- `base_url` / `model`: **required** when a run would send a request (`base_url` may be omitted if `endpoint` is set). gish has no built-in vendor defaults; missing/empty exits 2 (`gish: base_url not set in config` / `gish: model not set in config`) before any request (no pending input still exits 0). An empty string is treated as "not configured" so `--init` templates parse before being filled in (lower layers can still supply values).
+- `endpoint`: optional full chat-completions URL; when set it wins over `base_url`. When unset, the URL is `{base_url}/chat/completions`; a query string on `base_url` is preserved (`https://host/v1?api-version=1` -> `https://host/v1/chat/completions?api-version=1`, useful for Azure-style endpoints).
 - `reasoning_effort` / `max_tokens` are **not typed fields** anymore: they are ordinary passthrough keys (see below), so gish sends them verbatim without validation; vendor docs describe allowed values.
 - `shell`: absolute/relative path (recommended) or name in PATH (e.g. `bash`); supports `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash` (`-c`), `pwsh`, `powershell.exe` (PowerShell 5.1 UTF-8 layer), `cmd.exe` (`/D /C`). Unknown/missing errors with exit 2 before startup.
 - `max_turns`: `0` (or omitted) = unlimited turns (default); positive integer = maximum model requests per run (including the final answer turn). Reaching the limit exits 3.
@@ -77,7 +79,7 @@ Merge order for one request body (per key; later wins):
 1. passthrough entries (project `gish.toml` overrides user config per key; nested objects are replaced wholesale, not deep-merged);
 2. gish-owned fields (`model`; `messages`; `tools` + `tool_choice` only when `enable_tools`; `stream: false`).
 
-The only typed (non-passthrough) `[provider]` keys are `api_key`, `base_url`, `model`, `headers`. Keys gish owns are **ignored with a stderr warning** if the user writes them: `model` via extras is impossible (it is typed), and `messages`, `tools`, `tool_choice`, `stream` are ignored with a warning. `preset` and `endpoint` are reserved for future features and also ignored with a warning (they never reach the body). `stream_options` is passed through with a warning because gish sends non-streaming requests and some providers may reject it.
+The only typed (non-passthrough) `[provider]` keys are `api_key`, `base_url`, `endpoint`, `model`, `headers`. Keys gish owns are **ignored with a stderr warning** if the user writes them: `model` via extras is impossible (it is typed), and `messages`, `tools`, `tool_choice`, `stream` are ignored with a warning. `preset` is reserved for future features and also ignored with a warning (it never reaches the body). `stream_options` is passed through with a warning because gish sends non-streaming requests and some providers may reject it.
 
 `headers = { "X-Custom" = "value" }` adds extra HTTP headers (inline table of string values; header names must be valid HTTP tokens; values must not contain CR/LF). `Authorization` and `Content-Type` are managed by gish (`Bearer <api_key>` / `application/json`) and are ignored with a warning if the user sets them; `api_key` remains required. Header names merge per key across layers.
 

@@ -120,8 +120,10 @@ pub struct ProviderConfig {
     /// API key; `None` when not configured.
     pub api_key: Option<String>,
     /// Base URL of the OpenAI-compatible API, without `/chat/completions`.
-    /// Required at run time; empty means not configured (gish has no vendor defaults).
+    /// Required at run time unless `endpoint` is set; empty means not configured.
     pub base_url: String,
+    /// Optional full endpoint URL; overrides `{base_url}/chat/completions` when set.
+    pub endpoint: Option<String>,
     /// Model name sent in each request. Required at run time; empty means not configured.
     pub model: String,
     /// Extra HTTP headers (gish-managed names already filtered out).
@@ -201,6 +203,7 @@ impl Config {
             provider: ProviderConfig {
                 api_key: None,
                 base_url: String::new(),
+                endpoint: None,
                 model: String::new(),
                 headers: BTreeMap::new(),
                 body_extras: Map::new(),
@@ -246,6 +249,8 @@ pub struct ProviderFile {
     pub api_key: Option<String>,
     /// `base_url` from the file, if present.
     pub base_url: Option<String>,
+    /// `endpoint` from the file, if present (full URL override).
+    pub endpoint: Option<String>,
     /// `model` from the file, if present.
     pub model: Option<String>,
     /// `headers` from the file.
@@ -358,6 +363,9 @@ fn apply(config: &mut Config, layer: FileConfig) {
     }
     if let Some(v) = p.base_url {
         config.provider.base_url = v;
+    }
+    if let Some(v) = p.endpoint {
+        config.provider.endpoint = Some(v);
     }
     if let Some(v) = p.model {
         config.provider.model = v;

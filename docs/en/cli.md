@@ -69,7 +69,7 @@ When none of the three is provided: if the last JSONL line has `role:"user"`, it
 ## Key error messages
 
 - `gish: api_key not set in config`
-- `gish: base_url not set in config` / `gish: model not set in config` (required; gish has no vendor defaults; empty strings count as unset)
+- `gish: base_url not set in config` / `gish: model not set in config` (required; `base_url` may be omitted when `endpoint` is set; gish has no vendor defaults; empty strings count as unset)
 - `gish: line N: invalid JSON line (...); repair.invalid_lines is false` (exit 1, file untouched)
 - `gish: broken tool pairing (...); repair.tool_pairing is false` (exit 1, file untouched)
 - `gish: malformed obfuscated api_key ...` (`api_key` starts with `gish-enc:` but the format is invalid; exit 2)

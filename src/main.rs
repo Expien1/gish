@@ -482,7 +482,14 @@ fn require_api_key(
 
 /// Require `[provider] base_url` and `model` (gish has no built-in vendor defaults).
 fn require_provider_target(loaded: &config::LoadedConfig) -> Result<(), UiError> {
-    if loaded.config.provider.base_url.trim().is_empty() {
+    let has_endpoint = loaded
+        .config
+        .provider
+        .endpoint
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|e| !e.is_empty());
+    if !has_endpoint && loaded.config.provider.base_url.trim().is_empty() {
         return Err(UiError::new(2, "base_url not set in config"));
     }
     if loaded.config.provider.model.trim().is_empty() {
@@ -538,7 +545,8 @@ fn print_request(context_path: &Path, loaded: &config::LoadedConfig, style: &Sty
         body_extras: &cfg.provider.body_extras,
     };
     let provider = OpenAiCompat::new(cfg.provider.base_url.clone(), placeholder_key)
-        .with_headers(cfg.provider.headers.clone());
+        .with_headers(cfg.provider.headers.clone())
+        .with_endpoint(cfg.provider.endpoint.clone());
     let prepared = provider.prepare(&request);
     print_prepared_request(&prepared);
     ExitCode::SUCCESS
@@ -553,7 +561,8 @@ fn run_agent(
     metadata: bool,
 ) -> ExitCode {
     let provider = OpenAiCompat::new(cfg.provider.base_url.clone(), api_key)
-        .with_headers(cfg.provider.headers.clone());
+        .with_headers(cfg.provider.headers.clone())
+        .with_endpoint(cfg.provider.endpoint.clone());
     let mut collector = JsonCollector::default();
     let collector_opt = if output.json {
         Some(&mut collector)

@@ -111,8 +111,9 @@ Complete fields, template, and rules in [config.md](config.md).
 ```toml
 [provider]
 api_key = "sk-..."          # required; missing/empty -> exit 2; may be stored as gish-enc:...
-base_url = "https://api.deepseek.com"   # required; API base URL without /chat/completions
+base_url = "https://api.deepseek.com"   # required unless endpoint is set; API base URL
 model = "deepseek-flash"    # required; model name (no built-in vendor defaults)
+# endpoint = "https://host/v1/chat/completions"   # optional full URL override (wins over base_url)
 # Optional provider fields (reasoning_effort, max_tokens, thinking, enable_thinking,
 # temperature, headers, ...) are passthrough keys; see templates/providers/<vendor>.toml.
 

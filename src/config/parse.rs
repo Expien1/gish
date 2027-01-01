@@ -20,7 +20,7 @@ use super::{ColorChoice, FileConfig, OutputFormat, ToolOutputMode};
 /// Request-body keys gish computes itself; user values are ignored with a warning.
 pub(crate) const GISH_OWNED_BODY_KEYS: &[&str] = &["messages", "tools", "tool_choice", "stream"];
 /// Provider keys reserved for future gish features; written values are ignored.
-pub(crate) const RESERVED_PROVIDER_KEYS: &[&str] = &["preset", "endpoint"];
+pub(crate) const RESERVED_PROVIDER_KEYS: &[&str] = &["preset"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Section {
@@ -181,7 +181,7 @@ fn parse_provider_key(
     line_no: usize,
 ) -> Result<(), String> {
     match key {
-        "api_key" | "base_url" | "model" => {
+        "api_key" | "base_url" | "model" | "endpoint" => {
             let value = parse_string(raw_value)
                 .ok_or_else(|| format!("line {line_no}: value must be a quoted string"))?;
             // Empty strings mean "not configured" so `--init` templates parse
@@ -189,6 +189,9 @@ fn parse_provider_key(
             match key {
                 "base_url" => {
                     cfg.provider.base_url = (!value.is_empty()).then_some(value);
+                }
+                "endpoint" => {
+                    cfg.provider.endpoint = (!value.trim().is_empty()).then_some(value);
                 }
                 "model" => {
                     cfg.provider.model = (!value.is_empty()).then_some(value);

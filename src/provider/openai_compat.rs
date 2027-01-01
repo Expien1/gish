@@ -20,6 +20,27 @@ const HTTP_TIMEOUT_S: u64 = 600;
 /// Keys gish always computes itself; passthrough must not override them.
 const GISH_OWNED_BODY_KEYS: &[&str] = &["model", "messages", "tools", "tool_choice", "stream"];
 
+/// Resolve the chat-completions URL.
+///
+/// Pure function: an explicit `endpoint` wins; otherwise `{base_url}/chat/completions`
+/// is built while preserving any query string on `base_url`
+/// (e.g. `https://host/v1?api-version=1` -> `https://host/v1/chat/completions?api-version=1`).
+pub fn chat_endpoint(base_url: &str, endpoint: Option<&str>) -> String {
+    if let Some(explicit) = endpoint.map(str::trim).filter(|e| !e.is_empty()) {
+        return explicit.to_string();
+    }
+    let base = base_url.trim();
+    let (path, query) = match base.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (base, None),
+    };
+    let path = path.trim_end_matches('/');
+    match query {
+        Some(query) if !query.is_empty() => format!("{path}/chat/completions?{query}"),
+        _ => format!("{path}/chat/completions"),
+    }
+}
+
 /// A fully assembled HTTP request (endpoint, ordered headers, JSON body).
 ///
 /// Pure data so `--print-request` and the real send path share one builder.
@@ -120,6 +141,7 @@ pub fn parse_response(body: &str) -> Result<ChatResponse, ProviderError> {
 /// DeepSeek / OpenAI-compatible HTTP provider.
 pub struct OpenAiCompat {
     base_url: String,
+    endpoint_override: Option<String>,
     api_key: String,
     headers: BTreeMap<String, String>,
 }
@@ -129,6 +151,7 @@ impl OpenAiCompat {
     pub fn new(base_url: impl Into<String>, api_key: impl Into<String>) -> Self {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
+            endpoint_override: None,
             api_key: api_key.into(),
             headers: BTreeMap::new(),
         }
@@ -140,8 +163,14 @@ impl OpenAiCompat {
         self
     }
 
+    /// Override the full chat-completions endpoint URL (wins over `base_url`).
+    pub fn with_endpoint(mut self, endpoint: Option<String>) -> Self {
+        self.endpoint_override = endpoint;
+        self
+    }
+
     fn endpoint(&self) -> String {
-        format!("{}/chat/completions", self.base_url)
+        chat_endpoint(&self.base_url, self.endpoint_override.as_deref())
     }
 
     /// Assemble the exact request that [`Provider::chat`] would send.
@@ -510,5 +539,45 @@ mod tests {
         assert_eq!(tc_keys, vec!["function", "id", "type"]);
         let fn_keys: Vec<_> = value["function"].as_object().unwrap().keys().cloned().collect();
         assert_eq!(fn_keys, vec!["arguments", "name"]);
+    }
+
+    #[test]
+    fn chat_endpoint_handles_override_trailing_slashes_and_query() {
+        assert_eq!(chat_endpoint("https://x/api", None), "https://x/api/chat/completions");
+        assert_eq!(chat_endpoint("https://x/api/", None), "https://x/api/chat/completions");
+        assert_eq!(
+            chat_endpoint("https://x/v1?api-version=2024-01&x=1", None),
+            "https://x/v1/chat/completions?api-version=2024-01&x=1"
+        );
+        assert_eq!(
+            chat_endpoint("https://x/v1/?api-version=1", None),
+            "https://x/v1/chat/completions?api-version=1"
+        );
+        // Explicit endpoint wins over base_url and query handling.
+        assert_eq!(
+            chat_endpoint("https://x/api", Some("https://y/custom/chat")),
+            "https://y/custom/chat"
+        );
+        // Blank endpoint behaves as unset.
+        assert_eq!(
+            chat_endpoint("https://x/api", Some("  ")),
+            "https://x/api/chat/completions"
+        );
+    }
+
+    #[test]
+    fn prepare_uses_endpoint_override() {
+        let msgs = vec![Message::system("s")];
+        let req = ChatRequest {
+            model: "m",
+            messages: &msgs,
+            enable_tools: false,
+            shell_info: "",
+            body_extras: empty_extras(),
+        };
+        let provider = OpenAiCompat::new("https://ignored/api", "sk")
+            .with_endpoint(Some("https://custom.example/v2/chat/completions".into()));
+        let prepared = provider.prepare(&req);
+        assert_eq!(prepared.url, "https://custom.example/v2/chat/completions");
     }
 }
