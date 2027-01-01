@@ -45,6 +45,9 @@ pub(crate) struct Args {
     /// print the request that would be sent (endpoint, masked headers, body) and exit
     #[argh(switch)]
     pub(crate) print_request: bool,
+    /// print the first request including pending input and exit (no writes, no network)
+    #[argh(switch)]
+    pub(crate) dry_run: bool,
     /// disable shell tool calls (pure text chat)
     #[argh(switch)]
     pub(crate) no_tools: bool,
@@ -137,6 +140,7 @@ Output:
   --show-thinking           Include model reasoning in output
   --show-metadata           Include aggregate usage in JSON output only
   --print-request           Print the request that would be sent and exit (no network)
+  --dry-run                 Print the first request including pending input; no writes/network
   --color <MODE>            Color: auto (default), always, never
 
 Info:
@@ -241,6 +245,38 @@ pub(crate) fn print_request_conflict(args: &Args) -> Option<&'static str> {
     }
     if !args.message.is_empty() {
         return Some("MESSAGE");
+    }
+    if args.dry_run {
+        return Some("--dry-run");
+    }
+    None
+}
+
+/// Return the first option that cannot be combined with `--dry-run`.
+pub(crate) fn dry_run_conflict(args: &Args) -> Option<&'static str> {
+    if args.init {
+        return Some("--init");
+    }
+    if args.version {
+        return Some("--version");
+    }
+    if args.obfuscate_key {
+        return Some("--obfuscate-key");
+    }
+    if args.json {
+        return Some("--json");
+    }
+    if args.show_metadata {
+        return Some("--show-metadata");
+    }
+    if args.show_tools.is_some() {
+        return Some("--show-tools");
+    }
+    if args.show_thinking {
+        return Some("--show-thinking");
+    }
+    if args.print_request {
+        return Some("--print-request");
     }
     None
 }

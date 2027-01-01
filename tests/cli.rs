@@ -764,3 +764,38 @@ fn missing_or_empty_base_url_and_model_exit_2() {
     assert!(stdout(&out).is_empty());
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn dry_run_conflicts_and_multiple_input_sources() {
+    let dir = temp_dir("dryrunconflict");
+    fs::write(dir.join("gish.jsonl"), "{\"role\":\"system\",\"content\":\"s\"}\n").unwrap();
+    for args in [
+        vec!["--dry-run", "--json"],
+        vec!["--dry-run", "--init"],
+        vec!["--dry-run", "--version"],
+        vec!["--dry-run", "--obfuscate-key"],
+        vec!["--dry-run", "--print-request"],
+        vec!["--dry-run", "--show-thinking"],
+        vec!["--dry-run", "--show-metadata"],
+        vec!["--dry-run", "--show-tools", "all"],
+    ] {
+        let out = gish(&args, &dir);
+        assert_eq!(out.status.code(), Some(2), "args: {args:?}");
+        let stderr = stderr(&out);
+        assert!(
+            stderr.contains("cannot be combined with --dry-run"),
+            "args: {args:?}, stderr: {stderr}"
+        );
+        assert!(stderr.contains("Usage:"), "{stderr}");
+    }
+
+    // --dry-run accepts --input AND positional input, so multiple sources are a usage error.
+    let out = gish(&["--dry-run", "--input", "a", "b"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("multiple input sources"),
+        "{}",
+        stderr(&out)
+    );
+    fs::remove_dir_all(dir).unwrap();
+}

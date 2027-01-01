@@ -1362,3 +1362,196 @@ fn endpoint_override_and_base_url_query_work() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+fn parse_preview(stdout: &str) -> (String, Vec<(String, String)>, Value) {
+    let mut lines = stdout.lines();
+    let first = lines.next().expect("POST line");
+    let url = first.strip_prefix("POST ").expect("POST prefix").to_string();
+    let mut headers = Vec::new();
+    for line in lines.by_ref() {
+        if line.is_empty() {
+            break;
+        }
+        let (k, v) = line.split_once(": ").expect("header line");
+        headers.push((k.to_string(), v.to_string()));
+    }
+    let rest: Vec<&str> = lines.collect();
+    let body: Value = serde_json::from_str(&rest.join("\n")).unwrap();
+    (url, headers, body)
+}
+
+#[test]
+fn dry_run_prints_first_request_with_input_and_no_side_effects() {
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("unused"), None));
+    let (dir, ctx) = setup(
+        &server,
+        "dryrun",
+        "thinking = { type = \"enabled\" }\nheaders = { \"X-Custom\" = \"ok\" }\n",
+    );
+    let before_cfg = fs::read_to_string(dir.join("gish.toml")).unwrap();
+    let before_ctx = fs::read_to_string(&ctx).unwrap();
+
+    let out = run_gish(&dir, &["--dry-run", "-c", ctx.to_str().unwrap(), "hello dry"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let (url, headers, body) = parse_preview(&stdout);
+    assert_eq!(url, format!("{}/dryrun/chat/completions", server.base_url));
+    assert!(
+        headers
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v == "Bearer ***"),
+        "{headers:?}"
+    );
+    assert!(
+        headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("x-custom") && v == "ok"),
+        "{headers:?}"
+    );
+    let msgs = body["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[1]["role"], json!("user"));
+    assert_eq!(msgs[1]["content"], json!("hello dry"));
+    assert_eq!(body["thinking"], json!({"type": "enabled"}));
+    assert_eq!(body["model"], json!("mock-model"));
+    assert_eq!(body["stream"], json!(false));
+
+    // No network request and no file changes (context, shell path, api_key obfuscation).
+    assert!(server.requests.lock().unwrap().is_empty());
+    assert_eq!(fs::read_to_string(&ctx).unwrap(), before_ctx);
+    assert_eq!(fs::read_to_string(dir.join("gish.toml")).unwrap(), before_cfg);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dry_run_uses_pending_user_input_or_reports_none() {
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("unused"), None));
+
+    // No input, no pending user -> notice, empty stdout, exit 0.
+    let (dir, ctx) = setup(&server, "dryrunempty", "");
+    let out = run_gish(&dir, &["--dry-run", "-c", ctx.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).is_empty());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("no pending user input"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    fs::remove_dir_all(dir).unwrap();
+
+    // Pending user message in the context is included without modifying the file.
+    let (dir, ctx) = setup(&server, "dryrunpending", "");
+    let mut text = fs::read_to_string(&ctx).unwrap();
+    text.push_str("{\"role\":\"user\",\"content\":\"pending hi\"}\n");
+    fs::write(&ctx, &text).unwrap();
+    let out = run_gish(&dir, &["--dry-run", "-c", ctx.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let (_, _, body) = parse_preview(&stdout);
+    let msgs = body["messages"].as_array().unwrap();
+    assert_eq!(msgs.last().unwrap()["content"], json!("pending hi"));
+    assert_eq!(fs::read_to_string(&ctx).unwrap(), text);
+    assert!(server.requests.lock().unwrap().is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dry_run_repairs_context_in_memory_only() {
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("unused"), None));
+    let (dir, ctx) = setup(&server, "dryrunrepair", "");
+    let mut text = fs::read_to_string(&ctx).unwrap();
+    text.push_str("{broken\n{\"role\":\"user\",\"content\":\"after break\"}\n");
+    fs::write(&ctx, &text).unwrap();
+
+    // Repair on (default): repaired in memory, warning printed, file untouched.
+    let out = run_gish(&dir, &["--dry-run", "-c", ctx.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("removed invalid JSON line"), "{stderr}");
+    let (_, _, body) = parse_preview(&String::from_utf8_lossy(&out.stdout));
+    let msgs = body["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[1]["content"], json!("after break"));
+    assert_eq!(fs::read_to_string(&ctx).unwrap(), text);
+
+    // Repair off: error, exit 1, file untouched.
+    fs::write(
+        dir.join("gish.toml"),
+        format!(
+            "[provider]\nbase_url = \"{}/dryrunrepair\"\nmodel = \"mock-model\"\napi_key = \"mock-key\"\n[repair]\ninvalid_lines = false\n",
+            server.base_url
+        ),
+    )
+    .unwrap();
+    let out = run_gish(&dir, &["--dry-run", "-c", ctx.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("repair.invalid_lines is false"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fs::read_to_string(&ctx).unwrap(), text);
+    assert!(server.requests.lock().unwrap().is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dry_run_allows_unset_api_key_and_honors_no_tools() {
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("unused"), None));
+    let (dir, ctx) = setup(&server, "dryrunnokey", "");
+    fs::write(
+        dir.join("gish.toml"),
+        format!(
+            "[provider]\nbase_url = \"{}/dryrunnokey\"\nmodel = \"mock-model\"\n",
+            server.base_url
+        ),
+    )
+    .unwrap();
+    let out = run_gish(
+        &dir,
+        &["--dry-run", "--no-tools", "-c", ctx.to_str().unwrap(), "hi"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let (_, headers, body) = parse_preview(&stdout);
+    assert!(
+        headers
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v == "Bearer <unset>"),
+        "{headers:?}"
+    );
+    assert!(body.get("tools").is_none());
+    assert!(body.get("tool_choice").is_none());
+
+    // Missing model/base_url still errors like a real run.
+    fs::write(dir.join("gish.toml"), "[provider]\napi_key = \"k\"\n").unwrap();
+    let out = run_gish(&dir, &["--dry-run", "-c", ctx.to_str().unwrap(), "hi"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("base_url not set in config"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(server.requests.lock().unwrap().is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}

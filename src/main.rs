@@ -21,8 +21,8 @@ use argh::FromArgs;
 
 use crate::agent_loop::Outcome;
 use crate::cli::{
-    Args, DEFAULT_CONTEXT_FILE, UiError, eprint_help, init_conflict, obfuscate_conflict,
-    prescan_color_choice, print_help, print_request_conflict,
+    Args, DEFAULT_CONTEXT_FILE, UiError, dry_run_conflict, eprint_help, init_conflict,
+    obfuscate_conflict, prescan_color_choice, print_help, print_request_conflict,
 };
 use crate::config::{ColorChoice, Config, OutputFormat};
 use crate::input::{gather_init_prompt, gather_input};
@@ -31,7 +31,7 @@ use crate::output::{
 };
 use crate::provider::ProviderError;
 use crate::provider::ChatRequest;
-use crate::provider::openai_compat::OpenAiCompat;
+use crate::provider::openai_compat::{OpenAiCompat, PreparedRequest};
 use crate::shell::ShellKind;
 use crate::style::{BOLD_RED, Styler, YELLOW};
 use crate::types::Message;
@@ -112,6 +112,15 @@ fn main() -> ExitCode {
     {
         return fail(
             UiError::usage(format!("{option} cannot be combined with --obfuscate-key")),
+            &style,
+        );
+    }
+
+    if args.dry_run
+        && let Some(option) = dry_run_conflict(&args)
+    {
+        return fail(
+            UiError::usage(format!("{option} cannot be combined with --dry-run")),
             &style,
         );
     }
@@ -240,6 +249,14 @@ fn main() -> ExitCode {
 
     if args.print_request {
         return print_request(&context_path, &loaded_cfg, &style);
+    }
+
+    if args.dry_run {
+        let input = match gather_input(&args) {
+            Ok(input) => input,
+            Err(err) => return fail(err, &style),
+        };
+        return dry_run(&context_path, &loaded_cfg, input, &style);
     }
 
     let output = OutputOptions {
@@ -500,6 +517,39 @@ fn require_provider_target(loaded: &config::LoadedConfig) -> Result<(), UiError>
     Ok(())
 }
 
+/// Resolve the shell description and build the prepared request for previews.
+///
+/// Uses a placeholder key (`***` / `<unset>`) so no key resolution, obfuscation
+/// write-back, or shell persistence happens.
+fn prepare_preview(cfg: &Config, messages: &[Message]) -> Result<PreparedRequest, UiError> {
+    let configured_shell = cfg
+        .runtime
+        .shell
+        .as_deref()
+        .map(|p| p.to_string_lossy().into_owned());
+    let shell = shell::resolve(configured_shell.as_deref())
+        .map_err(|e| UiError::new(2, format!("invalid configuration: {e}")))?;
+    let shell_info = shell.model_description();
+    let has_key = cfg
+        .provider
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|k| !k.is_empty());
+    let placeholder_key = if has_key { "***" } else { "<unset>" };
+    let request = ChatRequest {
+        model: &cfg.provider.model,
+        messages,
+        enable_tools: cfg.runtime.enable_tools,
+        shell_info: &shell_info,
+        body_extras: &cfg.provider.body_extras,
+    };
+    let provider = OpenAiCompat::new(cfg.provider.base_url.clone(), placeholder_key)
+        .with_headers(cfg.provider.headers.clone())
+        .with_endpoint(cfg.provider.endpoint.clone());
+    Ok(provider.prepare(&request))
+}
+
 /// Print the request gish would send for the current context, then exit.
 ///
 /// Read-only: no context repair writes, no shell persistence, no obfuscation
@@ -522,36 +572,64 @@ fn print_request(context_path: &Path, loaded: &config::LoadedConfig, style: &Sty
     for warning in &loaded_ctx.warnings {
         eprintln!("{}", style.paint_stderr(YELLOW, &format!("gish: {warning}")));
     }
-    let configured_shell = cfg
-        .runtime
-        .shell
-        .as_deref()
-        .map(|p| p.to_string_lossy().into_owned());
-    let shell = match shell::resolve(configured_shell.as_deref()) {
-        Ok(shell) => shell,
-        Err(e) => return fail(UiError::new(2, format!("invalid configuration: {e}")), style),
+    match prepare_preview(cfg, &loaded_ctx.messages) {
+        Ok(prepared) => {
+            print_prepared_request(&prepared);
+            ExitCode::SUCCESS
+        }
+        Err(err) => fail(err, style),
+    }
+}
+
+/// Print the first request of a simulated run (pending input included), then exit.
+///
+/// Fully side-effect free: context repairs are applied in memory only, the
+/// shell and api_key are never written back, the input is not appended to disk,
+/// and no network request is sent.
+fn dry_run(
+    context_path: &Path,
+    loaded: &config::LoadedConfig,
+    input: Option<String>,
+    style: &Styler,
+) -> ExitCode {
+    let cfg = &loaded.config;
+    if let Err(err) = require_provider_target(loaded) {
+        return fail(err, style);
+    }
+    let repair = context::Repair {
+        invalid_lines: cfg.repair.invalid_lines,
+        tool_pairing: cfg.repair.tool_pairing,
     };
-    let shell_info = shell.model_description();
-    let has_key = cfg
-        .provider
-        .api_key
-        .as_deref()
-        .map(str::trim)
-        .is_some_and(|k| !k.is_empty());
-    let placeholder_key = if has_key { "***" } else { "<unset>" };
-    let request = ChatRequest {
-        model: &cfg.provider.model,
-        messages: &loaded_ctx.messages,
-        enable_tools: cfg.runtime.enable_tools,
-        shell_info: &shell_info,
-        body_extras: &cfg.provider.body_extras,
+    let mut loaded_ctx = match context::load_readonly(context_path, &repair) {
+        Ok(ctx) => ctx,
+        Err(e) => return fail(UiError::new(1, e), style),
     };
-    let provider = OpenAiCompat::new(cfg.provider.base_url.clone(), placeholder_key)
-        .with_headers(cfg.provider.headers.clone())
-        .with_endpoint(cfg.provider.endpoint.clone());
-    let prepared = provider.prepare(&request);
-    print_prepared_request(&prepared);
-    ExitCode::SUCCESS
+    for warning in &loaded_ctx.warnings {
+        eprintln!("{}", style.paint_stderr(YELLOW, &format!("gish: {warning}")));
+    }
+    match input {
+        Some(text) => loaded_ctx.messages.push(Message::user(text)),
+        None => {
+            let pending = loaded_ctx
+                .messages
+                .last()
+                .map(|m| m.role == "user")
+                .unwrap_or(false);
+            if !pending {
+                eprintln!(
+                    "gish: no pending user input. Append a user message to the context file, or provide input via --input, positional argument, or stdin."
+                );
+                return ExitCode::SUCCESS;
+            }
+        }
+    }
+    match prepare_preview(cfg, &loaded_ctx.messages) {
+        Ok(prepared) => {
+            print_prepared_request(&prepared);
+            ExitCode::SUCCESS
+        }
+        Err(err) => fail(err, style),
+    }
 }
 
 fn run_agent(
