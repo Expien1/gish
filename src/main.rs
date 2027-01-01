@@ -264,6 +264,7 @@ fn main() -> ExitCode {
         tools: args.show_tools.unwrap_or(cfg.output.tools),
         thinking: args.show_thinking || cfg.output.thinking,
         style,
+        stream: false,
     };
     let metadata = args.show_metadata || cfg.output.metadata;
     if metadata && !output.json {

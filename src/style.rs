@@ -55,6 +55,16 @@ impl Styler {
     pub fn paint_stderr(&self, code: &str, text: &str) -> String {
         paint(self.stderr, code, text)
     }
+
+    /// Start sequence for streaming stdout (`""` when stdout color is off).
+    pub fn stdout_code<'a>(&self, code: &'a str) -> &'a str {
+        if self.stdout { code } else { "" }
+    }
+
+    /// Reset sequence for streaming stdout (`""` when stdout color is off).
+    pub fn stdout_reset(&self) -> &'static str {
+        if self.stdout { RESET } else { "" }
+    }
 }
 
 /// Wrap text with ANSI `code` + reset when enabled and text is non-empty.

@@ -1,5 +1,7 @@
 //! Stdout output formatting for JSON mode and request previews.
 
+use std::io::Write;
+
 use serde_json::{Map, Value};
 
 use crate::config::ToolOutputMode;
@@ -18,6 +20,9 @@ pub(crate) struct OutputOptions {
     pub(crate) thinking: bool,
     /// Resolved ANSI styling for stdout/stderr.
     pub(crate) style: Styler,
+    /// Stream plain-text output incrementally (never with JSON output).
+    #[allow(dead_code)] // remove when CLI wires streaming
+    pub(crate) stream: bool,
 }
 
 /// Data collected for JSON output: model-generated messages of this run and
@@ -55,14 +60,79 @@ fn add_opt(slot: &mut Option<u64>, value: Option<u64>) {
 ///
 /// The agent loop only reports events; formatting decisions live here so
 /// streaming (per-delta events) can reuse the same sink.
+#[allow(dead_code)] // remove when loop wires streaming
 pub(crate) struct RunOutput<'a> {
     options: OutputOptions,
     collector: Option<&'a mut JsonCollector>,
+    reasoning_open: bool,
+    content_started: bool,
+    content_ended_with_newline: bool,
 }
 
+#[allow(dead_code)] // remove when loop wires streaming
 impl<'a> RunOutput<'a> {
     pub(crate) fn new(options: OutputOptions, collector: Option<&'a mut JsonCollector>) -> Self {
-        Self { options, collector }
+        Self {
+            options,
+            collector,
+            reasoning_open: false,
+            content_started: false,
+            content_ended_with_newline: false,
+        }
+    }
+
+    /// Whether incremental (streaming) plain-text output is enabled.
+    pub(crate) fn stream(&self) -> bool {
+        self.options.stream
+    }
+
+    /// Close an open dim reasoning block (reset style + newline).
+    fn close_reasoning(&mut self) {
+        if self.reasoning_open {
+            print!("{}", self.options.style.stdout_reset());
+            println!();
+            self.reasoning_open = false;
+        }
+    }
+
+    /// Stream one reasoning delta (plain text with thinking enabled only).
+    pub(crate) fn reasoning_delta(&mut self, text: &str) {
+        if self.options.json || !self.options.thinking || text.is_empty() {
+            return;
+        }
+        if !self.reasoning_open {
+            print!("{}", self.options.style.stdout_code(DIM));
+            self.reasoning_open = true;
+        }
+        print!("{text}");
+        let _ = std::io::stdout().flush();
+    }
+
+    /// Stream one content delta (plain text only; JSON with streaming is rejected).
+    pub(crate) fn content_delta(&mut self, text: &str) {
+        if self.options.json || text.is_empty() {
+            return;
+        }
+        if self.reasoning_open {
+            self.close_reasoning();
+        }
+        print!("{text}");
+        let _ = std::io::stdout().flush();
+        self.content_started = true;
+        self.content_ended_with_newline = text.ends_with('\n');
+    }
+
+    /// Finish one streamed response: close styles and ensure a trailing newline.
+    pub(crate) fn finish_response(&mut self) {
+        if !self.options.stream {
+            return;
+        }
+        self.close_reasoning();
+        if self.content_started && !self.content_ended_with_newline {
+            println!();
+        }
+        self.content_started = false;
+        self.content_ended_with_newline = false;
     }
 
     pub(crate) fn thinking(&self) -> bool {
@@ -85,15 +155,17 @@ impl<'a> RunOutput<'a> {
     }
 
     /// Emit the tool command (or raw arguments on parse failure).
-    pub(crate) fn tool_call(&self, text: &str) {
+    pub(crate) fn tool_call(&mut self, text: &str) {
         if !self.options.json && self.options.tools != ToolOutputMode::Off {
+            self.close_reasoning();
             emit_stdout(&self.options.style, Some(BOLD_CYAN), text);
         }
     }
 
     /// Emit the model-visible tool result.
-    pub(crate) fn tool_result(&self, text: &str) {
+    pub(crate) fn tool_result(&mut self, text: &str) {
         if !self.options.json && self.options.tools == ToolOutputMode::All {
+            self.close_reasoning();
             emit_stdout(&self.options.style, Some(DIM), text);
         }
     }
