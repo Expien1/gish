@@ -94,7 +94,7 @@ tool_pairing = true           # drop unpaired tool / tool_calls messages and wri
 - `api_key`: read only from config, **no environment variables**; never written to stdout, JSONL, or logs. Missing/empty exits 2 with `gish: api_key not set in config` and sends no request (no pending input exits 0 without requiring a key). Plaintext is obfuscated and written back per `[runtime] obfuscate_api_key` on first run; see "api_key obfuscation" below.
 - `base_url` / `model`: **required** when a run would send a request (`base_url` may be omitted if `endpoint` is set). gish has no built-in vendor defaults; missing/empty exits 2 (`gish: base_url not set in config` / `gish: model not set in config`) before any request (no pending input still exits 0). An empty string is treated as "not configured" so `--init` templates parse before being filled in (lower layers can still supply values).
 - `endpoint`: optional full chat-completions URL; when set it wins over `base_url`. When unset, the URL is `{base_url}/chat/completions`; a query string on `base_url` is preserved (`https://host/v1?api-version=1` -> `https://host/v1/chat/completions?api-version=1`, useful for Azure-style endpoints).
-- `reasoning_effort` / `max_tokens` are **not typed fields** anymore: they are ordinary passthrough keys (see below), so gish sends them verbatim without validation; vendor docs describe allowed values.
+- `reasoning_effort` / `max_tokens` are ordinary passthrough keys (see below): gish sends them verbatim without validation; vendor docs describe allowed values.
 - `shell`: absolute/relative path (recommended) or name in PATH (e.g. `bash`); supports `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash` (`-c`), `pwsh`, `powershell.exe` (PowerShell 5.1 UTF-8 layer), `cmd.exe` (`/D /C`). Unknown/missing errors with exit 2 before startup.
 - `max_turns`: `0` (or omitted) = unlimited turns (default); positive integer = maximum model requests per run (including the final answer turn). Reaching the limit exits 3.
 - `enable_tools`: default `true`. When `false`, requests omit `tools`/`tool_choice`, the model only replies in plain text, and the agent loop ends after one turn; `-nt/--no-tools` overrides to `false` for one run.
@@ -134,7 +134,7 @@ gish has no built-in model names or vendor defaults: `model` and `base_url` must
 
 `gish --init` generates a template when config does not exist (existing file is not overwritten and a stderr notice is printed; `-f` chooses the path):
 
-- `[runtime]`, `[output]`, `[repair]` explicitly list all gish defaults with a trailing explanation (detected absolute `shell` path, `max_turns=0`, `obfuscate_api_key=true`, `enable_tools=true`, `format="text"`, `metadata=false`, `tools="off"`, `thinking=false`, `stream=false`, `color="auto"`, `stream=false`, `invalid_lines=true`, `tool_pairing=true`);
+- `[runtime]`, `[output]`, `[repair]` explicitly list all gish defaults with a trailing explanation (detected absolute `shell` path, `max_turns=0`, `obfuscate_api_key=true`, `enable_tools=true`, `format="text"`, `metadata=false`, `tools="off"`, `thinking=false`, `stream=false`, `color="auto"`, `invalid_lines=true`, `tool_pairing=true`);
 - `[provider]` has only the three required fields as active, empty values (`api_key = ""`, `base_url = ""`, `model = ""`); fill them in before running (isEmpty counts as not configured, so the template parses but a run exits 2 until `base_url`/`model` are set);
 - provider-specific optional fields are not in the `--init` template; use the vendor fragments in [`templates/providers/`](../../templates/providers/README.md) (copy the `[provider]` block into `gish.toml`, or run `gish -f templates/providers/<vendor>.toml`).
 
@@ -164,7 +164,7 @@ By default (`[runtime] obfuscate_api_key = true`), when `api_key` is still plain
 - **Unlimited turns by default + optional `max_turns`**: small fixed limits truncate complex tasks; following FreeHand/pi, no limit by default while a positive limit can guard unattended runs (see [design-notes.md](design-notes.md)).
 - **No `--api-key`**: keeps keys out of shell history/process lists; the template leaves the required `[provider]` fields active and empty, prompting manual entry.
 - **Obfuscation write-back by default**: prevents plaintext keys lingering in config; machine binding + timestamp salt prevents moving precomputed ciphertext; minimal algorithm (no extra format version/verification tag) because recovery after machine changes always means re-entering plaintext, so no tag is needed.
-- **Independent output switches**: `metadata`/`tools`/`thinking` are orthogonal and only affect stdout display, never tool execution or context persistence; plain text has no metadata, keeping model content clean.
+- **Independent output switches**: `metadata`/`tools`/`thinking`/`stream` are mostly orthogonal and only affect stdout display (streaming is plain-text only and conflicts with JSON), never tool execution or context persistence; plain text has no metadata, keeping model content clean.
 
 ## Model-related config: what is included and why
 
@@ -174,8 +174,8 @@ By default (`[runtime] obfuscate_api_key = true`), when `api_key` is still plain
 | `provider.headers` | Extra HTTP headers for providers that need additional non-managed headers |
 | passthrough keys (`thinking`, `enable_thinking`, `reasoning_effort`, `max_tokens`, `temperature`, ...) | Any vendor-side request body field; gish forwards it as-is |
 | `runtime.shell` / `max_turns` / `enable_tools` | Pin the actual shell (also written into the tool description), cap turns per run, enable/disable the shell tool (plain-text chat) |
-| `output.format` / `metadata` / `tools` / `thinking` / `color` | Choose plain text/JSON, output granularity, and terminal color; see [guide.md](guide.md#9-output-and-exit-codes) and [json.md](json.md) |
+| `output.format` / `metadata` / `tools` / `thinking` / `stream` / `color` | Choose plain text/JSON, output granularity, streaming, and terminal color; see [guide.md](guide.md) and [json.md](json.md) |
 
-Still gish-managed (cannot be overridden through passthrough): `messages`, `tools`/`tool_choice` (hard-coded single `shell` tool, not parallel), `stream` (always `false`; streaming is not supported), `Authorization`/`Content-Type` headers. `temperature`/`top_p`/`presence_penalty`/`frequency_penalty` are not sent by default (no effect in DeepSeek thinking mode) but can be passed through per provider.
+Still gish-managed (cannot be overridden through passthrough): `messages`, `tools`/`tool_choice` (hard-coded single `shell` tool, not parallel), `stream` (set from `[output] stream` / `--stream`, never from `[provider]`), `Authorization`/`Content-Type` headers. `temperature`/`top_p`/`presence_penalty`/`frequency_penalty` are not sent by default (no effect in DeepSeek thinking mode) but can be passed through per provider.
 
 > OpenAI-compatible providers still differ in base URL paths, model names, thinking switch names (`reasoning_effort` vs `enable_thinking` vs `thinking.type`), and response fields (e.g. Doubao `encrypted_content`); passthrough + `headers` handles these without code changes. Start from a fragment in `templates/providers/` (official docs link + verified date in each file), verify with `--print-request`, and check the official docs for parameters not listed.

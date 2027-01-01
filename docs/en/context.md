@@ -29,7 +29,7 @@ Unknown fields returned by the provider (for example Doubao `encrypted_content` 
 - `--init` uses `create_new` (default `gish.jsonl`) and errors with exit 2 if the file exists; never overwrites.
 - The default system line is the built-in minimal prompt; `gish --init` can take the system prompt from positional args (text or existing file contents) or piped stdin (leading UTF-8 BOM stripped), using the same rules as runtime input; see [cli.md](cli.md).
 - Appending adds a trailing newline if the file lacks one, writes a compact JSON line, then `sync_all`.
-- The tool schema is hard-coded in [openai_compat.rs](../../src/provider/openai_compat.rs) and never stored in JSONL; editing the context cannot widen the model's capabilities.
+- The tool schema is hard-coded in [tools.rs](../../src/tools.rs) and never stored in JSONL; editing the context cannot widen the model's capabilities.
 
 ## Context auto-repair (delete first)
 

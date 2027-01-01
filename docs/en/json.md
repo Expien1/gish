@@ -57,7 +57,7 @@
 
 ## Behavior notes
 
-- stdout prints the single JSON object only on normal completion (with trailing newline); there is no real-time event stream—use plain-text mode for progress or a future event-stream mode.
+- stdout prints the single JSON object only on normal completion (with trailing newline); JSON output is never streamed. Streaming (`-s/--stream` or `[output] stream = true`) requires plain-text output and conflicts with JSON output (exit 2).
 - Errors (config/input/HTTP/parse/transport, etc.) go only to stderr, leaving stdout empty (in plain-text mode content printed before an error may remain); exit codes stay 0/1/2/3/4.
 - Using `--show-metadata` together with plain-text output exits 2 (`gish: --show-metadata requires JSON output (--json or [output] format = "json")`).
 - With no pending input, normal completion prints `{"messages":[]}` (or `{"messages":[],"usage":null}` with metadata), writes a notice to stderr, and exits 0.

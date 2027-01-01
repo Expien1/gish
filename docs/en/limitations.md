@@ -49,7 +49,7 @@ gish installs **no signal handlers** (no `ctrlc`/`libc` dependency, no cleanup h
 - `max_turns` defaults to `0` (unlimited); reaching a positive limit stops requesting, prints the first 500 chars of the last tool result plus a warning on stderr, and exits 3; JSON mode outputs collected messages/usage without appending a final assistant text message.
 - Each shell command runs in a fresh process: cwd inherits gish's cwd (`cd` not persisted), env vars inherit, stdin points to the null device; a non-zero exit code is a normal result for the model, and only argument validation (e.g. out-of-range `timeout_s`) or spawn failure yields an error tool result.
 - Shell output above 100,000 characters is middle-truncated by characters (first/last 50,000), with the full output saved to a system temp file (path attached to the tool result); temp files are not cleaned up automatically.
-- Tool execution failures (non-zero exit, invalid arguments, spawn failure) are model-visible tool results (dim on stdout; error text `gish: ...` + `[exit: -1]`), not gish stderr diagnostics.
+- Tool execution failures (non-zero exit, invalid arguments, spawn failure) are model-visible tool results (faint gray on stdout; error text `gish: ...` + `[exit: -1]`), not gish stderr diagnostics.
 - If the model modifies the system message through shell during a run, gish only warns on stderr at the end; the next run uses the modified system.
 
 ## Context JSONL and repair

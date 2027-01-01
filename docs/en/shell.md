@@ -1,10 +1,10 @@
 # Shell Tool
 
-See [SPEC.md: Shell Tool Contract](SPEC.md#8-shell-tool-contract) for requirements; implementation in [shell.rs](../../src/shell.rs) (depends only on [types.rs](../../src/types.rs), not on HTTP/JSON/CLI).
+See [SPEC.md: Shell Tool Contract](SPEC.md#8-shell-tool-contract) for requirements; implementation in [shell.rs](../../src/shell.rs) (depends only on the standard library—no HTTP/JSON/CLI dependency).
 
 ## Tool contract
 
-The only tool is `shell`; its schema is hard-coded in `provider/openai_compat.rs`:
+The only tool is `shell`; its schema is hard-coded in `tools.rs`:
 
 | Parameter | Required | Description |
 |---|---|---|
