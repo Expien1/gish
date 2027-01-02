@@ -146,6 +146,8 @@ pub struct RuntimeConfig {
     pub obfuscate_api_key: bool,
     /// Advertise and execute the `shell` tool; `false` is pure text chat.
     pub enable_tools: bool,
+    /// Write this run's messages (and repairs) back to the context file.
+    pub save_context: bool,
 }
 
 /// Output settings (`[output]`).
@@ -217,6 +219,7 @@ impl Config {
                 max_turns: None,
                 obfuscate_api_key: true,
                 enable_tools: true,
+                save_context: true,
             },
             output: OutputConfig {
                 format: OutputFormat::Text,
@@ -277,6 +280,8 @@ pub struct RuntimeFile {
     pub obfuscate_api_key: Option<bool>,
     /// `enable_tools` from the file, if present.
     pub enable_tools: Option<bool>,
+    /// `save_context` from the file, if present.
+    pub save_context: Option<bool>,
 }
 
 /// One config file's `[output]` fields.
@@ -394,6 +399,9 @@ fn apply(config: &mut Config, layer: FileConfig) {
     }
     if let Some(v) = r.enable_tools {
         config.runtime.enable_tools = v;
+    }
+    if let Some(v) = r.save_context {
+        config.runtime.save_context = v;
     }
     let o = layer.output;
     if let Some(v) = o.format {

@@ -359,6 +359,7 @@ fn init_template_is_validation_safe() {
     assert_eq!(cfg.output.stream, Some(false));
     assert!(text.contains("stream = false"));
     assert!(text.contains("text | json | jsonl"));
+    assert_eq!(cfg.runtime.save_context, Some(true));
     // [provider] has active empty required fields (parse as unset).
     assert_eq!(cfg.provider.api_key, None);
     assert_eq!(cfg.provider.base_url, None);
@@ -550,6 +551,19 @@ fn enable_tools_defaults_true_and_parses_switch() {
 }
 
 #[test]
+fn save_context_defaults_true_and_parses_switch() {
+    assert!(Config::defaults().runtime.save_context);
+    let cfg = parse("[runtime]\nsave_context = false\n").unwrap();
+    assert_eq!(cfg.runtime.save_context, Some(false));
+    assert!(
+        parse("[runtime]\nsave_context = nope\n")
+            .unwrap_err()
+            .contains("save_context")
+    );
+    assert!(init_template(Some("/bin/sh")).contains("save_context = true"));
+}
+
+#[test]
 fn repair_defaults_true_and_parses_switches() {
     let defaults = Config::defaults().repair;
     assert!(defaults.invalid_lines);
@@ -659,7 +673,7 @@ fn false_and_zero_are_real_overrides_across_layers() {
     .unwrap();
     fs::write(
         &project,
-        "[runtime]\nenable_tools = false\nmax_turns = 0\nobfuscate_api_key = false\n[output]\nthinking = false\nstream = false\nmetadata = false\n",
+        "[runtime]\nenable_tools = false\nmax_turns = 0\nobfuscate_api_key = false\nsave_context = false\n[output]\nthinking = false\nstream = false\nmetadata = false\n",
     )
     .unwrap();
     let loaded = resolve_layered(Some(&project), Some(&user)).unwrap();
@@ -667,6 +681,7 @@ fn false_and_zero_are_real_overrides_across_layers() {
     assert!(!cfg.runtime.enable_tools);
     assert_eq!(cfg.runtime.max_turns, None, "0 overrides to unlimited");
     assert!(!cfg.runtime.obfuscate_api_key);
+    assert!(!cfg.runtime.save_context, "false overrides default true");
     assert!(!cfg.output.thinking);
     assert!(!cfg.output.stream);
     assert!(!cfg.output.metadata);

@@ -116,6 +116,9 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                 "enable_tools" => {
                     cfg.runtime.enable_tools = Some(parse_bool(raw_value, &key, line_no)?);
                 }
+                "save_context" => {
+                    cfg.runtime.save_context = Some(parse_bool(raw_value, &key, line_no)?);
+                }
                 other => {
                     return Err(format!(
                         "line {line_no}: unknown key `{other}` in [runtime]"
