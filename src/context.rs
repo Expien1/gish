@@ -2,7 +2,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::types::Message;
 
@@ -63,6 +63,69 @@ fn load_internal(path: &Path, repair: &Repair, write_back: bool) -> Result<Loade
         messages: parsed.messages,
         warnings: parsed.warnings,
     })
+}
+
+/// Conversation-state backend for a run: the context file on disk, or an
+/// in-memory snapshot (used when `[runtime] save_context` is false).
+///
+/// Both backends apply `[repair]` identically and reload on every turn; only
+/// the disk backend writes anything.
+pub enum ContextStore {
+    /// Reads/writes the context file (default).
+    Disk(PathBuf),
+    /// Holds the context text in memory; repairs stay in memory and appends
+    /// never touch the file.
+    Memory(String),
+}
+
+impl ContextStore {
+    /// Use the context file on disk.
+    pub fn disk(path: &Path) -> Self {
+        Self::Disk(path.to_path_buf())
+    }
+
+    /// Snapshot the context file into memory without ever writing it back.
+    pub fn memory(path: &Path) -> Result<Self, String> {
+        let text =
+            fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        Ok(Self::Memory(text))
+    }
+
+    /// Load and parse the current state, applying `[repair]` rules.
+    pub fn load(&mut self, repair: &Repair) -> Result<Loaded, String> {
+        match self {
+            Self::Disk(path) => load(path, repair),
+            Self::Memory(text) => {
+                let parsed = parse_internal(text, repair)?;
+                if parsed.repaired {
+                    // Keep repairs in memory so later reloads in this run see
+                    // the same state the disk backend would have written.
+                    *text = format!("{}\n", parsed.kept_lines.join("\n"));
+                }
+                Ok(Loaded {
+                    messages: parsed.messages,
+                    warnings: parsed.warnings,
+                })
+            }
+        }
+    }
+
+    /// Append one message as a compact JSON line.
+    pub fn append(&mut self, message: &Message) -> Result<(), String> {
+        match self {
+            Self::Disk(path) => append(path, message),
+            Self::Memory(text) => {
+                let line = serde_json::to_string(message)
+                    .map_err(|e| format!("cannot serialize message: {e}"))?;
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                text.push_str(&line);
+                text.push('\n');
+                Ok(())
+            }
+        }
+    }
 }
 
 /// Parse JSONL text in memory, applying the same repair rules as [`load`].
@@ -384,6 +447,78 @@ pub fn context_system_hash(loaded: &Loaded) -> String {
 mod tests {
     use super::*;
     use crate::types::{FunctionCall, ToolCall};
+
+    #[test]
+    fn memory_store_repairs_in_memory_and_appends_without_touching_disk() {
+        let path = temp_file("memory-store");
+        let original = format!(
+            "{}\n{}",
+            system_line(),
+            "not json\n{\"role\":\"assistant\",\"content\":\"ok\"}\n"
+        );
+        fs::write(&path, &original).unwrap();
+
+        let mut store = ContextStore::memory(&path).unwrap();
+        let loaded = store.load(&Repair::default()).unwrap();
+        assert_eq!(loaded.messages.len(), 2);
+        assert_eq!(loaded.warnings.len(), 1);
+        // Second load sees the repaired in-memory state (no repeated warning).
+        let again = store.load(&Repair::default()).unwrap();
+        assert!(again.warnings.is_empty());
+        assert_eq!(again.messages.len(), 2);
+        // Disk file is untouched by loads and appends.
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+        store.append(&Message::user("next")).expect("memory append");
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        let after = store.load(&Repair::default()).unwrap();
+        assert_eq!(after.messages.len(), 3);
+        assert_eq!(after.messages[2].content.as_deref(), Some("next"));
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn memory_store_append_matches_disk_store() {
+        let path = temp_file("memory-newline");
+        fs::write(&path, system_line()).unwrap(); // no trailing newline
+        let mut store = ContextStore::memory(&path).unwrap();
+
+        let disk_path = temp_file("disk-newline");
+        fs::write(&disk_path, system_line()).unwrap();
+        let mut disk = ContextStore::disk(&disk_path);
+
+        let msg = Message::user("hello");
+        store.append(&msg).unwrap();
+        disk.append(&msg).unwrap();
+        let mem_loaded = store.load(&Repair::default()).unwrap();
+        let disk_loaded = disk.load(&Repair::default()).unwrap();
+        assert_eq!(mem_loaded.messages, disk_loaded.messages);
+        assert_eq!(mem_loaded.messages.len(), 2);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        fs::remove_dir_all(disk_path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn memory_store_respects_disabled_repair_and_bad_first_line() {
+        let path = temp_file("memory-repair-off");
+        fs::write(&path, format!("{}\nnot json\n", system_line())).unwrap();
+        let mut store = ContextStore::memory(&path).unwrap();
+        let err = store
+            .load(&Repair {
+                invalid_lines: false,
+                tool_pairing: true,
+            })
+            .unwrap_err();
+        assert!(err.contains("repair.invalid_lines is false"), "{err}");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+
+        let path = temp_file("memory-bad-first");
+        fs::write(&path, "not json\n").unwrap();
+        let mut store = ContextStore::memory(&path).unwrap();
+        let err = store.load(&Repair::default()).unwrap_err();
+        assert!(err.contains("invalid system message"), "{err}");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
 
     fn temp_file(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(

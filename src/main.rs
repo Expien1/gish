@@ -25,6 +25,7 @@ use crate::cli::{
     obfuscate_conflict, prescan_color_choice, print_help, print_request_conflict, stream_conflict,
 };
 use crate::config::{ColorChoice, Config, OutputFormat};
+use crate::context::ContextStore;
 use crate::input::{gather_init_prompt, gather_input};
 use crate::output::{
     JsonCollector, OutputOptions, RunOutput, print_json_output, print_jsonl_output,
@@ -324,9 +325,31 @@ fn main() -> ExitCode {
     }
 
     match gather_input(&args) {
-        Ok(Some(text)) => run_with_new_input(&context_path, &loaded_cfg, &text, output, metadata),
-        Ok(None) => run_with_pending_input(&context_path, &loaded_cfg, output, metadata),
+        Ok(Some(text)) => {
+            let mut store = match open_context_store(&context_path, cfg.runtime.save_context) {
+                Ok(store) => store,
+                Err(err) => return fail(err, &style),
+            };
+            run_with_new_input(&mut store, &loaded_cfg, &text, output, metadata)
+        }
+        Ok(None) => {
+            let mut store = match open_context_store(&context_path, cfg.runtime.save_context) {
+                Ok(store) => store,
+                Err(err) => return fail(err, &style),
+            };
+            run_with_pending_input(&mut store, &loaded_cfg, output, metadata)
+        }
         Err(err) => fail(err, &style),
+    }
+}
+
+/// Open the context backend for this run: the file on disk normally, or an
+/// in-memory snapshot when `[runtime] save_context` is false.
+fn open_context_store(context_path: &Path, save_context: bool) -> Result<ContextStore, UiError> {
+    if save_context {
+        Ok(ContextStore::disk(context_path))
+    } else {
+        ContextStore::memory(context_path).map_err(|e| UiError::new(1, e))
     }
 }
 
@@ -412,7 +435,7 @@ fn resolve_shell_and_persist(
 }
 
 fn run_with_new_input(
-    context_path: &Path,
+    store: &mut ContextStore,
     loaded: &config::LoadedConfig,
     text: &str,
     output: OutputOptions,
@@ -431,26 +454,23 @@ fn run_with_new_input(
         Ok(s) => s,
         Err(err) => return fail(err, &output.style),
     };
-    if let Err(e) = context::append(context_path, &Message::user(text)) {
+    if let Err(e) = store.append(&Message::user(text)) {
         return fail(UiError::new(1, e), &output.style);
     }
-    run_agent(context_path, cfg, &shell, api_key, output, metadata)
+    run_agent(store, cfg, &shell, api_key, output, metadata)
 }
 
 fn run_with_pending_input(
-    context_path: &Path,
+    store: &mut ContextStore,
     loaded: &config::LoadedConfig,
     output: OutputOptions,
     metadata: bool,
 ) -> ExitCode {
     let cfg = &loaded.config;
-    let loaded_ctx = match context::load(
-        context_path,
-        &context::Repair {
-            invalid_lines: cfg.repair.invalid_lines,
-            tool_pairing: cfg.repair.tool_pairing,
-        },
-    ) {
+    let loaded_ctx = match store.load(&context::Repair {
+        invalid_lines: cfg.repair.invalid_lines,
+        tool_pairing: cfg.repair.tool_pairing,
+    }) {
         Ok(l) => l,
         Err(e) => return fail(UiError::new(1, e), &output.style),
     };
@@ -488,7 +508,7 @@ fn run_with_pending_input(
         Ok(s) => s,
         Err(err) => return fail(err, &output.style),
     };
-    run_agent(context_path, cfg, &shell, api_key, output, metadata)
+    run_agent(store, cfg, &shell, api_key, output, metadata)
 }
 
 /// Resolve the usable plaintext API key: decrypt obfuscated values, or
@@ -692,7 +712,7 @@ fn dry_run(
 }
 
 fn run_agent(
-    context_path: &Path,
+    store: &mut ContextStore,
     cfg: &Config,
     shell: &ShellKind,
     api_key: String,
@@ -712,7 +732,7 @@ fn run_agent(
                 None
             },
         );
-        let result = agent_loop::run(&provider, context_path, cfg, shell, &mut sink);
+        let result = agent_loop::run(&provider, store, cfg, shell, &mut sink);
         (result, sink.content_was_streamed())
     };
     match result {

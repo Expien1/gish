@@ -1,9 +1,7 @@
 //! Agent loop: the only place that coordinates the provider and the shell tool.
 
-use std::path::Path;
-
 use crate::config::{Config, ToolOutputMode};
-use crate::context;
+use crate::context::{self, ContextStore};
 use crate::output::RunOutput;
 use crate::provider::sse::Delta;
 use crate::provider::{ChatRequest, Provider};
@@ -21,13 +19,13 @@ pub enum Outcome {
     MaxTurns,
 }
 
-/// Run the agent loop against `context_path`.
+/// Run the agent loop against `store` (the context file or an in-memory snapshot).
 ///
-/// Every turn reloads the JSONL from disk so serialization/deserialization of
+/// Every turn reloads the context so serialization/deserialization of
 /// `reasoning_content` and `tool_calls` is exercised on every request.
 pub fn run(
     provider: &dyn Provider,
-    context_path: &Path,
+    store: &mut ContextStore,
     config: &Config,
     shell: &ShellKind,
     output: &mut RunOutput<'_>,
@@ -36,7 +34,7 @@ pub fn run(
         invalid_lines: config.repair.invalid_lines,
         tool_pairing: config.repair.tool_pairing,
     };
-    let initial = context::load(context_path, &repair).map_err(anyhow::Error::msg)?;
+    let initial = store.load(&repair).map_err(anyhow::Error::msg)?;
     print_warnings(&initial.warnings, output.style());
     let system_hash = context::context_system_hash(&initial);
     if !config.runtime.enable_tools
@@ -67,7 +65,7 @@ pub fn run(
         }
         turn_index += 1;
 
-        let loaded = context::load(context_path, &repair).map_err(anyhow::Error::msg)?;
+        let loaded = store.load(&repair).map_err(anyhow::Error::msg)?;
         let request = ChatRequest {
             model: &config.provider.model,
             messages: &loaded.messages,
@@ -115,7 +113,7 @@ pub fn run(
             let reasoning = response.reasoning_content;
             let mut message = Message::assistant(Some(content.clone()), reasoning.clone(), None);
             message.extra = response.extra.clone();
-            context::append(context_path, &message).map_err(anyhow::Error::msg)?;
+            store.append(&message).map_err(anyhow::Error::msg)?;
             let shown_reasoning = if output.thinking() { reasoning } else { None };
             let mut shown = Message::assistant(Some(content.clone()), shown_reasoning, None);
             shown.extra = response.extra;
@@ -142,7 +140,7 @@ pub fn run(
         let mut assistant =
             Message::assistant(None, reasoning.clone(), Some(vec![tool_call.clone()]));
         assistant.extra = response.extra.clone();
-        context::append(context_path, &assistant).map_err(anyhow::Error::msg)?;
+        store.append(&assistant).map_err(anyhow::Error::msg)?;
         if output.tools() != ToolOutputMode::Off {
             let mut shown = Message::assistant(
                 None,
@@ -168,7 +166,7 @@ pub fn run(
         };
         output.tool_result(&result_content);
         let tool_message = Message::tool(tool_call.id.clone(), result_content.clone());
-        context::append(context_path, &tool_message).map_err(anyhow::Error::msg)?;
+        store.append(&tool_message).map_err(anyhow::Error::msg)?;
         if output.tools() == ToolOutputMode::All {
             output.message(tool_message);
         }
@@ -198,7 +196,7 @@ pub fn run(
         }
     };
 
-    let after = context::load(context_path, &repair).map_err(anyhow::Error::msg)?;
+    let after = store.load(&repair).map_err(anyhow::Error::msg)?;
     if context::context_system_hash(&after) != system_hash {
         eprintln!(
             "{}",
