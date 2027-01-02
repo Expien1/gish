@@ -60,7 +60,7 @@ gish --help
 
 Options may appear before or after the message; use `--` to end option parsing when the message starts with `-`.
 
-`--help` groups options by user intent: Conversation (`MESSAGE...`, `-c`, `--input`, `--tools`/`--no-tools`, `--save`/`--no-save`), Setup (`-f`, `-i`, `--obfuscate-key`), Output (`--format`, `-s`/`--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--color`), Preview (`--print-request`, `--dry-run`), Info (`-v`, `-h`).
+`--help` groups options by user intent: Conversation (`MESSAGE...`, `-c`, `--input`, `--tools`/`--no-tools`, `--save`/`--no-save`), Setup (`-f`, `-i`, `--obfuscate-key`), Output (`--format`, `-s`/`--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--color`), Preview (`--print-request`, `--dry-run`), Info (`-v`, `-h`). Help wraps to `COLUMNS` (default 80), aligns descriptions two spaces after the longest spec (Unix-style columns), and shows long-only paired switches as `--[no-]x` (shorthand for the `--x`/`--no-x` pair; use one, not both).
 
 ### 3.2 Conflict rules and error output
 

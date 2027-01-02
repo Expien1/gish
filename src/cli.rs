@@ -185,50 +185,258 @@ pub(crate) fn prescan_color_choice(argv: &[String]) -> ColorChoice {
     choice
 }
 
-pub(crate) fn help_text() -> &'static str {
-    "A Unix-philosophy agent harness: one editable JSONL file is the conversation
-state, one shell tool is the model's only capability, and stdout carries only
-the requested output (the final answer by default); diagnostics go to stderr.
+/// Default help width when `COLUMNS` is unset or invalid.
+const HELP_WIDTH: usize = 80;
+/// Minimum width accepted from `COLUMNS` before falling back to the default.
+const HELP_WIDTH_MIN: usize = 40;
+/// Base indentation of option rows.
+const HELP_INDENT: usize = 2;
+/// Gap after the longest option spec (Unix-style aligned columns).
+const HELP_GAP: usize = 2;
+/// Minimum description width to use the aligned two-column layout.
+const HELP_MIN_DESC: usize = 30;
 
-Usage:
-  gish [OPTIONS] [MESSAGE...]
-  gish --init [OPTIONS] [PROMPT...]
+const HELP_INTRO: &str = "A Unix-philosophy agent harness: one editable JSONL file is the conversation state, one shell tool is the model's only capability, and stdout carries only the requested output (the final answer by default); diagnostics go to stderr.";
 
-Conversation:
-  MESSAGE...                Text or existing file path; with --init, the system prompt
-  -c, --context <PATH>      JSONL conversation file (default: gish.jsonl)
-  --input <TEXT|PATH>       Same as MESSAGE...
-  --tools / -nt, --no-tools Enable / disable shell tool calls
-  --save / --no-save        Write this run's messages and repairs to the context file
+const HELP_USAGE: &[&str] = &[
+    "gish [OPTIONS] [MESSAGE...]",
+    "gish --init [OPTIONS] [PROMPT...]",
+];
 
-Setup:
-  -f, --config <PATH>       TOML config file (default: nearest gish.toml)
-  -i, --init                Create context and config templates from PROMPT/stdin; exit
-  --obfuscate-key           Obfuscate plaintext api_key in its config file; exit
+struct HelpItem {
+    spec: &'static str,
+    desc: &'static str,
+}
 
-Output:
-  --format <text|json|jsonl>
-                            Output format (default text)
-  -s, --stream / --no-stream
-                            Stream plain-text output incrementally (not with json/jsonl)
-  --thinking-output / --no-thinking-output
-                            Include model reasoning_content in output
-  --metadata-output / --no-metadata-output
-                            Include aggregate usage in JSON output only
-  --tool-output <MODE>      Tool output: off (default), call_only, all
-  --color <MODE>            Color: auto (default), always, never
+struct HelpSection {
+    title: &'static str,
+    items: &'static [HelpItem],
+}
 
-Preview:
-  --print-request           Print the request that would be sent and exit (no network)
-  --dry-run                 Print the first request incl. input; no writes/network
+const HELP_SECTIONS: &[HelpSection] = &[
+    HelpSection {
+        title: "Conversation",
+        items: &[
+            HelpItem {
+                spec: "MESSAGE...",
+                desc: "Text or file path (system prompt with --init)",
+            },
+            HelpItem {
+                spec: "-c, --context <PATH>",
+                desc: "JSONL context file (default: gish.jsonl)",
+            },
+            HelpItem {
+                spec: "--input <TEXT|PATH>",
+                desc: "Same as MESSAGE...",
+            },
+            HelpItem {
+                spec: "--tools / -nt, --no-tools",
+                desc: "Enable / disable shell tool calls",
+            },
+            HelpItem {
+                spec: "--[no-]save",
+                desc: "Write messages and repairs to the context file",
+            },
+        ],
+    },
+    HelpSection {
+        title: "Setup",
+        items: &[
+            HelpItem {
+                spec: "-f, --config <PATH>",
+                desc: "Config file (default: nearest gish.toml)",
+            },
+            HelpItem {
+                spec: "-i, --init",
+                desc: "Create context/config templates from PROMPT/stdin; exit",
+            },
+            HelpItem {
+                spec: "--obfuscate-key",
+                desc: "Obfuscate plaintext api_key in config; exit",
+            },
+        ],
+    },
+    HelpSection {
+        title: "Output",
+        items: &[
+            HelpItem {
+                spec: "--format <FMT>",
+                desc: "Output format: text (default), json, jsonl",
+            },
+            HelpItem {
+                spec: "-s, --stream / --no-stream",
+                desc: "Stream plain-text output (not with json/jsonl)",
+            },
+            HelpItem {
+                spec: "--[no-]thinking-output",
+                desc: "Include reasoning_content in output",
+            },
+            HelpItem {
+                spec: "--[no-]metadata-output",
+                desc: "Include aggregate usage in JSON output",
+            },
+            HelpItem {
+                spec: "--tool-output <MODE>",
+                desc: "Tool output: off (default), call_only, all",
+            },
+            HelpItem {
+                spec: "--color <MODE>",
+                desc: "Color: auto (default), always, never",
+            },
+        ],
+    },
+    HelpSection {
+        title: "Preview",
+        items: &[
+            HelpItem {
+                spec: "--print-request",
+                desc: "Print the request and exit (no network)",
+            },
+            HelpItem {
+                spec: "--dry-run",
+                desc: "Print first request with input; no writes/network",
+            },
+        ],
+    },
+    HelpSection {
+        title: "Info",
+        items: &[
+            HelpItem {
+                spec: "-v, --version",
+                desc: "Print version; exit",
+            },
+            HelpItem {
+                spec: "-h, --help",
+                desc: "Print this help; exit",
+            },
+        ],
+    },
+];
 
-Info:
-  -v, --version             Print version; exit
-  -h, --help                Print this help; exit
+const HELP_NOTES: &[&str] = &[
+    "stdin is read when MESSAGE and --input are absent (system prompt with --init).",
+    "Options may appear anywhere; use -- for a message starting with -.",
+];
 
-stdin is read when MESSAGE and --input are absent (with --init, as the system prompt).
-Options may come before or after MESSAGE; use -- before a message starting with -.
-"
+/// Effective help width: `COLUMNS` when it is a sane integer, otherwise 80.
+fn help_width() -> usize {
+    std::env::var("COLUMNS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|w| *w >= HELP_WIDTH_MIN)
+        .unwrap_or(HELP_WIDTH)
+}
+
+/// Greedy word wrap to `width` columns; a single overlong word stays intact.
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut current_len = 0usize;
+    for word in text.split_whitespace() {
+        let word_len = word.chars().count();
+        if current.is_empty() {
+            current.push_str(word);
+            current_len = word_len;
+        } else if current_len + 1 + word_len <= width {
+            current.push(' ');
+            current.push_str(word);
+            current_len += 1 + word_len;
+        } else {
+            lines.push(std::mem::take(&mut current));
+            current.push_str(word);
+            current_len = word_len;
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+/// Render the full help text for `width` columns.
+///
+/// Option rows follow the Unix two-column convention: descriptions start at a
+/// common column just two spaces after the longest spec, and wrapped
+/// continuation lines align with the description. When the remaining
+/// description width would drop below `HELP_MIN_DESC`, the layout falls back to
+/// one row per spec followed by an indented description.
+pub(crate) fn render_help(width: usize) -> String {
+    let width = width.max(HELP_WIDTH_MIN);
+    let max_spec = HELP_SECTIONS
+        .iter()
+        .flat_map(|section| section.items)
+        .map(|item| item.spec.chars().count())
+        .max()
+        .unwrap_or(0);
+    let aligned_col = HELP_INDENT + max_spec + HELP_GAP;
+    // Full-width aligned columns when there is room; otherwise narrow the
+    // description column to half the width and let overlong specs wrap onto
+    // their own row.
+    let desc_col = if aligned_col + HELP_MIN_DESC <= width {
+        aligned_col
+    } else {
+        aligned_col.min((width / 2).max(HELP_INDENT + HELP_GAP + 4))
+    };
+
+    let mut out = String::new();
+    for line in wrap_words(HELP_INTRO, width) {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out.push_str("\nUsage:\n");
+    for usage in HELP_USAGE {
+        out.push_str(&format!("{}{}\n", " ".repeat(HELP_INDENT), usage));
+    }
+    for section in HELP_SECTIONS {
+        out.push('\n');
+        out.push_str(section.title);
+        out.push_str(":\n");
+        for item in section.items {
+            let spec_len = item.spec.chars().count();
+            if HELP_INDENT + spec_len + HELP_GAP <= desc_col {
+                let desc_width = width - desc_col;
+                let mut lines = wrap_words(item.desc, desc_width).into_iter();
+                let pad = desc_col - HELP_INDENT - spec_len;
+                out.push_str(&" ".repeat(HELP_INDENT));
+                out.push_str(item.spec);
+                out.push_str(&" ".repeat(pad));
+                out.push_str(&lines.next().unwrap_or_default());
+                out.push('\n');
+                let continuation = " ".repeat(desc_col);
+                for line in lines {
+                    out.push_str(&continuation);
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            } else {
+                let desc_indent = HELP_INDENT + 2;
+                out.push_str(&" ".repeat(HELP_INDENT));
+                out.push_str(item.spec);
+                out.push('\n');
+                for line in wrap_words(item.desc, width.saturating_sub(desc_indent)) {
+                    out.push_str(&" ".repeat(desc_indent));
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    out.push('\n');
+    for note in HELP_NOTES {
+        for line in wrap_words(note, width) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+pub(crate) fn help_text() -> String {
+    render_help(help_width())
 }
 
 pub(crate) fn print_help() {
@@ -468,5 +676,104 @@ pub(crate) fn format_conflict(args: &Args) -> Option<&'static str> {
         Some("--obfuscate-key")
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Column where the description starts on the line containing `spec`.
+    fn desc_column(text: &str, spec: &str) -> usize {
+        let line = text
+            .lines()
+            .find(|line| line.trim_start().starts_with(spec))
+            .unwrap_or_else(|| panic!("missing spec {spec}"));
+        let spec_end = line.find(spec).unwrap() + spec.chars().count();
+        spec_end + line[spec_end..].chars().take_while(|c| *c == ' ').count()
+    }
+
+    #[test]
+    fn render_help_80_aligns_descriptions_after_longest_spec_plus_two() {
+        let text = render_help(80);
+        for line in text.lines() {
+            assert!(line.chars().count() <= 80, "line too long: {line:?}");
+        }
+        // Longest spec is 26 columns wide (-s, --stream / --no-stream);
+        // 2 indent + 26 + 2 gap = column 30 for every description.
+        let col = desc_column(&text, "-s, --stream / --no-stream");
+        assert_eq!(col, 30, "{text}");
+        for spec in [
+            "-s, --stream / --no-stream",
+            "--tools / -nt, --no-tools",
+            "--format <FMT>",
+            "--[no-]save",
+            "--[no-]thinking-output",
+            "-c, --context <PATH>",
+            "-h, --help",
+            "--dry-run",
+            "--print-request",
+        ] {
+            assert_eq!(desc_column(&text, spec), col, "spec {spec} misaligned");
+        }
+        // The longest spec has exactly two spaces before its description.
+        assert!(text.contains("-s, --stream / --no-stream  Stream plain-text output"));
+        assert!(!text.contains("-s, --stream / --no-stream   Stream"));
+        assert!(text.contains("Conversation:"));
+        // Sections appear in the expected order.
+        let order = ["Conversation:", "Setup:", "Output:", "Preview:", "Info:"];
+        let mut last = 0;
+        for title in order {
+            let pos = text
+                .find(title)
+                .unwrap_or_else(|| panic!("missing {title}"));
+            assert!(pos >= last, "{title} out of order");
+            last = pos;
+        }
+    }
+
+    #[test]
+    fn render_help_wraps_to_narrow_widths() {
+        for width in [40, 48, 60, 70] {
+            let text = render_help(width);
+            for line in text.lines() {
+                assert!(
+                    line.chars().count() <= width,
+                    "width {width}: line too long: {line:?}"
+                );
+            }
+            assert!(text.contains("Conversation:"));
+            assert!(text.contains("--[no-]save"));
+        }
+    }
+
+    #[test]
+    fn render_help_keeps_desc_alignment_until_fallback() {
+        // 60 columns still uses the aligned layout (30 + 30 <= 60).
+        let medium = render_help(60);
+        assert_eq!(desc_column(&medium, "--[no-]save"), 30);
+        assert_eq!(desc_column(&medium, "-h, --help"), 30);
+        // 50 columns narrows the description column to half the width (25):
+        // short specs still align, long specs get their own row.
+        let fifty = render_help(50);
+        assert_eq!(desc_column(&fifty, "MESSAGE..."), 25);
+        assert_eq!(desc_column(&fifty, "--[no-]save"), 25);
+        assert!(
+            fifty.contains("\n  --tools / -nt, --no-tools\n    Enable / disable"),
+            "{fifty}"
+        );
+        // 40 columns narrows the column to 20; very long specs get their own row
+        // and descriptions are indented four spaces.
+        let narrow = render_help(40);
+        assert!(
+            narrow.contains("\n  --[no-]thinking-output\n    Include reasoning_content"),
+            "{narrow}"
+        );
+        assert!(
+            narrow.contains("\n  --tools / -nt, --no-tools\n    Enable / disable"),
+            "{narrow}"
+        );
+        assert_eq!(desc_column(&narrow, "-h, --help"), 20);
+        assert_eq!(desc_column(&narrow, "MESSAGE..."), 20);
     }
 }

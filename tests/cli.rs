@@ -41,23 +41,21 @@ fn help_via_h_and_long_flag() {
         assert!(text.contains("Usage:"), "{text}");
         assert!(text.contains("-c, --context <PATH>"), "{text}");
         assert!(text.contains("-f, --config"), "{text}");
-        assert!(text.contains("--format <text|json|jsonl>"), "{text}");
+        assert!(text.contains("--format <FMT>"), "{text}");
+        assert!(
+            text.contains("Output format: text (default), json, jsonl"),
+            "{text}"
+        );
         assert!(text.contains("-v, --version"), "{text}");
         assert!(text.contains("--tool-output"), "{text}");
-        assert!(
-            text.contains("--thinking-output / --no-thinking-output"),
-            "{text}"
-        );
-        assert!(
-            text.contains("--metadata-output / --no-metadata-output"),
-            "{text}"
-        );
+        assert!(text.contains("--[no-]thinking-output"), "{text}");
+        assert!(text.contains("--[no-]metadata-output"), "{text}");
         assert!(text.contains("--tools / -nt, --no-tools"), "{text}");
         assert!(text.contains("-s, --stream / --no-stream"), "{text}");
         assert!(!text.contains("-j, --json"), "{text}");
         assert!(!text.contains("--show-"), "{text}");
         assert!(text.contains("-nt, --no-tools"), "{text}");
-        assert!(text.contains("--save / --no-save"), "{text}");
+        assert!(text.contains("--[no-]save"), "{text}");
         assert!(text.contains("--obfuscate-key"), "{text}");
         assert!(text.contains("--color"), "{text}");
         assert!(text.contains("--print-request"), "{text}");
@@ -77,6 +75,50 @@ fn help_via_h_and_long_flag() {
         assert!(text.contains("-s, --stream"), "{text}");
         assert!(text.contains("-nt, --no-tools"), "{text}");
         assert!(text.contains("Info:"), "{text}");
+        // Compact layout: every line fits 80 columns (no COLUMNS override).
+        for line in text.lines() {
+            assert!(line.chars().count() <= 80, "line too long: {line:?}");
+        }
+        // Unix-style columns: the longest spec is followed by exactly two
+        // spaces and every description starts at the same column.
+        assert!(
+            text.contains("-s, --stream / --no-stream  Stream plain-text output"),
+            "{text}"
+        );
+        let desc_col = |spec: &str| -> usize {
+            let line = text
+                .lines()
+                .find(|line| line.trim_start().starts_with(spec))
+                .unwrap_or_else(|| panic!("missing spec {spec}"));
+            let end = line.find(spec).unwrap() + spec.chars().count();
+            end + line[end..].chars().take_while(|c| *c == ' ').count()
+        };
+        let col = desc_col("-s, --stream / --no-stream");
+        assert_eq!(desc_col("--[no-]save"), col, "{text}");
+        assert_eq!(desc_col("--format <FMT>"), col, "{text}");
+        assert_eq!(desc_col("-h, --help"), col, "{text}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn help_wraps_to_columns_env() {
+    let dir = temp_dir("help-columns");
+    let out = Command::new(env!("CARGO_BIN_EXE_gish"))
+        .arg("--help")
+        .current_dir(&dir)
+        .env("COLUMNS", "60")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = stdout(&out);
+    assert!(text.contains("--[no-]thinking-output"), "{text}");
+    assert!(text.contains("Conversation:"), "{text}");
+    for line in text.lines() {
+        assert!(
+            line.chars().count() <= 60,
+            "line exceeds COLUMNS=60: {line:?}"
+        );
     }
     fs::remove_dir_all(dir).unwrap();
 }
