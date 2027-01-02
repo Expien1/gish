@@ -39,7 +39,7 @@
 - 没有 `exit_code:`/`stdout:` 头部行；输出为空时只留下状态行。状态行单独表达了结果，并且总是在最后。
 - 来自非法参数 / 参数校验 / spawn 失败的工具错误统一使用 `gish: <reason>\n[exit: -1]`。
 - 在纯文本 `--tool-output all` 下，工具结果渲染为暗灰（比暗色推理更深），工具命令为青色，最终回答为默认色。
-- 超过 `OUTPUT_MAX_CHARS = 100_000` 字符时截断中间部分：前 50_000 字符 + `\n[gish: output truncated, middle omitted]\n` + 后 50_000 字符；完整输出保存到系统临时文件 `gish-output-<pid>-<nanos>.txt`，其路径附在状态行之前。
+- 超过 `[runtime] max_tool_result_chars` 个字符（默认 `20000`；`0` 关闭截断）时，中间部分截断为配置的字符数：前半 + `\n[gish: output truncated, middle omitted]\n` + 后半（上限为奇数时后一半多一个字符）；完整输出保存到系统临时文件 `gish-output-<pid>-<nanos>.txt`，其路径附在状态行之前。
 
 ## shell 解析与配置
 

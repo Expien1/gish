@@ -20,8 +20,8 @@
 | shell 信息与环境 | 工具描述包含 `Current shell: <path> (<type>).` 并写回路径：模型首轮即知道 shell，前缀稳定以命中缓存；不注入 cwd（否则会随目录变化而影响缓存命中），模型可自行查询 | [shell.md](shell.md)、[config.md](config.md) |
 | 上下文与修复 | 单一可编辑 JSONL（API 原生消息形式）；加载时只删除确定不可用的内容且 `[repair]` 可关闭：避免误删数据；编辑上下文不属于模型主循环；system 哈希只警告（可见性而非沙箱） | [context.md](context.md) |
 | 每轮重载 | 每轮重载 JSONL 让 `reasoning_content`/`tool_calls` 往返真实得到检验，并与手工编辑同步 | [architecture.md](architecture.md) |
-| 输出截断 | 中间截断同时保留开头和末尾错误；完整输出保存到临时文件；不做 ANSI/二进制清理与可配置阈值，保持极简 | [shell.md](shell.md) |
-| 轮数上限 | 默认无限（小的固定上限会截断复杂任务），可选正整数上限用于无人值守运行；不维护价格表做成本限制——用户从 JSON `usage` 计算成本 | [config.md](config.md)、[json.md](json.md) |
+| 输出截断 | 中间截断同时保留开头和末尾错误；完整输出保存到临时文件；阈值可通过 `[runtime] max_tool_result_chars` 配置（默认 20000 字符，`0` 关闭）；不做 ANSI/二进制清理以保持极简 | [shell.md](shell.md) |
+| 轮数上限 | 较大的有限默认值（`max_turns = 1024`）拦住失控循环与意外的请求洪流，同时不影响正常任务；`0` 选择无限；不维护价格表做成本限制——用户从 JSON `usage` 计算成本 | [config.md](config.md)、[json.md](json.md) |
 | 自动压缩/记忆 | 不内置：避免隐藏状态变更与不可预测性；依赖单条结果截断与手工编辑上下文 | — |
 | stdout/stderr 与颜色 | stdout 只承载请求的内容（可管道、实时纯文本）；诊断全部走 stderr 并按严重级着色；推理用暗色，工具结果用更深的暗灰以便区分；颜色无第三方依赖，默认按流 TTY 探测，Windows 上尝试启用 VT | [cli.md](cli.md)、[style.rs](../../src/style.rs) |
 | 结构化输出 | `--format json` 直接复用 OpenAI 原生 message/usage 字段，去掉自定义信封；结束时输出单个对象，错误保留在 stdout 之外；JSON 从不流式，因为单个 JSON 对象必须一次完整打印 | [json.md](json.md) |

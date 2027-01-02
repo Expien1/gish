@@ -12,7 +12,7 @@
 | 配置查找/分层/字段/透传/模板/api_key 混淆 | [config.md](config.md) |
 | 上下文 JSONL 格式、修复规则、system 哈希机制 | [context.md](context.md) |
 | Shell 工具契约、超时、截断、shell 解析 | [shell.md](shell.md) |
-| JSON 输出 schema 与过滤规则 | [json.md](json.md) |
+| JSON/JSONL 输出 schema 与过滤规则 | [json.md](json.md) |
 | 模块职责、依赖方向、数据流 | [architecture.md](architecture.md) |
 | 测试分层与检查命令 | [testing.md](testing.md) |
 | 设计参考与取舍理由 | [design-notes.md](design-notes.md) |
@@ -34,7 +34,7 @@ gish 是单命令的终端 agent harness：持久状态是一个可编辑的纯�
   → 配置解析 + CLI 覆盖（+ 警告）
   → 动作/预览分支（--init / --obfuscate-key / --version / --print-request / --dry-run）
   → 输入处理 / 加载消息并应用 [repair]
-  → Agent 循环（协调 provider 与 shell；每轮从磁盘重载 JSONL；非流式或 SSE 流式）
+  → Agent 循环（协调 provider 与 shell；每轮重载 JSONL（磁盘，或 save_context = false 时的内存快照）；非流式或 SSE 流式）
   → stdout 打印用户选择的内容；stderr 打印全部诊断
 ```
 
@@ -91,7 +91,7 @@ CLI 选项、短形式、输入来源、冲突、`--help` 分类、预览模式�
 - 一次运行只接受一种输入来源；`stdout` 只输出用户选择的内容；所有诊断只走 `stderr`；
 - 退出码：0=成功（含预览/动作/无待处理输入），1=运行时错误（含流中断），2=配置/用法错误，3=达到 `max_turns`，4=provider 返回非 2xx HTTP；
 - 用法错误打印首行错误加一条暗色 `Try 'gish --help' for usage.` 提示（绝不打印完整帮助）；`--init` 提示以 `(see \`gish --help\`)` 结尾；完整帮助只用于 `-h/--help`；
-- CLI 输出/工具选项是三态的，可在两个方向上覆盖配置：`--format <text|json>`、`--stream`/`--no-stream`、`--thinking-output`/`--no-thinking-output`、`--metadata-output`/`--no-metadata-output`、`--tool-output <off|call_only|all>`、`--tools`/`--no-tools`；对立参数对是用法错误；流式（`-s/--stream` 或 `[output] stream = true`）仅限纯文本，与 JSON 输出（`--format json` 或 `[output] format = "json"`）冲突；`--metadata-output` 要求生效的 JSON 输出；
+- CLI 输出/工具选项是三态的，可在两个方向上覆盖配置：`--format <text|json|jsonl>`、`--stream`/`--no-stream`、`--thinking-output`/`--no-thinking-output`、`--metadata-output`/`--no-metadata-output`、`--tool-output <off|call_only|all>`、`--tools`/`--no-tools`、`--save`/`--no-save`；对立参数对是用法错误；流式（`-s/--stream` 或 `[output] stream = true`）仅限纯文本，与结构化 JSON/JSONL 输出（`--format json`/`jsonl` 或 `[output] format = "json"`/`"jsonl"`）冲突；`--metadata-output` 要求生效的 `json` 输出；
 - `--print-request` 预览当前上下文，不接收输入、不做修复写回；`--dry-run` 包含待处理输入且只在内存中应用修复；两者无副作用，共用真实请求构造器。
 
 ## 6. 配置
@@ -103,7 +103,7 @@ CLI 选项、短形式、输入来源、冲突、`--help` 分类、预览模式�
 - `--config <path>` 只使用内置默认值 + 该文件；否则层次为内置默认值 → 用户配置 → 最近的 `gish.toml`；每个键独立继承与覆盖（空字符串表示“未设置”；布尔值/`max_turns=0` 是真正的覆盖；映射按键合并并浅替换；没有删除语法）；`[runtime]`/`[output]`/`[repair]` 中的未知 section/键或非法值退出 2（未知 `[provider]` 键是透传）；
 - 无内置厂商默认值：当运行将要发送请求时，`base_url`（除非设置了 `endpoint`）和 `model` 必填；`reasoning_effort`、`max_tokens`、`thinking` 等是普通透传键，不在 gish 侧校验；`endpoint` 覆盖 `base_url`，且保留 `base_url` 的 query string；
 - API key 只从配置读取（无环境变量，无 `--api-key`，从不写入 JSONL/stdout/日志）；明文 key 按 `[runtime] obfuscate_api_key` 混淆并写回提供它的配置文件；缺失 key 退出 2 且不发送请求（无待处理输入不需要 key）；
-- `max_turns` 默认 0（无限）；`enable_tools = false` 省略 `tools`/`tool_choice` 并退化为纯文本聊天；`stream` 默认 `false`；CLI 参数可逐键双向覆盖配置（未设置 = 继承）；`--format` 覆盖 `format`，`--tool-output` 覆盖 `tools`，`--color` 覆盖 `color`；
+- `max_turns` 默认 1024（`0` = 无限；防范失控循环）；`max_tool_result_chars` 默认 20000（`0` = 不截断）；`enable_tools = false` 省略 `tools`/`tool_choice` 并退化为纯文本聊天；`save_context` 默认 true（`false` 时本次运行只在内存中进行，不写入任何上下文变更）；`stream` 默认 `false`；CLI 参数可逐键双向覆盖配置（未设置 = 继承）；`--format` 覆盖 `format`，`--tool-output` 覆盖 `tools`，`--color` 覆盖 `color`；
 - `[repair] invalid_lines` / `tool_pairing` 默认均为 `true`；关闭时加载以退出码 1 报错且不触碰文件；
 - 配置解析器只支持文档所述的单行 TOML 子集（不引入 TOML crate）；不支持的语法带行号报错。
 
@@ -138,12 +138,12 @@ CLI 选项、短形式、输入来源、冲突、`--help` 分类、预览模式�
 
 循环实现与数据流见 [architecture.md](architecture.md)；要求的行为：
 
-- **每轮从磁盘重载 JSONL** 作为 `messages`，确保 `reasoning_content`/`tool_calls`/`extra` 往返每轮真实执行，并与手工编辑保持同步。
+- **每轮重载 JSONL** 作为 `messages`（从磁盘，或 `save_context = false` 时的内存快照），确保 `reasoning_content`/`tool_calls`/`extra` 往返每轮真实执行，并与手工编辑保持同步。
 - 追加使用 `OpenOptions::append + sync_all`（避免 Windows rename 锁问题）；assistant/tool 行遵循 [context.md](context.md) 格式。
 - 流式轮次调用 `provider.chat_stream`，把 `Content`/`Reasoning` 增量转发给 `RunOutput`（管理样式、刷新、换行和已流式内容跟踪）；非流式轮次调用 `provider.chat`；两者为循环剩余部分产生同样的 `ChatResponse` 形状。
 - 纯文本回复追加 assistant 行并结束；非空 tool_calls 只执行第一个，追加 assistant(tool_calls) + tool 行并继续。
 - 工具禁用（`enable_tools=false` 或 `-nt`）：请求省略 tools，循环一轮后结束；如果服务端仍返回 `tool_calls`，在 stderr 警告并忽略；如果上下文包含旧的 tool 消息，启动时警告（文件不动）。
-- 达到正整数 `max_turns` 上限时停止请求；保留现有上下文，stderr 打印最后工具结果摘要与警告，退出 3（JSON 模式输出已收集的 messages/usage）。
+- 达到正整数 `max_turns` 上限时停止请求；保留现有上下文，stderr 打印最后工具结果摘要与警告，退出 3（JSON/JSONL 模式输出已收集的消息；JSON 在开启 metadata 时还输出 usage）。
 - 运行结束时重新加载第 1 行并比较哈希；变化只警告（见 [11](#11-系统完整性检查)）。
 
 ## 11. 系统完整性检查

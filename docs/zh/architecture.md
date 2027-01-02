@@ -20,7 +20,7 @@ src/
     write.rs               保留行结构的 shell/api_key 写回
     paths.rs               项目/用户配置查找
     tests.rs               配置单元测试
-  context.rs               JSONL 解析/追加/初始化、自动修复（只读与写回两种模式）、system 哈希
+  context.rs               JSONL 解析/追加/初始化、ContextStore（磁盘或内存快照）、自动修复（只读与写回两种模式）、system 哈希
   secret.rs                绑定本机的 api_key 混淆/解密（仅用 std/sha2/base64/machine-uid）
   shell.rs                 shell 解析、命令执行、超时杀进程树、输出截断、
                            模型可见的 shell 描述、ShellOutput
@@ -68,12 +68,12 @@ main: 解析配置（--config/默认层），应用 --no-tools，解析颜色样
 正常运行：计算生效的 format/stream/thinking/metadata/tools（CLI 三态覆盖配置），拒绝 JSON+stream，校验 --metadata-output 需要 JSON
   ├─ gather_input（--input / 位置参数 / 管道 stdin 三选一）
   ├─ 有输入：要求 api_key（按开关解密或混淆+写回）→ 要求 base_url/model
-  │           → 解析 shell 并写回绝对路径 → 追加 user 行
+  │           → 解析 shell 并写回绝对路径 → 追加 user 行（save_context = false 时只留在内存）
   └─ 无输入：context::load（应用 [repair] 或报错）→ 末尾是 user 则继续，否则提示并退出 0
   ▼
 loop::run
   ├─ 初始加载：记录首条 system 消息哈希；工具禁用但存在工具历史时警告
-  ├─ 每轮：从磁盘重载 JSONL（应用 [repair]）-> 构造 ChatRequest（stream 标志来自 output）
+  ├─ 每轮：重载 JSONL（磁盘，或 save_context = false 时的内存快照；应用 [repair]）-> 构造 ChatRequest（stream 标志来自 output）
   │    ├─ 非流式：provider.chat(request)
   │    └─ 流式：provider.chat_stream(request, |delta| 把 Content/Reasoning 增量转发给 RunOutput)
   │               然后 output.finish_response()（关闭样式、结尾换行）
@@ -83,13 +83,13 @@ loop::run
   │    └─ 有 tool_calls：取第一个 -> shell::run -> 追加 tool 行 -> 下一轮
   └─ 结束时重新加载首行并比较哈希；不一致则在 stderr 警告
   ▼
-main: stdout 只输出用户选择的内容（JSON 对象，或尚未流式打印的最终文本）；
+main: stdout 只输出用户选择的内容（JSON 对象、JSONL 行，或尚未流式打印的最终文本）；
       stderr 输出全部诊断；把结果映射为退出码（见 [cli.md](cli.md#退出码)）
 ```
 
 ## 结构约定
 
-- 每轮都从磁盘重载 JSONL（没有内存消息缓存）；修复规则见 [context.md](context.md#上下文自动修复删除优先)。
+- 每轮重载 JSONL（从磁盘，或 `[runtime] save_context = false` 时的内存快照；没有跨运行缓存）；修复规则见 [context.md](context.md#上下文自动修复删除优先)。
 - `shell.rs` 只依赖标准库；超时/截断/进程树逻辑可独立测试。
 - `tools.rs` 持有硬编码的 `shell` 工具 schema/参数解析；`provider/` 只处理传输。
 - 请求组装是纯函数且单一来源：`build_request_body`（透传 → gish 持有）与 `OpenAiCompat::prepare`（端点 + 有序请求头 + 请求体）由真实发送路径和两种预览模式共用，因此预览不会与实际发送内容产生偏差。

@@ -23,7 +23,7 @@
 | `[provider] headers` | 按请求头名称合并；上层覆盖同名项，其他请求头继承 | 不能 |
 | `[provider]` 透传键（`thinking`、`reasoning_effort`、`max_tokens`、`temperature` 等） | 按顶层键合并；上层**整体替换该值**（浅合并：嵌套对象不做深度合并） | 不能 |
 | `[runtime] shell` | 上层非空时覆盖 | 不能（空字符串保留继承值） |
-| 布尔值（`obfuscate_api_key`、`enable_tools`、`metadata`、`thinking`、`stream`、`invalid_lines`、`tool_pairing`） | 上层覆盖 | 能：`false` 是真正的值，可覆盖下层的 `true` |
+| 布尔值（`obfuscate_api_key`、`enable_tools`、`save_context`、`metadata`、`thinking`、`stream`、`invalid_lines`、`tool_pairing`） | 上层覆盖 | 能：`false` 是真正的值，可覆盖下层的 `true` |
 | `[runtime] max_turns` | 上层覆盖 | 能：`0` 是真正的值（表示无限），可覆盖下层的正整数上限 |
 | `[output]` 枚举（`format`、`tools`、`color`） | 上层覆盖 | 不适用 |
 
@@ -31,9 +31,9 @@
 
 CLI 覆盖（在配置分层之后应用，仅本次运行）：
 
-- CLI 值是**三态覆盖**：给出时在两个方向上覆盖配置值；省略时采用配置值。`--format <text|json>` 覆盖 `format`；`--tool-output <MODE>` 覆盖 `tools`；`--color <MODE>` 覆盖 `color`；
-- `--stream`/`--no-stream` 覆盖 `stream`；`--thinking-output`/`--no-thinking-output` 覆盖 `thinking`；`--metadata-output`/`--no-metadata-output` 覆盖 `metadata`；`--tools`/`--no-tools` 覆盖 `enable_tools`。CLI 上同时给出对立参数对是用法错误；
-- 生效的 JSON 格式与生效的 `stream = true` 组合会被拒绝（`streaming output cannot be combined with JSON output`），涵盖 `--format json` 配 `[output] stream = true` 以及 `--stream` 配 `[output] format = "json"`；`--metadata-output` 要求生效的 JSON 输出。
+- CLI 值是**三态覆盖**：给出时在两个方向上覆盖配置值；省略时采用配置值。`--format <text|json|jsonl>` 覆盖 `format`；`--tool-output <MODE>` 覆盖 `tools`；`--color <MODE>` 覆盖 `color`；
+- `--stream`/`--no-stream` 覆盖 `stream`；`--thinking-output`/`--no-thinking-output` 覆盖 `thinking`；`--metadata-output`/`--no-metadata-output` 覆盖 `metadata`；`--tools`/`--no-tools` 覆盖 `enable_tools`；`--save`/`--no-save` 覆盖 `save_context`。CLI 上同时给出对立参数对是用法错误；
+- 生效的结构化格式（`json`/`jsonl`）与生效的 `stream = true` 组合会被拒绝（`streaming output cannot be combined with JSON output`），涵盖 `--format json`/`jsonl` 配 `[output] stream = true` 以及 `--stream` 配 `[output] format = "json"`/`"jsonl"`；`--metadata-output` 要求生效的 `json` 输出。
 
 写回目标：
 
@@ -64,17 +64,19 @@ headers = { "X-Custom" = "value" }   # 可选：额外 HTTP 请求头（字符�
 # 运行环境
 [runtime]
 shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # 可选：shell 路径/名称；为空/未设置时自动探测
-max_turns = 0                 # 每次运行最大模型请求轮数；0 = 无限（默认），正整数 = 硬上限
+max_turns = 1024              # 每次运行最大模型请求轮数（默认 1024）；0 = 无限
+max_tool_result_chars = 20000 # 单条工具结果最多保留的字符数（默认 20000）；0 = 无限
 obfuscate_api_key = true      # true（默认）时混淆明文 api_key 并写回
 enable_tools = true           # false 时省略 tools 且不运行工具（纯文本聊天）
+save_context = true           # false = 不把本次运行的消息或修复写入上下文文件
 
 # 输出策略
 [output]
-format = "text"               # text | json（默认 text；--format 覆盖）
+format = "text"               # text | json | jsonl（默认 text；--format 覆盖）
 metadata = false              # 仅 JSON：输出汇总 usage（token/缓存）
 tools = "off"                 # off | call_only | all
 thinking = false              # 输出中包含模型 reasoning_content
-stream = false                # 增量流式输出纯文本（不能与 format = "json" 同用）
+stream = false                # 增量流式输出纯文本（不能与 json/jsonl 输出同用）
 color = "auto"                # auto | always | never（仅文本；JSON stdout 永不着色）
 
 # 上下文自动修复（默认均为 true；为 false 时对应问题报错退出 1，不修改文件）
@@ -88,14 +90,16 @@ tool_pairing = true           # 删除未配对的 tool / tool_calls 消息并�
 - `endpoint`：可选的完整 chat-completions URL；优先于 `base_url`。未设置时 URL 为 `{base_url}/chat/completions`；`base_url` 上的 query string 会被保留（`https://host/v1?api-version=1` → `https://host/v1/chat/completions?api-version=1`）。
 - `headers`：额外 HTTP 请求头（字符串值的内联表；名称必须是合法 HTTP token；值不能包含 CR/LF）。`Authorization` 和 `Content-Type` 由 gish 管理（`Bearer <api_key>` / `application/json`），用户值会被警告并忽略；`api_key` 仍为必填。
 - `shell`：绝对/相对路径或 PATH 名称（支持 `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash`、`pwsh`、`powershell.exe`、`cmd.exe`）；未知/缺失在启动前以退出码 2 退出。探测与执行规则见 [shell.md](shell.md)；写回目标见上文“来源与分层”。
-- `max_turns`：`0`（或省略）= 无限轮（默认）；正整数 = 每次运行最大模型请求数（包含最终回答轮）。达到上限退出 3。
+- `max_turns`：默认 `1024`；正整数 = 每次运行最大模型请求数（包含最终回答轮），达到上限退出 3；`0` = 无限。有限的默认值可以拦住失控循环，同时远高于正常任务的轮数。
+- `max_tool_result_chars`：默认 `20000`；单条工具结果最多保留的字符数（中间截断，前后等长）；`0` 关闭截断。超过上限的完整输出仍会保存到临时文件（见 [shell.md](shell.md)）。
 - `enable_tools`：默认 `true`。为 `false` 时请求省略 `tools`/`tool_choice`，模型只做纯文本回复，agent 循环一轮后结束；CLI `--tools` / `-nt/--no-tools` 可在单次运行中双向覆盖。
+- `save_context`：默认 `true`（CLI：`--save`/`--no-save`）。设为 `false` 用于不想进入会话的临时一轮：运行把上下文文件一次性读入内存，之后从不写入（user 输入、assistant/tool 追加以及 `[repair]` 修复都留在内存中），因此下一次运行从不变的文件开始，模型也不会记住这一轮。配置侧的写回（api_key 混淆、自动探测的 shell 路径）仍然发生。输出格式与该开关无关。此模式下轮次之间不重新读取文件，因此运行期间模型通过 shell 对上下文文件的编辑不会被后续轮次看到；system 哈希检查自然通过。`--print-request`/`--dry-run` 本来就不写文件，因此该参数在那里没有效果。
 - `obfuscate_api_key`：默认 `true`。为 `true` 时，明文 `api_key` 在请求前被混淆并写回提供该 key 的配置文件；已混淆的 key 无论开关如何都会解密使用。为 `false` 时不自动写回。见下文 “api_key 混淆”。
-- `format`：`text` 或 `json`；CLI `--format <text|json>` 可双向覆盖。
-- `metadata`：仅 JSON；如果生效输出是文本且 metadata 启用（配置或 `--metadata-output`），gish 在启动前报错（退出 2）。
-- `tools`：`off`（默认，不输出工具内容）、`call_only`（只输出工具调用命令）、`all`（命令 + 模型可见的工具结果）；没有只输出结果的模式。同时作用于纯文本和 JSON 输出；CLI `--tool-output <mode>` 可覆盖。
+- `format`：`text`、`json` 或 `jsonl`；CLI `--format <text|json|jsonl>` 可双向覆盖。输出格式只改变 stdout 的序列化方式，从不影响上下文写回。
+- `metadata`：仅 JSON；如果生效输出是 `text` 或 `jsonl` 且 metadata 启用（配置或 `--metadata-output`），gish 在启动前报错（退出 2）。
+- `tools`：`off`（默认，不输出工具内容）、`call_only`（只输出工具调用命令）、`all`（命令 + 模型可见的工具结果）；没有只输出结果的模式。同时作用于纯文本、JSON 和 JSONL 输出；CLI `--tool-output <mode>` 可覆盖。
 - `thinking`：是否在输出中包含模型 `reasoning_content`（CLI：`--thinking-output`/`--no-thinking-output`）；最终回复始终输出。流式时，推理增量先以暗色打印，再输出内容。
-- `stream`：默认 `false`（CLI：`--stream`/`--no-stream`）。生效为 `true` 时，请求设置 `stream: true`，纯文本输出随 SSE 增量到达而打印（文本，以及开启 `thinking` 时的推理）。要求文本输出：生效为 JSON 输出（`--format json` 或 `format = "json"`）时流式是用法错误（退出 2）。流式不请求 `stream_options`/usage；工具调用缓冲到流结束，且只执行第一个工具调用；中断的流报告错误且从不追加部分 assistant 消息。忽略 `stream` 而返回 `application/json` 的厂商按普通非流式回复处理。注意事项见 [limitations.md](limitations.md)。
+- `stream`：默认 `false`（CLI：`--stream`/`--no-stream`）。生效为 `true` 时，请求设置 `stream: true`，纯文本输出随 SSE 增量到达而打印（文本，以及开启 `thinking` 时的推理）。要求文本输出：生效为结构化输出（`--format json`/`jsonl` 或 `format = "json"`/`"jsonl"`）时流式是用法错误（退出 2）。流式不请求 `stream_options`/usage；工具调用缓冲到流结束，且只执行第一个工具调用；中断的流报告错误且从不追加部分 assistant 消息。忽略 `stream` 而返回 `application/json` 的厂商按普通非流式回复处理。注意事项见 [limitations.md](limitations.md)。
 - `color`：`auto` 按流判断 TTY（非终端、`NO_COLOR` 非空或 `TERM=dumb` 时关闭）；`always` 强制着色（JSON stdout 除外）；`never` 关闭。配色细节见 [cli.md](cli.md#输出与诊断)。
 - `[repair] invalid_lines` / `tool_pairing`：默认均为 `true`。对应开关关闭时，加载以退出码 1 失败（消息包含行号和 `repair.<name> is false`），文件保持原样，不发送 API 请求。忽略非首行 `system` 行不属于修复范围。完整修复表见 [context.md](context.md#上下文自动修复删除优先)。
 - 解析器支持 `[provider]`/`[runtime]`/`[output]`/`[repair]`、`#` 注释、双引号字符串（`\"` `\\` `\n` `\t` 转义）、`true|false`、整数（透传允许负数）、浮点数、单行数组、单行内联表；旧表名 `[gish]` 不再识别。不支持的语法会带行号报错：单引号/多行字符串、日期、`nan`/`inf`、点号键、嵌套 section（如 `[provider.headers]`）、同一 section 内的重复键。没有 JSON `null`（TOML 本身也没有）。
@@ -125,7 +129,7 @@ OpenAI 兼容厂商在 base URL 路径、模型名称、思考开关名称（`re
 
 配置不存在时，`gish --init` 生成模板（已存在则不覆盖并在 stderr 输出提示；`-f` 选择路径）：
 
-- `[runtime]`、`[output]`、`[repair]` 显式列出所有 gish 默认值并带行尾说明（`shell` = 探测到的绝对路径，`max_turns=0`，`obfuscate_api_key=true`，`enable_tools=true`，`format="text"`，`metadata=false`，`tools="off"`，`thinking=false`，`stream=false`，`color="auto"`，`invalid_lines=true`，`tool_pairing=true`）；
+- `[runtime]`、`[output]`、`[repair]` 显式列出所有 gish 默认值并带行尾说明（`shell` = 探测到的绝对路径，`max_turns=1024`，`max_tool_result_chars=20000`，`obfuscate_api_key=true`，`enable_tools=true`，`save_context=true`，`format="text"`，`metadata=false`，`tools="off"`，`thinking=false`，`stream=false`，`color="auto"`，`invalid_lines=true`，`tool_pairing=true`）；
 - `[provider]` 只有三个必要字段，生效且为空（`api_key = ""`、`base_url = ""`、`model = ""`）；运行前填写（空值视为未配置，因此模板可以解析，但在设置 `base_url`/`model` 之前运行会退出 2）；
 - 厂商专属可选字段不在 `--init` 模板中；请使用 `templates/providers/` 中的厂商片段（把 `[provider]` 块复制进 `gish.toml`，或运行 `gish -f templates/providers/<vendor>.toml`）。
 

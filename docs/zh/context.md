@@ -20,7 +20,7 @@
 | `assistant`（工具调用） | `content: null`，`tool_calls`，可选 `reasoning_content` | 每个 `tool_calls` 条目含 `id`、`type`、`function.name`、`function.arguments`（JSON 字符串） |
 | `tool` | `tool_call_id`，`content` | `content` 是合并后的 shell 输出 + 状态行 |
 
-provider 返回的未知字段（例如豆包在消息层的 `encrypted_content`，或 `tool_calls` 条目 / `function` 对象内部的额外字段）会原样保留在 JSONL 行中，并在之后每次请求时回放；gish 从不解释或修复它们。它们也会出现在产生它们的运行对应的 JSON 输出（`--format json`）中。
+provider 返回的未知字段（例如豆包在消息层的 `encrypted_content`，或 `tool_calls` 条目 / `function` 对象内部的额外字段）会原样保留在 JSONL 行中，并在之后每次请求时回放；gish 从不解释或修复它们。它们也会出现在产生它们的运行对应的结构化输出（`--format json`/`jsonl`）中。
 
 在带 `tools` 的思考模式请求中，`reasoning_content` 必须完整回放（否则 DeepSeek 返回 HTTP 400）；缺失时序列化会省略它，而 `content` 总是存在（工具调用消息为 `null`）。实测如今的 DeepSeek 接受缺少 `reasoning_content` 的历史，但 gish 仍始终保存并回放它（规范要求，也防范厂商策略变化）。
 
@@ -30,6 +30,10 @@ provider 返回的未知字段（例如豆包在消息层的 `encrypted_content`
 - 默认 system 行是内置的极简提示词；`gish --init` 可从位置参数（文本或已存在文件内容）或管道 stdin（去掉开头 UTF-8 BOM）获取系统提示词，规则与运行时输入相同；见 [cli.md](cli.md)。
 - 追加时若文件末尾缺少换行会先补一个换行，写入紧凑 JSON 行，然后 `sync_all`。
 - 工具 schema 硬编码在 [tools.rs](../../src/tools.rs) 中，从不存入 JSONL；编辑上下文无法扩大模型能力。
+
+## 写回
+
+默认每次运行都会写入：输入的 user 消息、生成的 assistant/tool 消息，以及 `[repair]` 修复（触发时）。`[runtime] save_context = false`（CLI `--no-save`）用于不想被记住的临时一轮：文件只作为快照读取一次，在内存中修复，从不写入，因此下一次运行从不变的文件开始（配置侧的写回，例如 api_key 混淆与 shell 路径，不受影响）。内存模式在轮次之间不重新读取文件，因此运行期间通过 shell 对上下文文件所做的编辑对后续轮次不可见。输出格式从不改变写回行为。
 
 ## 上下文自动修复（删除优先）
 
