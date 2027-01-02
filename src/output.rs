@@ -361,7 +361,9 @@ mod tests {
         assert!(is_empty_after_filter(&with_empty_calls));
         // provider extra fields count as content
         let mut with_extra = assistant(None, None);
-        with_extra.extra.insert("encrypted_content".into(), Value::from("e"));
+        with_extra
+            .extra
+            .insert("encrypted_content".into(), Value::from("e"));
         assert!(!is_empty_after_filter(&with_extra));
     }
 

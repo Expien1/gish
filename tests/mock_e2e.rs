@@ -2237,11 +2237,7 @@ fn jsonl_tool_filters_drop_whole_objects_and_keep_call_only_meaning() {
     assert_eq!(roles, vec!["assistant", "assistant"]);
     assert!(objects[0].get("tool_calls").is_some());
     assert!(objects.iter().all(|m| m["role"] != "tool"));
-    assert!(
-        objects
-            .iter()
-            .all(|m| m.get("reasoning_content").is_none())
-    );
+    assert!(objects.iter().all(|m| m.get("reasoning_content").is_none()));
 
     // all + thinking off: both objects, but reasoning stripped.
     let server = MockServer::start(|_, n, _| {
@@ -2279,11 +2275,7 @@ fn jsonl_tool_filters_drop_whole_objects_and_keep_call_only_meaning() {
         .map(|m| m["role"].as_str().unwrap())
         .collect();
     assert_eq!(roles, vec!["assistant", "tool", "assistant"]);
-    assert!(
-        objects
-            .iter()
-            .all(|m| m.get("reasoning_content").is_none())
-    );
+    assert!(objects.iter().all(|m| m.get("reasoning_content").is_none()));
     // tool response content never becomes an empty shell drop
     assert!(objects[1]["content"].as_str().unwrap().contains("hi"));
     fs::remove_dir_all(dir).unwrap();
@@ -2312,7 +2304,11 @@ fn jsonl_empty_assistant_shell_is_dropped_after_thinking_filter() {
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(out.stdout.is_empty(), "stdout: {:?}", String::from_utf8_lossy(&out.stdout));
+    assert!(
+        out.stdout.is_empty(),
+        "stdout: {:?}",
+        String::from_utf8_lossy(&out.stdout)
+    );
     // context still records the message (output format never changes writes)
     assert_eq!(load_messages(&ctx).len(), 3);
 
@@ -2402,10 +2398,7 @@ fn jsonl_no_pending_input_and_never_colored() {
     let server = MockServer::start(|_, _, _| chat_response(text_message("unused"), None));
     let (dir, ctx) = setup(&server, "jsonlnopending", "");
     // No input and last line is not a user message.
-    let out = run_gish(
-        &dir,
-        &["--format", "jsonl", "-c", ctx.to_str().unwrap()],
-    );
+    let out = run_gish(&dir, &["--format", "jsonl", "-c", ctx.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(0));
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("no pending user input"));
@@ -2454,7 +2447,11 @@ fn no_save_leaves_context_unchanged_but_prints_normal_output() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "saved-not\n");
-    assert_eq!(fs::read(&ctx).unwrap(), before, "context file must be untouched");
+    assert_eq!(
+        fs::read(&ctx).unwrap(),
+        before,
+        "context file must be untouched"
+    );
     // The request still carried the new input.
     let requests = server.requests.lock().unwrap();
     assert_eq!(requests.len(), 1);
@@ -2500,7 +2497,11 @@ fn no_save_keeps_multi_turn_history_in_memory_only() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(String::from_utf8_lossy(&out.stdout).contains("in-memory-final"));
-    assert_eq!(fs::read(&ctx).unwrap(), before, "context file must be untouched");
+    assert_eq!(
+        fs::read(&ctx).unwrap(),
+        before,
+        "context file must be untouched"
+    );
     let requests = server.requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
     let second = requests[1].1["messages"].as_array().unwrap();
@@ -2539,7 +2540,10 @@ fn no_save_applies_repair_in_memory_without_rewriting_file() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("removed invalid JSON line"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("removed invalid JSON line"),
+        "stderr: {stderr}"
+    );
     assert_eq!(
         fs::read_to_string(&ctx).unwrap(),
         original,
@@ -2593,7 +2597,11 @@ fn no_save_combines_with_jsonl_and_json_formats() {
         .collect();
     assert_eq!(roles, vec!["assistant", "tool", "assistant"]);
     assert_eq!(objects[0]["reasoning_content"], "think-1");
-    assert_eq!(fs::read(&ctx).unwrap(), before, "context file must be untouched");
+    assert_eq!(
+        fs::read(&ctx).unwrap(),
+        before,
+        "context file must be untouched"
+    );
     fs::remove_dir_all(dir).unwrap();
 
     // JSON wrapper with --no-save: normal output, no file writes.
@@ -2632,7 +2640,11 @@ fn save_context_config_and_cli_flags_override_in_both_directions() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "cfg-off\n");
-    assert_eq!(fs::read(&ctx).unwrap(), before, "save_context=false must not write");
+    assert_eq!(
+        fs::read(&ctx).unwrap(),
+        before,
+        "save_context=false must not write"
+    );
     // --save overrides config false for one run.
     let out = run_gish(&dir, &["--save", "-c", ctx.to_str().unwrap(), "go"]);
     assert_eq!(
@@ -2642,7 +2654,11 @@ fn save_context_config_and_cli_flags_override_in_both_directions() {
         String::from_utf8_lossy(&out.stderr)
     );
     let msgs = load_messages(&ctx);
-    assert_eq!(msgs.len(), 3, "system + user + assistant written with --save");
+    assert_eq!(
+        msgs.len(),
+        3,
+        "system + user + assistant written with --save"
+    );
     assert!(!fs::read_to_string(&ctx).unwrap().is_empty());
     fs::remove_dir_all(dir).unwrap();
 

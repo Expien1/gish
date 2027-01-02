@@ -329,10 +329,7 @@ fn output_section_parses() {
     let cfg = parse("[output]\nformat = \"jsonl\"\n").unwrap();
     assert_eq!(cfg.output.format, Some(OutputFormat::Jsonl));
     let err = parse("[output]\nformat = \"yaml\"\n").unwrap_err();
-    assert!(
-        err.contains("expected `text`, `json`, or `jsonl`"),
-        "{err}"
-    );
+    assert!(err.contains("expected `text`, `json`, or `jsonl`"), "{err}");
 }
 
 #[test]
