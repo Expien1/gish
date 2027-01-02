@@ -66,6 +66,12 @@ pub(crate) struct Args {
     /// disable shell tool calls (pure text chat)
     #[argh(switch)]
     pub(crate) no_tools: bool,
+    /// write this run's messages and repairs to the context file (default)
+    #[argh(switch)]
+    pub(crate) save: bool,
+    /// do not write this run's messages or repairs to the context file
+    #[argh(switch)]
+    pub(crate) no_save: bool,
     /// color output: auto (default), always, never
     #[argh(option)]
     pub(crate) color: Option<ColorChoice>,
@@ -95,6 +101,11 @@ impl Args {
         tri(self.tools, self.no_tools)
     }
 
+    /// Tri-state context-save override (`--save` / `--no-save`).
+    pub(crate) fn save_override(&self) -> Option<bool> {
+        tri(self.save, self.no_save)
+    }
+
     /// First contradictory positive/negative flag pair, if any.
     pub(crate) fn flag_pair_conflict(&self) -> Option<(&'static str, &'static str)> {
         if self.stream && self.no_stream {
@@ -105,6 +116,8 @@ impl Args {
             Some(("--metadata-output", "--no-metadata-output"))
         } else if self.tools && self.no_tools {
             Some(("--tools", "--no-tools"))
+        } else if self.save && self.no_save {
+            Some(("--save", "--no-save"))
         } else {
             None
         }
@@ -186,6 +199,7 @@ Conversation:
   -c, --context <PATH>      JSONL conversation file (default: gish.jsonl)
   --input <TEXT|PATH>       Same as MESSAGE...
   --tools / -nt, --no-tools Enable / disable shell tool calls
+  --save / --no-save        Write this run's messages and repairs to the context file
 
 Setup:
   -f, --config <PATH>       TOML config file (default: nearest gish.toml)
@@ -262,6 +276,9 @@ pub(crate) fn init_conflict(args: &Args) -> Option<&'static str> {
     if args.tools || args.no_tools {
         return Some(if args.tools { "--tools" } else { "--no-tools" });
     }
+    if args.save || args.no_save {
+        return Some(if args.save { "--save" } else { "--no-save" });
+    }
     if args.print_request {
         return Some("--print-request");
     }
@@ -311,6 +328,9 @@ pub(crate) fn obfuscate_conflict(args: &Args) -> Option<&'static str> {
     }
     if args.tools || args.no_tools {
         return Some(if args.tools { "--tools" } else { "--no-tools" });
+    }
+    if args.save || args.no_save {
+        return Some(if args.save { "--save" } else { "--no-save" });
     }
     if args.print_request {
         return Some("--print-request");

@@ -256,6 +256,9 @@ fn main() -> ExitCode {
     if let Some(enable) = args.tools_override() {
         loaded_cfg.config.runtime.enable_tools = enable;
     }
+    if let Some(save) = args.save_override() {
+        loaded_cfg.config.runtime.save_context = save;
+    }
     let cfg = &loaded_cfg.config;
     style = Styler::new(args.color.unwrap_or(cfg.output.color));
     let effective_format = args.format.unwrap_or(cfg.output.format);

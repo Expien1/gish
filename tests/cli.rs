@@ -24,6 +24,10 @@ fn version_prints_version_with_long_and_short_flags() {
         assert_eq!(out.status.code(), Some(0));
         assert!(stdout(&out).starts_with("gish "));
     }
+    // Run-only save flags are ignored by --version.
+    let out = gish(&["--version", "--no-save"], &dir);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(stdout(&out).starts_with("gish "));
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -53,6 +57,7 @@ fn help_via_h_and_long_flag() {
         assert!(!text.contains("-j, --json"), "{text}");
         assert!(!text.contains("--show-"), "{text}");
         assert!(text.contains("-nt, --no-tools"), "{text}");
+        assert!(text.contains("--save / --no-save"), "{text}");
         assert!(text.contains("--obfuscate-key"), "{text}");
         assert!(text.contains("--color"), "{text}");
         assert!(text.contains("--print-request"), "{text}");
@@ -282,6 +287,8 @@ fn init_rejects_run_only_options() {
         (&["--init", "--thinking-output"], "--thinking-output"),
         (&["--init", "--metadata-output"], "--metadata-output"),
         (&["--init", "--no-tools"], "--no-tools"),
+        (&["--init", "--no-save"], "--no-save"),
+        (&["--init", "--save"], "--save"),
         (&["--init", "--version"], "--version"),
         (&["--init", "--obfuscate-key"], "--obfuscate-key"),
     ];
@@ -393,6 +400,7 @@ fn obfuscate_key_errors_and_conflicts() {
             "--metadata-output",
         ),
         (&["--obfuscate-key", "--no-tools"], "--no-tools"),
+        (&["--obfuscate-key", "--no-save"], "--no-save"),
         (&["--obfuscate-key", "hello"], "MESSAGE"),
     ];
     for (args, option) in cases {
@@ -904,6 +912,10 @@ fn contradictory_flag_pairs_are_usage_errors() {
         (
             vec!["--tools", "--no-tools"],
             "--tools cannot be combined with --no-tools",
+        ),
+        (
+            vec!["--save", "--no-save"],
+            "--save cannot be combined with --no-save",
         ),
     ] {
         let out = gish(&args, &dir);
