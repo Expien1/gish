@@ -2,7 +2,7 @@
 //!
 //! Config files group keys into three TOML tables:
 //! `[provider]` (`api_key`, `base_url`, `model`, `headers`, plus arbitrary passthrough keys),
-//! `[runtime]` (`shell`, `max_turns`, `obfuscate_api_key`, `enable_tools`),
+//! `[runtime]` (`shell`, `max_turns`, `max_tool_result_chars`, `obfuscate_api_key`, `enable_tools`, `save_context`),
 //! `[output]` (`format`, `metadata`, `tools`, `thinking`, `color`), and
 //! `[repair]` (`invalid_lines`, `tool_pairing`).
 //!
@@ -34,6 +34,9 @@ pub use write::{write_api_key, write_shell_setting};
 
 /// Default project config file name.
 pub const DEFAULT_CONFIG_FILE: &str = "gish.toml";
+
+/// Default maximum characters kept from one tool result.
+pub const DEFAULT_MAX_TOOL_RESULT_CHARS: usize = 20_000;
 
 /// When to emit ANSI color sequences.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -140,8 +143,11 @@ pub struct ProviderConfig {
 pub struct RuntimeConfig {
     /// Explicit shell path or executable name; `None` means auto-detect.
     pub shell: Option<PathBuf>,
-    /// Maximum provider turns per run; `None` means unlimited.
+    /// Maximum provider turns per run; `None` means unlimited. Default 1024.
     pub max_turns: Option<u32>,
+    /// Maximum characters kept from one tool result; `0` means no truncation.
+    /// Default 20_000.
+    pub max_tool_result_chars: usize,
     /// Obfuscate a plaintext `api_key` and write it back to its config file.
     pub obfuscate_api_key: bool,
     /// Advertise and execute the `shell` tool; `false` is pure text chat.
@@ -216,7 +222,8 @@ impl Config {
             },
             runtime: RuntimeConfig {
                 shell: None,
-                max_turns: None,
+                max_turns: Some(1024),
+                max_tool_result_chars: DEFAULT_MAX_TOOL_RESULT_CHARS,
                 obfuscate_api_key: true,
                 enable_tools: true,
                 save_context: true,
@@ -276,6 +283,8 @@ pub struct RuntimeFile {
     pub shell: Option<String>,
     /// `max_turns` from the file: `None` = not specified, `Some(None)` = unlimited (0), `Some(Some(n))` = limit n.
     pub max_turns: Option<Option<u32>>,
+    /// `max_tool_result_chars` from the file, if present.
+    pub max_tool_result_chars: Option<usize>,
     /// `obfuscate_api_key` from the file, if present.
     pub obfuscate_api_key: Option<bool>,
     /// `enable_tools` from the file, if present.
@@ -393,6 +402,9 @@ fn apply(config: &mut Config, layer: FileConfig) {
     }
     if let Some(v) = r.max_turns {
         config.runtime.max_turns = v;
+    }
+    if let Some(v) = r.max_tool_result_chars {
+        config.runtime.max_tool_result_chars = v;
     }
     if let Some(v) = r.obfuscate_api_key {
         config.runtime.obfuscate_api_key = v;

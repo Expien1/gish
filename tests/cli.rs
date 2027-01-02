@@ -148,7 +148,8 @@ fn init_defaults_to_gish_jsonl_and_refuses_overwrite() {
     assert!(cfg_text.contains("[output]"));
     assert!(!cfg_text.contains("[gish]"));
     // gish's own runtime/output defaults are active; [provider] has only active empty required fields.
-    assert!(cfg_text.contains("max_turns = 0"));
+    assert!(cfg_text.contains("max_turns = 1024"));
+    assert!(cfg_text.contains("max_tool_result_chars = 20000"));
     assert!(cfg_text.contains("format = \"text\""));
     assert!(cfg_text.contains("metadata = false"));
     assert!(cfg_text.contains("tools = \"off\""));

@@ -35,7 +35,8 @@ fn defaults_when_no_files() {
     assert_eq!(cfg.provider.base_url, "");
     assert_eq!(cfg.provider.model, "");
     assert_eq!(cfg.provider.api_key, None);
-    assert_eq!(cfg.runtime.max_turns, None);
+    assert_eq!(cfg.runtime.max_turns, Some(1024));
+    assert_eq!(cfg.runtime.max_tool_result_chars, 20_000);
     assert_eq!(cfg.runtime.shell, None);
     assert_eq!(cfg.output.format, OutputFormat::Text);
     assert!(!cfg.output.metadata);
@@ -303,6 +304,22 @@ fn max_turns_parses_positive_and_zero_unlimited() {
 }
 
 #[test]
+fn max_tool_result_chars_parses_and_rejects_invalid() {
+    assert_eq!(Config::defaults().runtime.max_tool_result_chars, 20_000);
+    let cfg = parse("[runtime]\nmax_tool_result_chars = 1000\n").unwrap();
+    assert_eq!(cfg.runtime.max_tool_result_chars, Some(1000));
+    let cfg = parse("[runtime]\nmax_tool_result_chars = 0\n").unwrap();
+    assert_eq!(cfg.runtime.max_tool_result_chars, Some(0));
+    let cfg = parse("[runtime]\n").unwrap();
+    assert_eq!(cfg.runtime.max_tool_result_chars, None);
+    for bad in ["-1", "\"1000\"", "maybe"] {
+        let err = parse(&format!("[runtime]\nmax_tool_result_chars = {bad}\n")).unwrap_err();
+        assert!(err.contains("max_tool_result_chars"), "{err}");
+        assert!(err.contains("0 (unlimited) or a positive integer"), "{err}");
+    }
+}
+
+#[test]
 fn output_section_parses() {
     let cfg = parse(
         "[output]\nformat = \"json\"\nmetadata = true\ntools = \"call_only\"\nthinking = true\n",
@@ -343,7 +360,8 @@ fn init_template_is_validation_safe() {
     let text = init_template(Some(r"C:\Program Files\PowerShell\7\pwsh.exe"));
     let cfg = parse(&text).unwrap();
     // [runtime]/[output] defaults are active and explicit.
-    assert_eq!(cfg.runtime.max_turns, Some(None));
+    assert_eq!(cfg.runtime.max_turns, Some(Some(1024)));
+    assert_eq!(cfg.runtime.max_tool_result_chars, Some(20_000));
     assert_eq!(
         cfg.runtime.shell.as_deref(),
         Some(r"C:\Program Files\PowerShell\7\pwsh.exe")
@@ -356,6 +374,8 @@ fn init_template_is_validation_safe() {
     assert_eq!(cfg.output.stream, Some(false));
     assert!(text.contains("stream = false"));
     assert!(text.contains("text | json | jsonl"));
+    assert!(text.contains("max_turns = 1024"));
+    assert!(text.contains("max_tool_result_chars = 20000"));
     assert_eq!(cfg.runtime.save_context, Some(true));
     // [provider] has active empty required fields (parse as unset).
     assert_eq!(cfg.provider.api_key, None);
@@ -385,7 +405,8 @@ fn write_init_template_creates_and_never_overwrites() {
     assert!(content.contains("base_url = \"\""));
     assert!(content.contains("model = \"\""));
     assert!(content.contains("shell = \"/bin/sh\""));
-    assert!(content.contains("max_turns = 0"));
+    assert!(content.contains("max_turns = 1024"));
+    assert!(content.contains("max_tool_result_chars = 20000"));
     assert!(content.contains("format = \"text\""));
     assert!(content.contains("metadata = false"));
     assert!(content.contains("tools = \"off\""));
@@ -670,13 +691,14 @@ fn false_and_zero_are_real_overrides_across_layers() {
     .unwrap();
     fs::write(
         &project,
-        "[runtime]\nenable_tools = false\nmax_turns = 0\nobfuscate_api_key = false\nsave_context = false\n[output]\nthinking = false\nstream = false\nmetadata = false\n",
+        "[runtime]\nenable_tools = false\nmax_turns = 0\nmax_tool_result_chars = 500\nobfuscate_api_key = false\nsave_context = false\n[output]\nthinking = false\nstream = false\nmetadata = false\n",
     )
     .unwrap();
     let loaded = resolve_layered(Some(&project), Some(&user)).unwrap();
     let cfg = &loaded.config;
     assert!(!cfg.runtime.enable_tools);
     assert_eq!(cfg.runtime.max_turns, None, "0 overrides to unlimited");
+    assert_eq!(cfg.runtime.max_tool_result_chars, 500);
     assert!(!cfg.runtime.obfuscate_api_key);
     assert!(!cfg.runtime.save_context, "false overrides default true");
     assert!(!cfg.output.thinking);

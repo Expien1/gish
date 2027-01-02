@@ -158,7 +158,12 @@ pub fn run(
         });
 
         let result_content = match parsed {
-            Ok(args) => match shell::run(shell, &args.command, args.timeout_s) {
+            Ok(args) => match shell::run(
+                shell,
+                &args.command,
+                args.timeout_s,
+                config.runtime.max_tool_result_chars,
+            ) {
                 Ok(output) => output.tool_content(),
                 Err(e) => format!("gish: {e}\n[exit: -1]"),
             },

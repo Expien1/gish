@@ -33,7 +33,7 @@ Unknown fields returned by the provider (for example Doubao `encrypted_content` 
 
 ## Write-back
 
-By default every run writes: the input user message, generated assistant/tool messages, and `[repair]` fixes (when triggered). `[runtime] save_context = false` (CLI `--no-save`) keeps all of that in memory: the file is read once as a snapshot, repaired in memory, and never written (config-side write-backs such as api_key obfuscation and the shell path are unaffected). In-memory mode does not re-read the file between turns, so shell edits to the context file during the run are invisible to later turns. Output format never changes write-back behavior.
+By default every run writes: the input user message, generated assistant/tool messages, and `[repair]` fixes (when triggered). `[runtime] save_context = false` (CLI `--no-save`) is for a temporary round that should not be remembered: the file is read once as a snapshot, repaired in memory, and never written, so the next run starts from the unchanged file (config-side write-backs such as api_key obfuscation and the shell path are unaffected). In-memory mode does not re-read the file between turns, so shell edits to the context file during the run are invisible to later turns. Output format never changes write-back behavior.
 
 ## Context auto-repair (delete first)
 

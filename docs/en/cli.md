@@ -35,7 +35,7 @@ gish --help
 | `--tools` | none | Enable shell tool calls; overrides `[runtime] enable_tools = false` |
 | `--no-tools` | `-nt` | Disable shell tool calls (plain-text chat): omit `tools`/`tool_choice`, no commands run, loop ends after one turn |
 | `--save` | none | Write this run's messages and repairs to the context file (default); overrides `[runtime] save_context = false` |
-| `--no-save` | none | Do not write this run's messages or repairs to the context file (in-memory snapshot only); overrides `[runtime] save_context = true` |
+| `--no-save` | none | Run one temporary round without writing the context file (in-memory snapshot only); overrides `[runtime] save_context = true` |
 | `--color <mode>` | none | Terminal color: `auto` (default, per-stream TTY/`NO_COLOR`/`TERM`), `always`, `never`; JSON stdout never colored |
 | `--help` | `-h` | Print the full help and exit 0 |
 | `MESSAGE...` | — | Positional input, same semantics as `--input`; with `--init` it is the system prompt (text or existing file path) |
@@ -107,7 +107,7 @@ Template contents: `[provider]` has only the three required fields, active and e
 | 0 | Success: model returned final text, `--init`, `--obfuscate-key`, `--version`, `--help`, `--print-request`, `--dry-run`, or no pending input |
 | 1 | Runtime error: I/O, context parsing/repair errors when repair disabled, provider parse/transport failure, stream interruption |
 | 2 | Config/usage error: missing `api_key`/`base_url`/`model`, missing/invalid config, context file missing, multiple input sources, option conflicts, `--init` target exists or multiple prompt sources, `--metadata-output` without `json` output, structured output+streaming, invalid/undecryptable obfuscated key, `--print-request` on a context needing repair, etc. |
-| 3 | Configured positive `[runtime] max_turns` reached without a plain-text answer (unlimited by default, never triggered) |
+| 3 | `[runtime] max_turns` reached without a plain-text answer (default 1024; set `max_turns = 0` for unlimited) |
 | 4 | Provider returned HTTP non-2xx |
 
 ## Key error messages
@@ -126,5 +126,5 @@ Template contents: `[provider]` has only the three required fields, active and e
 - `gish: multiple tool_calls returned; only the first is executed`
 - `gish: tool_calls returned but tools are disabled; ignoring them`
 - `gish: tools are disabled but the context contains tool messages; providers may reject them`
-- `gish: MAX_TURNS reached without final answer` (only when a positive `max_turns` is configured and reached; exit 3)
+- `gish: MAX_TURNS reached without final answer` (when `max_turns` is reached, default 1024; `0` = unlimited; exit 3)
 - Usage errors append the dim hint `Try 'gish --help' for usage.`; `--init` notices end with `(see \`gish --help\`)`.

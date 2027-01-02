@@ -514,7 +514,7 @@ fn invalid_arguments_and_out_of_range_timeout_are_fed_back() {
 }
 
 #[test]
-fn default_max_turns_is_unlimited() {
+fn default_max_turns_allows_many_turns() {
     let server = MockServer::start(|_, n, _| {
         if n < 17 {
             chat_response(tool_call(&format!("u{n}"), json!("{}"), "r"), None)
@@ -536,6 +536,58 @@ fn default_max_turns_is_unlimited() {
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["messages"][0]["content"], "unlimited-final");
     assert_eq!(server.requests.lock().unwrap().len(), 18);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn max_tool_result_chars_truncates_tool_result_end_to_end() {
+    let server = MockServer::start(|_, n, _| {
+        if n == 0 {
+            chat_response(
+                tool_call(
+                    "tr1",
+                    json!({"command": "echo 1234567890123456789012345678901234567890123456789012345678901234567890"}),
+                    "r",
+                ),
+                None,
+            )
+        } else {
+            chat_response(text_message("done"), None)
+        }
+    });
+    let (dir, ctx) = setup(
+        &server,
+        "trunccfg",
+        "[runtime]\nmax_tool_result_chars = 50\n",
+    );
+    let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let msgs = load_messages(&ctx);
+    let tool = msgs.iter().find(|m| m["role"] == "tool").unwrap();
+    let content = tool["content"].as_str().unwrap();
+    assert!(
+        content.contains("[gish: output truncated, middle omitted]"),
+        "content: {content}"
+    );
+    assert!(content.contains("[full output: "), "content: {content}");
+    assert!(content.contains("[exit: 0,"), "content: {content}");
+    // The kept body (excluding the marker line) is at most the configured limit.
+    let body = content
+        .split("\n[gish: output truncated, middle omitted]\n")
+        .next()
+        .unwrap();
+    assert!(body.chars().count() <= 25, "body: {body}");
+    // Remove the temp full-output file referenced by the tool result.
+    if let Some(rest) = content.split("[full output: ").nth(1)
+        && let Some(path) = rest.split(']').next()
+    {
+        let _ = fs::remove_file(path.trim());
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 

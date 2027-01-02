@@ -110,6 +110,14 @@ pub fn parse(text: &str) -> Result<FileConfig, String> {
                     })?;
                     cfg.runtime.max_turns = Some(if value == 0 { None } else { Some(value) });
                 }
+                "max_tool_result_chars" => {
+                    let value: usize = raw_value.parse().map_err(|_| {
+                        format!(
+                            "line {line_no}: max_tool_result_chars must be 0 (unlimited) or a positive integer"
+                        )
+                    })?;
+                    cfg.runtime.max_tool_result_chars = Some(value);
+                }
                 "obfuscate_api_key" => {
                     cfg.runtime.obfuscate_api_key = Some(parse_bool(raw_value, &key, line_no)?);
                 }

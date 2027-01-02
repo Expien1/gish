@@ -142,7 +142,8 @@ model = "deepseek-flash"    # required; model name (no built-in vendor defaults)
 
 [runtime]
 shell = "C:\\...\\powershell.exe"  # optional: path or PATH name; auto-detected and written back if unset
-max_turns = 0               # 0/omitted = unlimited; positive = max requests per run
+max_turns = 1024            # max requests per run (default 1024); 0 = unlimited
+max_tool_result_chars = 20000 # max chars kept from one tool result (default); 0 = unlimited
 obfuscate_api_key = true    # obfuscate plaintext api_key and write back automatically
 enable_tools = true         # false = omit tools, run no tools (plain-text chat)
 save_context = true         # false = do not write this run's messages or repairs to the context file
@@ -163,12 +164,13 @@ tool_pairing = true         # drop unpaired tool / tool_calls messages and write
 - `api_key` / `base_url` / `model`: read from config only; `api_key` has **no environment variable** fallback, no `--api-key`, and is never written to stdout/JSONL/logs. Missing `api_key` exits 2 (`api_key not set in config`); missing `base_url` (unless `endpoint` is set) or `model` exits 2 (`base_url not set in config` / `model not set in config`) when a run would send a request; no-pending-input still exits 0 without requiring them.
 - `endpoint`: optional full chat-completions URL, wins over `base_url`. Otherwise the URL is `{base_url}/chat/completions`; a query string on `base_url` is preserved (`https://host/v1?api-version=1` → `https://host/v1/chat/completions?api-version=1`).
 - `shell`: absolute/relative path or PATH name; supports bash/zsh/sh/dash/ksh/fish/ash (`-c`), pwsh, powershell (5.1 UTF-8 layer), cmd; unknown/missing exits 2. When a config file source exists, the resolved absolute path is written back to `[runtime] shell` of the highest-priority existing config file (project over user, or the `--config` file; other lines/comments preserved) and future runs skip detection; the tool description shows `Current shell: <path> (<type>).`.
-- `max_turns`: reaching a positive limit stops requesting and exits 3 (see section 10.5).
+- `max_turns`: default `1024`; reaching the limit stops requesting and exits 3; `0` = unlimited (see section 10.5).
+- `max_tool_result_chars`: default `20000`; bounds the model-visible tool result by middle truncation (equal halves); `0` disables truncation. The full output path is still appended when truncated.
 - `enable_tools = false` equals `-nt/--no-tools` (overrides to false for this run only).
-- `save_context`: default `true`; `false` (or `--no-save`) runs against an in-memory snapshot so the context file is not written (no user append, no assistant/tool appends, no repair write-back). Config-side write-backs (api_key obfuscation, shell path) still happen. Output format never affects write-back.
+- `save_context`: default `true`; `false` (or `--no-save`) is for a temporary round that should not be remembered: it runs against an in-memory snapshot so the context file is not written (no user append, no assistant/tool appends, no repair write-back), and the next run starts from the unchanged file. Config-side write-backs (api_key obfuscation, shell path) still happen. Output format never affects write-back.
 - Provider passthrough: any unrecognized `[provider]` key is sent verbatim at the top level of the request body; gish-owned keys written by the user (`messages`, `tools`, `tool_choice`, `stream`) are ignored with a warning; `stream_options` is passed through with a warning when not streaming (the warning is suppressed when streaming is enabled). `headers = { "X-Custom" = "value" }` adds HTTP headers; `Authorization`/`Content-Type` are managed by gish and user values are ignored with a warning. There is no JSON `null`/deletion syntax, and the config parser supports a TOML subset (one-line strings/booleans/numbers/arrays/inline tables; no single-quoted/multiline strings, dates, `nan`/`inf`, dotted keys, nested sections, duplicate keys).
 - Model names: no defaults; set `model` from the vendor docs. `reasoning_effort`, `max_tokens`, `thinking`, `enable_thinking`, `temperature`, etc. are ordinary passthrough fields sent verbatim when present and omitted when absent (vendors map values themselves, e.g. DeepSeek `minimal→low`, `medium→high`, `ultra→max`). Start from `templates/providers/<vendor>.toml`.
-- Constants not in config: `DEFAULT_TIMEOUT_S=600`, `MAX_TIMEOUT_S=3600`, `OUTPUT_MAX_CHARS=100_000`, provider global HTTP timeout 600s, tool schema.
+- Constants not in config: `DEFAULT_TIMEOUT_S=600`, `MAX_TIMEOUT_S=3600`, provider global HTTP timeout 600s, tool schema.
 
 ### 6.3 API Key and obfuscation
 
@@ -237,7 +239,7 @@ Full contract in [shell.md](shell.md).
 - Each call is a fresh process: cwd inherits gish's cwd (`cd` not persisted), env inherited, stdin points to the null device; stdout and stderr are merged.
 - Timeouts kill the whole process tree: Unix process group `kill -KILL -pgid`; Windows `taskkill /T /F /PID`.
 - Non-zero exit codes are normal results (the model sees `[exit: N, T.Ts]` in the final status line); only argument validation or spawn failure returns an error tool result (`gish: <reason>\n[exit: -1]`).
-- Above 100,000 characters, output is middle-truncated to first 50,000 + `\n[gish: output truncated, middle omitted]\n` + last 50,000; full output is saved to system temp dir `gish-output-<pid>-<nanos>.txt` with the path attached to the tool result (temp files are not cleaned up automatically).
+- Above `[runtime] max_tool_result_chars` characters (default 20,000; `0` disables truncation), output is middle-truncated to the first half + `\n[gish: output truncated, middle omitted]\n` + the second half; full output is saved to system temp dir `gish-output-<pid>-<nanos>.txt` with the path attached to the tool result (temp files are not cleaned up automatically).
 - Tool result format:
 
 ```text
@@ -261,7 +263,7 @@ No `exit_code:`/`stdout:` header lines; when output is empty only the status lin
 - Plain-text reply: append `{"role":"assistant","content":...,"reasoning_content":...}` (plus preserved unknown fields) and finish.
 - Tool calls: only the first `tool_calls` entry is executed (more than one triggers stderr warning `only the first is executed`); invalid JSON arguments or missing `command` injects `gish: invalid tool arguments\n[exit: -1]` and continues the loop.
 - Tools disabled (`-nt/--no-tools` or `enable_tools=false`): requests omit `tools`/`tool_choice`, loop ends after one turn; if the server still returns `tool_calls`, warn on stderr and ignore; if context has old `tool`/`tool_calls` messages, warn at startup (file untouched; some providers may reject).
-- `max_turns` (default 0=unlimited): reaching a positive limit stops requesting; stderr prints the first 500 chars of the last tool result and `gish: MAX_TURNS reached without final answer`; exit 3; the last tool result remains in JSONL; JSON mode outputs collected messages/usage without appending a final assistant text.
+- `max_turns` (default 1024; 0 = unlimited): reaching the limit stops requesting; stderr prints the first 500 chars of the last tool result and `gish: MAX_TURNS reached without final answer`; exit 3; the last tool result remains in JSONL; JSON mode outputs collected messages/usage without appending a final assistant text.
 - At end, reload line 1 system and compare hash; mismatch only warns (with `--no-save` the snapshot cannot change externally, so no warning occurs). `--no-save` does not re-read the file between turns, so edits made by the model to the context file during the run are not seen by later turns.
 - Ctrl+C has no custom handling: the process dies with the OS signal exit; the current turn's assistant message is not appended; streaming output already printed stays; on Unix the running shell command (in its own process group) keeps running. See [limitations.md](limitations.md#interruption-ctrlc--sigint).
 
@@ -312,7 +314,7 @@ With `--format jsonl` or `[output] format = "jsonl"`, normal completion prints t
 | 0 | Success: final text, `--init`, `--obfuscate-key`, `--version`, `--help`, `--print-request`, `--dry-run`, or no pending input |
 | 1 | Runtime error: I/O, JSONL parse failure/repair errors when repair disabled, provider parse/transport failure, stream interruption, explicit `--obfuscate-key` write failure |
 | 2 | Config/usage error: missing `api_key`/`base_url`/`model`, missing/invalid config, context file missing, multiple input sources, option conflicts/multiple prompt sources, `--init` target context exists, `--metadata-output` without `json` output, structured output+streaming, invalid obfuscated key or decrypt failure |
-| 3 | Configured positive `max_turns` reached without final text (unlimited by default never triggers) |
+| 3 | `max_turns` reached without final text (default 1024; `0` = unlimited) |
 | 4 | Provider returned HTTP non-2xx (stderr includes status code and first 500 chars of body) |
 
 For representative error messages see [cli.md](cli.md#key-error-messages).

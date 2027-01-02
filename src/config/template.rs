@@ -21,7 +21,8 @@ model = ""                        # required: model name
 
 [runtime]
 shell = {shell_line}  # shell executable; auto-detected and pinned to an absolute path
-max_turns = 0                     # max provider turns per run; 0 = unlimited
+max_turns = 1024                  # max provider turns per run; 0 = unlimited
+max_tool_result_chars = 20000     # max chars kept from one tool result; 0 = unlimited
 obfuscate_api_key = true          # obfuscate a plaintext api_key and write it back on first run
 enable_tools = true               # false = plain text chat (no shell tool sent)
 save_context = true               # false = do not write this run's messages or repairs to the context file

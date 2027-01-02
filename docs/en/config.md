@@ -64,7 +64,8 @@ headers = { "X-Custom" = "value" }   # optional: extra HTTP headers (inline tabl
 # Runtime environment
 [runtime]
 shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # optional: shell path/name; auto-detected if empty/unset
-max_turns = 0                 # max model request turns per run; 0 = unlimited (default), positive = hard limit
+max_turns = 1024              # max model request turns per run (default 1024); 0 = unlimited
+max_tool_result_chars = 20000 # max chars kept from one tool result (default 20000); 0 = unlimited
 obfuscate_api_key = true      # true (default) obfuscates a plaintext api_key and writes it back
 enable_tools = true           # false omits tools and runs no tools (plain-text chat)
 save_context = true           # false = do not write this run's messages or repairs to the context file
@@ -89,9 +90,10 @@ tool_pairing = true           # drop unpaired tool / tool_calls messages and wri
 - `endpoint`: optional full chat-completions URL; wins over `base_url`. When unset the URL is `{base_url}/chat/completions`; a query string on `base_url` is preserved (`https://host/v1?api-version=1` → `https://host/v1/chat/completions?api-version=1`).
 - `headers`: extra HTTP headers (inline table of string values; names must be valid HTTP tokens; values must not contain CR/LF). `Authorization` and `Content-Type` are managed by gish (`Bearer <api_key>` / `application/json`) and user values are ignored with a warning; `api_key` remains required.
 - `shell`: absolute/relative path or PATH name (supports `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash`, `pwsh`, `powershell.exe`, `cmd.exe`); unknown/missing exits 2 before startup. Detection and execution rules live in [shell.md](shell.md); write-back destination is in "Sources and layering" above.
-- `max_turns`: `0` (or omitted) = unlimited turns (default); positive integer = maximum model requests per run (including the final answer turn). Reaching the limit exits 3.
+- `max_turns`: default `1024`; positive integer = maximum model requests per run (including the final answer turn), reaching it exits 3; `0` = unlimited. The finite default caps runaway loops while staying far above normal task lengths.
+- `max_tool_result_chars`: default `20000`; maximum characters kept from one tool result (middle-truncated, equal halves); `0` disables truncation. Full output above the limit is still saved to a temp file (see [shell.md](shell.md)).
 - `enable_tools`: default `true`. When `false`, requests omit `tools`/`tool_choice`, the model only replies in plain text, and the agent loop ends after one turn; CLI `--tools` / `-nt/--no-tools` overrides it in either direction for one run.
-- `save_context`: default `true` (CLI: `--save`/`--no-save`). When `false`, the run loads the context file once into memory and never writes it: the user input, assistant/tool appends, and `[repair]` fixes all stay in memory. Config-side write-backs (api_key obfuscation, auto-detected shell path) still happen. Output format is independent of this switch. Because the file is not re-read between turns in this mode, edits the model makes to the context file through shell during the run are not seen by later turns; system-hash checks pass trivially. `--print-request`/`--dry-run` never write anyway, so the flag has no effect there.
+- `save_context`: default `true` (CLI: `--save`/`--no-save`). Set `false` for a temporary round that should not become part of the session: the run loads the context file once into memory and never writes it (user input, assistant/tool appends, and `[repair]` fixes stay in memory), so the next run starts from the unchanged file and the model does not remember the round. Config-side write-backs (api_key obfuscation, auto-detected shell path) still happen. Output format is independent of this switch. Because the file is not re-read between turns in this mode, edits the model makes to the context file through shell during the run are not seen by later turns; system-hash checks pass trivially. `--print-request`/`--dry-run` never write anyway, so the flag has no effect there.
 - `obfuscate_api_key`: default `true`. When `true`, a plaintext `api_key` is obfuscated before the request and written back to the config file that supplies the key; an already-obfuscated key is always decrypted for use regardless of the switch. When `false`, no automatic write-back. See "api_key obfuscation" below.
 - `format`: `text`, `json`, or `jsonl`; CLI `--format <text|json|jsonl>` overrides it in either direction. Output format only changes how stdout is serialized; it never affects context write-back.
 - `metadata`: `json` only; if effective output is `text` or `jsonl` and metadata is enabled (config or `--metadata-output`), gish errors before startup (exit 2).
@@ -127,7 +129,7 @@ OpenAI-compatible providers still differ in base URL paths, model names, thinkin
 
 `gish --init` generates a template when config does not exist (existing file is not overwritten and a stderr notice is printed; `-f` chooses the path):
 
-- `[runtime]`, `[output]`, `[repair]` explicitly list all gish defaults with trailing explanations (`shell` = detected absolute path, `max_turns=0`, `obfuscate_api_key=true`, `enable_tools=true`, `save_context=true`, `format="text"`, `metadata=false`, `tools="off"`, `thinking=false`, `stream=false`, `color="auto"`, `invalid_lines=true`, `tool_pairing=true`);
+- `[runtime]`, `[output]`, `[repair]` explicitly list all gish defaults with trailing explanations (`shell` = detected absolute path, `max_turns=1024`, `max_tool_result_chars=20000`, `obfuscate_api_key=true`, `enable_tools=true`, `save_context=true`, `format="text"`, `metadata=false`, `tools="off"`, `thinking=false`, `stream=false`, `color="auto"`, `invalid_lines=true`, `tool_pairing=true`);
 - `[provider]` has only the three required fields as active, empty values (`api_key = ""`, `base_url = ""`, `model = ""`); fill them in before running (empty counts as not configured, so the template parses but a run exits 2 until `base_url`/`model` are set);
 - provider-specific optional fields are not in the `--init` template; use the vendor fragments in `templates/providers/` (copy the `[provider]` block into `gish.toml`, or run `gish -f templates/providers/<vendor>.toml`).
 

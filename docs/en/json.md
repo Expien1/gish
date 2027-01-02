@@ -49,7 +49,7 @@ Both formats report the **same message set**: the model-generated messages of th
   - The final assistant message is always included; `reasoning_content` is kept only with `--thinking-output`/`[output] thinking = true`, otherwise omitted;
   - `tools = "off"`: output only the final assistant message; assistant `tool_calls` messages and `tool` messages are both omitted (the pair disappears together);
   - `tools = "call_only"`: also include assistant messages with `tool_calls`, but no `tool` messages;
-  - `tools = "all"`: also include assistant `tool_calls` messages + matching `tool` messages; `tool.content` is the **model-visible result** (identical to JSONL/model view; truncated above 100k, no extra full-output field);
+  - `tools = "all"`: also include assistant `tool_calls` messages + matching `tool` messages; `tool.content` is the **model-visible result** (identical to JSONL/model view; truncated per `[runtime] max_tool_result_chars`, default 20,000, no extra full-output field);
   - When multiple `tool_calls` are returned only the first is executed, so only the executed call is written to context and output.
 - Unknown provider fields on model messages and tool calls (e.g. `encrypted_content`) are included verbatim, just like in the JSONL; gish does not filter them.
 - The final answer is simply the last assistant message's `content` (no extra top-level `content` field); when there is no final answer (`max_turns` reached), `messages` contains only the assistant/tool messages produced.

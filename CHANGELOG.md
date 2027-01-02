@@ -32,6 +32,14 @@ release workflow extracts the section matching the tag and fails if it is missin
   later turns. Previews ignore the flags (they never write); `--init` and
   `--obfuscate-key` conflict with them.
 
+- **Tool result truncation threshold**: `[runtime] max_tool_result_chars`
+  (default `20000`; `0` disables truncation). The model-visible shell result is
+  middle-truncated to the configured number of characters (equal halves); the
+  full output is still saved to a temp file whose path is appended to the tool
+  result.
+- **Default `max_turns` is now 1024** (was `0` = unlimited), bounding runaway
+  loops and request floods; set `max_turns = 0` to keep unlimited turns.
+
 ## [0.2.0] - 2027-01-01
 
 ### Added

@@ -16,11 +16,6 @@ use std::time::{Duration, Instant};
 pub const DEFAULT_TIMEOUT_S: u64 = 600;
 /// Hard upper bound for `timeout_s` in seconds.
 pub const MAX_TIMEOUT_S: u64 = 3600;
-/// Outputs longer than this many characters are middle-truncated.
-pub const OUTPUT_MAX_CHARS: usize = 100_000;
-/// Characters kept from each end when truncating.
-const KEEP_CHARS: usize = OUTPUT_MAX_CHARS / 2;
-
 /// Error raised before/while resolving or spawning a shell. Rendered to the
 /// model as a tool result (or reported as a config error for bad `shell` values).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,12 +250,15 @@ fn absolute(path: &Path) -> Result<PathBuf, ShellError> {
 ///
 /// `timeout_s`: optional seconds (1..=3600 inclusive); `None` uses
 /// [`DEFAULT_TIMEOUT_S`]. Out-of-range values are rejected before spawning.
+/// `max_output_chars`: keep at most this many characters from the output
+/// (middle-truncated, equal halves); `0` disables truncation.
 /// A non-zero exit code is a normal outcome, not an error; only validation and
 /// spawn failures return `Err`.
 pub fn run(
     shell: &ShellKind,
     command: &str,
     timeout_s: Option<f64>,
+    max_output_chars: usize,
 ) -> Result<ShellOutput, ShellError> {
     let timeout = resolve_timeout(timeout_s)?;
     let mut cmd = shell.build_command(command);
@@ -317,7 +315,7 @@ pub fn run(
     }
 
     let full = String::from_utf8_lossy(&bytes).into_owned();
-    let (output, full_output_path) = truncate_output(&full);
+    let (output, full_output_path) = truncate_output(&full, max_output_chars);
 
     let exit_code = if timed_out {
         None
@@ -399,15 +397,18 @@ fn kill_tree(child: &mut Child) {
     let _ = child.kill();
 }
 
-/// Middle-truncate output over [`OUTPUT_MAX_CHARS`] characters, saving the full
-/// text to a temp file. Returns the (possibly truncated) output and the temp path.
-fn truncate_output(full: &str) -> (String, Option<PathBuf>) {
-    if full.chars().count() <= OUTPUT_MAX_CHARS {
+/// Middle-truncate output over `max_chars` characters, saving the full text to
+/// a temp file. `max_chars == 0` disables truncation. Returns the (possibly
+/// truncated) output and the temp path.
+fn truncate_output(full: &str, max_chars: usize) -> (String, Option<PathBuf>) {
+    if max_chars == 0 || full.chars().count() <= max_chars {
         return (full.to_string(), None);
     }
-    let head: String = full.chars().take(KEEP_CHARS).collect();
+    let head_len = max_chars / 2;
+    let tail_len = max_chars - head_len;
+    let head: String = full.chars().take(head_len).collect();
     let tail: String = {
-        let mut chars: Vec<char> = full.chars().rev().take(KEEP_CHARS).collect();
+        let mut chars: Vec<char> = full.chars().rev().take(tail_len).collect();
         chars.reverse();
         chars.into_iter().collect()
     };
@@ -427,7 +428,7 @@ fn truncate_output(full: &str) -> (String, Option<PathBuf>) {
 pub struct ShellOutput {
     /// Process exit code; `None` when the command timed out before exiting.
     pub exit_code: Option<i32>,
-    /// Merged stdout+stderr, middle-truncated when larger than `OUTPUT_MAX_CHARS`.
+    /// Merged stdout+stderr, middle-truncated when larger than the configured limit.
     pub output: String,
     /// Whether the command was killed by the timeout.
     pub timed_out: bool,
@@ -466,6 +467,8 @@ impl ShellOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DEFAULT_LIMIT: usize = 20_000;
 
     fn test_shell() -> ShellKind {
         resolve(None).unwrap()
@@ -541,7 +544,7 @@ mod tests {
 
     #[test]
     fn long_output_is_middle_truncated_and_saved() {
-        let out = run(&test_shell(), cmd_big_stdout(), None).unwrap();
+        let out = run(&test_shell(), cmd_big_stdout(), None, DEFAULT_LIMIT).unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert!(
             out.output
@@ -549,7 +552,7 @@ mod tests {
         );
         assert!(out.output.starts_with("xxxx"));
         let body_chars = out.output.chars().filter(|c| *c == 'x').count();
-        assert!(body_chars <= OUTPUT_MAX_CHARS, "kept {body_chars} x chars");
+        assert!(body_chars <= DEFAULT_LIMIT, "kept {body_chars} x chars");
         let path = out.full_output_path.expect("full output file path");
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(saved.len() >= 200_000);
@@ -557,9 +560,31 @@ mod tests {
     }
 
     #[test]
+    fn small_configured_limit_truncates_with_equal_halves() {
+        let out = run(&test_shell(), cmd_big_stdout(), None, 100).unwrap();
+        assert!(
+            out.output
+                .contains("[gish: output truncated, middle omitted]")
+        );
+        let marker = "\n[gish: output truncated, middle omitted]\n";
+        assert_eq!(out.output.chars().count(), 100 + marker.chars().count());
+        assert!(out.output.starts_with(&"x".repeat(50)));
+        assert!(out.full_output_path.is_some());
+    }
+
+    #[test]
+    fn zero_limit_disables_truncation() {
+        let out = run(&test_shell(), cmd_big_stdout(), None, 0).unwrap();
+        assert!(out.output.chars().count() >= 200_000);
+        assert!(out.output.contains(&"x".repeat(200_000)));
+        assert!(!out.output.contains("[gish: output truncated"));
+        assert!(out.full_output_path.is_none());
+    }
+
+    #[test]
     fn timeout_kills_command() {
         let started = Instant::now();
-        let out = run(&test_shell(), cmd_sleep_60(), Some(1.0)).unwrap();
+        let out = run(&test_shell(), cmd_sleep_60(), Some(1.0), DEFAULT_LIMIT).unwrap();
         assert!(out.timed_out);
         assert_eq!(out.exit_code, None);
         assert!(started.elapsed() < Duration::from_secs(15));
@@ -580,7 +605,7 @@ mod tests {
         )
         .unwrap();
         let command = format!("sh '{}'", script_file.display());
-        let out = run(&test_shell(), &command, Some(1.0)).unwrap();
+        let out = run(&test_shell(), &command, Some(1.0), DEFAULT_LIMIT).unwrap();
         assert!(out.timed_out);
         let child_pid = std::fs::read_to_string(&pid_file)
             .unwrap()
@@ -601,7 +626,7 @@ mod tests {
 
     #[test]
     fn nonzero_exit_is_normal_output() {
-        let out = run(&test_shell(), cmd_exit_1(), None).unwrap();
+        let out = run(&test_shell(), cmd_exit_1(), None, DEFAULT_LIMIT).unwrap();
         assert_eq!(out.exit_code, Some(1));
         assert!(!out.timed_out);
         assert!(out.tool_content().ends_with("]"));
@@ -611,7 +636,7 @@ mod tests {
 
     #[test]
     fn no_output_command() {
-        let out = run(&test_shell(), cmd_noop(), None).unwrap();
+        let out = run(&test_shell(), cmd_noop(), None, DEFAULT_LIMIT).unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert!(out.output.trim().is_empty());
         assert!(out.tool_content().starts_with("[exit: 0, "));
@@ -619,7 +644,7 @@ mod tests {
 
     #[test]
     fn large_stderr_is_merged_and_truncated() {
-        let out = run(&test_shell(), cmd_big_stderr(), None).unwrap();
+        let out = run(&test_shell(), cmd_big_stderr(), None, DEFAULT_LIMIT).unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert!(
             out.output
@@ -633,7 +658,7 @@ mod tests {
 
     #[test]
     fn missing_command_reports_shell_error() {
-        let out = run(&test_shell(), cmd_missing(), None).unwrap();
+        let out = run(&test_shell(), cmd_missing(), None, DEFAULT_LIMIT).unwrap();
         assert_ne!(out.exit_code, Some(0));
         assert!(!out.output.trim().is_empty());
         #[cfg(not(windows))]
@@ -645,7 +670,7 @@ mod tests {
         let shell = test_shell();
         for value in [0.0, 9999.0] {
             let marker = temp_path("never-created");
-            let err = run(&shell, &cmd_touch(&marker), Some(value)).unwrap_err();
+            let err = run(&shell, &cmd_touch(&marker), Some(value), DEFAULT_LIMIT).unwrap_err();
             let expected = format!(
                 "timeout_s must be between 1 and 3600 seconds, got {}; command not run",
                 format_number(value)
@@ -661,7 +686,7 @@ mod tests {
         let command = "Write-Output '中文测试'";
         #[cfg(not(windows))]
         let command = "printf '中文测试'";
-        let out = run(&test_shell(), command, None).unwrap();
+        let out = run(&test_shell(), command, None, DEFAULT_LIMIT).unwrap();
         assert_eq!(out.exit_code, Some(0));
         assert!(
             out.output.contains("中文测试"),
@@ -677,7 +702,13 @@ mod tests {
         if shell.family != ShellFamily::PowerShell51 {
             return;
         }
-        let out = run(&shell, "this_is_not || a_valid_command", None).unwrap();
+        let out = run(
+            &shell,
+            "this_is_not || a_valid_command",
+            None,
+            DEFAULT_LIMIT,
+        )
+        .unwrap();
         assert_ne!(out.exit_code, Some(0));
         assert!(!out.output.trim().is_empty(), "expected parse error output");
         assert!(
