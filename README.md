@@ -46,7 +46,7 @@ src/provider/sse.rs defines the SSE parser.
 - **One tool: `shell`.** The model can read, write, run commands, and build its own workflows. The tool schema is hard-coded; editing context cannot widen it.
 - **Any OpenAI-compatible provider by configuration.** Flat `[provider]` passthrough (`thinking`, `enable_thinking`, `reasoning_effort`, `max_tokens`, `temperature`, …), extra `headers`, an `endpoint` override, and 12 vendor fragments with official docs links in `templates/providers/`.
 - **Preview before you spend tokens.** `--print-request` shows the request for the current context; `--dry-run` simulates the first request including this run's input. Neither writes files or touches the network.
-- **Streaming plain-text output.** `-s/--stream` (or `--no-stream`) prints text (and, with `--thinking-output`, reasoning) as SSE deltas arrive; JSON output stays a single object.
+- **Streaming plain-text output.** `-s/--stream` (or `--no-stream`) prints text (and, with `--thinking-output`, reasoning) as SSE deltas arrive; JSON output stays a single object and JSONL stays line-delimited.
 - **Lossless provider fields.** Unknown fields on messages or inside tool calls (for example Doubao's `encrypted_content`) are preserved verbatim in JSONL and replayed on later turns.
 - **Composable by design.** One context file per agent; combine with git, shell scripts, pipes, cron, or other agents. gish can recursively invoke gish.
 - **Small footprint.** Single binary, synchronous HTTP (`ureq`), no async runtime, a short dependency list.
@@ -84,11 +84,11 @@ obfuscate_api_key = true      # obfuscate a plaintext api_key and write it back 
 enable_tools = true           # false = pure text chat (no shell tool)
 
 [output]
-format = "text"               # text | json
+format = "text"               # text | json | jsonl
 metadata = false              # JSON only: include aggregate usage
 tools = "off"                 # off | call_only | all
 thinking = false              # include reasoning_content
-stream = false                # stream plain-text output (not with format = "json")
+stream = false                # stream plain-text output (not with json/jsonl output)
 color = "auto"                # auto | always | never
 
 [repair]                      # context auto-repair switches (default true)
@@ -96,7 +96,7 @@ invalid_lines = true          # delete malformed JSON lines after line 1 and wri
 tool_pairing = true           # drop unpaired tool / tool_calls messages and write back
 ```
 
-- **CLI overrides:** every output/tool flag is tri-state and overrides config in both directions: `--format <text|json>`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output <off|call_only|all>`, `--tools`/`--no-tools`, `--color <mode>`; contradictory pairs (e.g. `--stream --no-stream`) are usage errors.
+- **CLI overrides:** every output/tool flag is tri-state and overrides config in both directions: `--format <text|json|jsonl>`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output <off|call_only|all>`, `--tools`/`--no-tools`, `--color <mode>`; contradictory pairs (e.g. `--stream --no-stream`) are usage errors.
 - **Layering:** built-in defaults (runtime/output/repair only; no vendor defaults for `base_url`/`model`) → user config (`$XDG_CONFIG_HOME/gish/config.toml` or `~/.config/gish/config.toml`) → nearest project `gish.toml` (walking up to the git root). Each key inherits and overrides independently; an empty string means "unset" and keeps the lower value; `false` and `max_turns = 0` are real overrides; `headers` merge per name and passthrough keys replace whole values (shallow); there is no delete syntax. `-f/--config <path>` uses only built-in defaults + that file.
 - **API key:** read only from config—no environment variables, no `--api-key`, never written to stdout/JSONL/logs. A plaintext key is obfuscated on first run with the machine id plus a timestamp and written back to the file that supplied it; `gish --obfuscate-key` does it on demand. It is obfuscation, not encryption: moving to another machine requires re-entering the plaintext key.
 - **Defaults:** `[runtime]`, `[output]`, `[repair]` defaults are listed explicitly by `gish --init`; `base_url` (unless `endpoint` is set) and `model` are required and missing values exit 2 before any request.
@@ -188,12 +188,14 @@ gish --tool-output all "task"               # also show model-visible tool resul
 gish -s --thinking-output "task"            # stream deltas as they arrive
 gish --format json --metadata-output "task" # one JSON object at the end, with aggregate usage
 gish --format json --metadata-output "task" | jq .usage  # extract usage (jq: https://jqlang.org/)
+gish --format jsonl --tool-output all "task" # one JSON object per line (context-style messages)
 ```
 
-- **stdout / stderr:** stdout carries only the requested output; errors, warnings, notices, and repair messages go to stderr (even in JSON mode).
-- **Streaming (`-s/--stream` or `[output] stream = true`):** plain-text output only; conflicts with JSON output (`--format json`). Text deltas print as they arrive; with `--thinking-output`, reasoning prints dim first and the style resets before content. `--no-stream` turns config streaming off for one run. Tool-call arguments are buffered until the stream ends. If the provider ignores `stream` and replies with JSON, gish falls back to a normal non-streaming reply. An interrupted stream exits 1 and never appends a partial assistant message.
+- **stdout / stderr:** stdout carries only the requested output; errors, warnings, notices, and repair messages go to stderr (even in JSON/JSONL mode).
+- **Streaming (`-s/--stream` or `[output] stream = true`):** plain-text output only; conflicts with structured output (`--format json` or `jsonl`). Text deltas print as they arrive; with `--thinking-output`, reasoning prints dim first and the style resets before content. `--no-stream` turns config streaming off for one run. Tool-call arguments are buffered until the stream ends. If the provider ignores `stream` and replies with JSON, gish falls back to a normal non-streaming reply. An interrupted stream exits 1 and never appends a partial assistant message.
 - **JSON mode (`--format json` or `[output] format = "json"`):** prints one JSON object `{"messages":[...],"usage":{...}?}` at the end; `messages` contains only model-generated messages from this run, filtered by `tools`/`thinking`; `--metadata-output` adds aggregate `usage` (JSON output only). JSON is never colored and never streamed.
-- **Colors:** `auto` detects TTY/`NO_COLOR`/`TERM=dumb`; `always`/`never` override. Final answer default; reasoning dim; tool results faint gray (darker than dim, so they stay distinguishable); tool commands cyan; warnings yellow; errors red; hints dim; JSON stdout never colored.
+- **JSONL mode (`--format jsonl` or `[output] format = "jsonl"`):** prints the same filtered model-generated messages, one compact JSON object per line, no wrapper, no `usage` (so `--metadata-output` is rejected). `tools = off` drops tool-call and tool-result objects together; `call_only` keeps its original meaning; assistant objects left empty after reasoning is stripped are omitted. `--thinking-output --tool-output all` emits the original context lines (the user message is input and never printed). Never colored, never streamed.
+- **Colors:** `auto` detects TTY/`NO_COLOR`/`TERM=dumb`; `always`/`never` override. Final answer default; reasoning dim; tool results faint gray (darker than dim, so they stay distinguishable); tool commands cyan; warnings yellow; errors red; hints dim; JSON/JSONL stdout never colored.
 - **Exit codes:** 0 success (including `--init`, `--version`, `--obfuscate-key`, previews, no pending input), 1 runtime error, 2 config/usage error, 3 positive `max_turns` reached, 4 provider HTTP non-2xx. Usage errors print the error line plus a single dim hint `Try 'gish --help' for usage.`; full help is printed only for `-h/--help`.
 - Details: [docs/en/cli.md](docs/en/cli.md) and [docs/en/json.md](docs/en/json.md).
 
@@ -280,7 +282,7 @@ For details, see the documentation in [docs/en/architecture.md](docs/en/architec
 | [docs/en/config.md](docs/en/config.md) | Config sources/layering, four tables, passthrough/headers/endpoint, template, `api_key` obfuscation |
 | [docs/en/context.md](docs/en/context.md) | Context JSONL format, repair rules, system hash |
 | [docs/en/shell.md](docs/en/shell.md) | Shell tool contract, timeouts, truncation, shell resolution, PowerShell 5.1 layer |
-| [docs/en/json.md](docs/en/json.md) | JSON output structure, filter rules, aggregate usage |
+| [docs/en/json.md](docs/en/json.md) | JSON/JSONL output structures, filter rules, aggregate usage |
 | [docs/en/architecture.md](docs/en/architecture.md) | Module responsibilities, dependency direction, data flow |
 | [docs/en/limitations.md](docs/en/limitations.md) | Interruption, security, feature boundaries, platform caveats |
 | [docs/en/testing.md](docs/en/testing.md) | Test layers, coverage, check commands |

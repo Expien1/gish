@@ -22,12 +22,12 @@ gish --help
 | `--init` | `-i` | Create context + config templates and exit (see [Initialization](#initialization---init)) |
 | `--obfuscate-key` | none | Obfuscate a plaintext `api_key` in its config file and exit without reading context or sending requests |
 | `--version` | `-v` | Print `gish <version>` and exit 0 |
-| `--format <text\|json>` | none | Output format: `text` (default) or `json`; overrides `[output] format` |
-| `--stream` | `-s` | Stream plain-text output incrementally; overrides `[output] stream` (conflicts with JSON output) |
+| `--format <text\|json\|jsonl>` | none | Output format: `text` (default), `json`, or `jsonl`; overrides `[output] format` |
+| `--stream` | `-s` | Stream plain-text output incrementally; overrides `[output] stream` (conflicts with `json`/`jsonl` output) |
 | `--no-stream` | none | Do not stream; print the result once at the end; overrides `[output] stream = true` |
 | `--thinking-output` | none | Include model `reasoning_content` in output; overrides `[output] thinking` |
 | `--no-thinking-output` | none | Do not include model `reasoning_content`; overrides `[output] thinking = true` |
-| `--metadata-output` | none | JSON only: include aggregate `usage`; overrides `[output] metadata`; exits 2 under plain text |
+| `--metadata-output` | none | JSON only: include aggregate `usage`; overrides `[output] metadata`; exits 2 under plain text and JSONL |
 | `--no-metadata-output` | none | Do not include aggregate `usage`; overrides `[output] metadata = true` |
 | `--tool-output <mode>` | none | Tool output: `off` (default) / `call_only` / `all`; overrides `[output] tools` |
 | `--print-request` | none | Print the request for the current context (endpoint, masked headers, pretty JSON body) and exit 0; read-only, no network |
@@ -53,10 +53,10 @@ Conflicts exit 2, create/modify no files, print the first error line, and add a 
 | `--init` | `--input`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run` | `-c`, `-f`, `--color`, positional prompt args, stdin |
 | `--obfuscate-key` | `--init`, `--version`, `--input`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, positional args, `--print-request`, `--dry-run` | `-c`, `-f`, `--color` |
 | `--version` | `--init`, `--obfuscate-key`, `--format`, `--stream`/`--no-stream`, `--print-request`, `--dry-run` (other run options are ignored) | `--color`, etc. (ignored) |
-| `--format <text\|json>` | `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; `--format json` with effective streaming (`--stream` or `[output] stream = true`) errors at run time (`streaming output cannot be combined with JSON output`) | any other run option (except `--stream` + json) |
-| `--stream` / `--no-stream` | each other; `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; effective JSON format (`--format json` or `[output] format = "json"` → `streaming output cannot be combined with JSON output`) | `-c`, `-f`, `--color`, `--tools`/`--no-tools`, `--tool-output`, `--thinking-output`/`--no-thinking-output`, input options (note `--metadata-output` needs JSON, so it errors with streaming under text output) |
+| `--format <text\|json\|jsonl>` | `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; `--format json`/`jsonl` with effective streaming (`--stream` or `[output] stream = true`) errors at run time (`streaming output cannot be combined with JSON output`) | any other run option (except `--stream` + `json`/`jsonl`) |
+| `--stream` / `--no-stream` | each other; `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; effective `json`/`jsonl` format (`--format json`/`jsonl` or `[output] format = "json"`/`"jsonl"` → `streaming output cannot be combined with JSON output`) | `-c`, `-f`, `--color`, `--tools`/`--no-tools`, `--tool-output`, `--thinking-output`/`--no-thinking-output`, input options (note `--metadata-output` needs `json`, so it errors with streaming under text/`jsonl` output) |
 | `--thinking-output` / `--no-thinking-output` | each other; `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run` | all other run options |
-| `--metadata-output` / `--no-metadata-output` | each other; `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; `--metadata-output` requires effective JSON output (`--format json` or `[output] format = "json"`), otherwise exits 2 | JSON output settings |
+| `--metadata-output` / `--no-metadata-output` | each other; `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; `--metadata-output` requires effective `json` output (`--format json` or `[output] format = "json"`), otherwise exits 2 | JSON output settings |
 | `--tool-output <mode>` | `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run` | all other run options |
 | `--tools` / `--no-tools` | each other; `--init`, `--obfuscate-key` | `--version` (ignored), previews, all run/output options |
 | `--print-request` | `--init`, `--version`, `--obfuscate-key`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--input`, positional `MESSAGE`, `--dry-run` | `-c`, `-f`, `--tools`/`--no-tools`, `--color` |
@@ -68,7 +68,7 @@ Argument-parse errors (unknown option, invalid value) follow the same pattern: f
 
 Sources: `--input <value>`, positional `MESSAGE...`, non-terminal stdin (empty stdin is not input)—choose exactly one; providing multiple exits 2. With `--init`, positional args and stdin resolve the system prompt (same rules; `--input` unavailable). Recognized input is wrapped as `{"role":"user","content":"..."}` and appended to the end of the context file (append, not replace) after `api_key` and `base_url`/`model` checks pass.
 
-When none of the three is provided: if the last JSONL line has `role:"user"`, it runs as pending input; otherwise a notice is printed to stderr and gish exits 0 (plain-text stdout empty; JSON output `{"messages":[]}`, with metadata `{"messages":[],"usage":null}`).
+When none of the three is provided: if the last JSONL line has `role:"user"`, it runs as pending input; otherwise a notice is printed to stderr and gish exits 0 (plain-text and JSONL stdout empty; JSON output `{"messages":[]}`, with metadata `{"messages":[],"usage":null}`).
 
 ## Initialization (`--init`)
 
@@ -83,10 +83,10 @@ Template contents: `[provider]` has only the three required fields, active and e
 
 ## Output and diagnostics
 
-- **stdout** outputs only user-selected content: the model's final answer by default (plain text); with `--tool-output`/`--thinking-output` it follows event order with commands/model-visible results/reasoning; `--format json` prints one JSON document at the end (see [json.md](json.md)); `--stream` prints plain-text deltas incrementally.
-- **stderr** carries all diagnostics: warnings, context repair notices, errors, status notices, hints; **even in JSON mode errors go only to stderr**, never polluting stdout.
-- Plain text is emitted in event order (tool calls/results/thinking); with `--stream`, content/reasoning arrives as SSE deltas (tool arguments are buffered until the stream ends; interrupted streams exit 1 without appending a partial message). JSON prints one object at the end (also when a positive `max_turns` is reached, with collected messages/usage) and is never streamed.
-- Plain text never outputs metadata; `--metadata-output` works only with JSON.
+- **stdout** outputs only user-selected content: the model's final answer by default (plain text); with `--tool-output`/`--thinking-output` it follows event order with commands/model-visible results/reasoning; `--format json` prints one JSON document at the end and `--format jsonl` prints one JSON object per line (see [json.md](json.md)); `--stream` prints plain-text deltas incrementally.
+- **stderr** carries all diagnostics: warnings, context repair notices, errors, status notices, hints; **even in JSON/JSONL mode errors go only to stderr**, never polluting stdout.
+- Plain text is emitted in event order (tool calls/results/thinking); with `--stream`, content/reasoning arrives as SSE deltas (tool arguments are buffered until the stream ends; interrupted streams exit 1 without appending a partial message). Structured output (`json`/`jsonl`) prints at the end (also when a positive `max_turns` is reached, with collected messages) and is never streamed; errors leave structured stdout empty.
+- Plain text and JSONL never output metadata; `--metadata-output` works only with `json`.
 - Colors (`color=auto` decides per stream TTY; redirected/piped streams have no color; `--color=always` forces, `--color=never` disables; JSON stdout never colored; argument-parse errors honor `--color`):
   - stdout by content type: final answer default color; reasoning dim; tool results faint gray (darker than dim, so reasoning and tool output stay distinguishable); tool calls (including raw arguments when parsing fails) cyan.
   - stderr by diagnostic severity (high to low):
@@ -103,7 +103,7 @@ Template contents: `[provider]` has only the three required fields, active and e
 |---|---|
 | 0 | Success: model returned final text, `--init`, `--obfuscate-key`, `--version`, `--help`, `--print-request`, `--dry-run`, or no pending input |
 | 1 | Runtime error: I/O, context parsing/repair errors when repair disabled, provider parse/transport failure, stream interruption |
-| 2 | Config/usage error: missing `api_key`/`base_url`/`model`, missing/invalid config, context file missing, multiple input sources, option conflicts, `--init` target exists or multiple prompt sources, `--metadata-output` with plain text, JSON+streaming, invalid/undecryptable obfuscated key, `--print-request` on a context needing repair, etc. |
+| 2 | Config/usage error: missing `api_key`/`base_url`/`model`, missing/invalid config, context file missing, multiple input sources, option conflicts, `--init` target exists or multiple prompt sources, `--metadata-output` without `json` output, structured output+streaming, invalid/undecryptable obfuscated key, `--print-request` on a context needing repair, etc. |
 | 3 | Configured positive `[runtime] max_turns` reached without a plain-text answer (unlimited by default, never triggered) |
 | 4 | Provider returned HTTP non-2xx |
 

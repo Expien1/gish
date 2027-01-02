@@ -12,7 +12,7 @@ This document defines requirements and design constraints; topic documents are t
 | Config lookup/layering/fields/passthrough/template/api_key obfuscation | [config.md](config.md) |
 | Context JSONL format, repair rules, system hash mechanism | [context.md](context.md) |
 | Shell tool contract, timeout, truncation, shell resolution | [shell.md](shell.md) |
-| JSON output schema and filter rules | [json.md](json.md) |
+| JSON/JSONL output schemas and filter rules | [json.md](json.md) |
 | Module responsibilities, dependency direction, data flow | [architecture.md](architecture.md) |
 | Test layers and check commands | [testing.md](testing.md) |
 | Design references and tradeoff rationale | [design-notes.md](design-notes.md) |
@@ -91,7 +91,7 @@ Requirement constraints:
 - a run accepts only one input source; `stdout` outputs only user-selected content; all diagnostics go only to `stderr`;
 - exit codes: 0=success (including previews/actions/no pending input), 1=runtime error (including stream interruption), 2=config/usage error, 3=`max_turns` reached, 4=provider HTTP non-2xx;
 - usage errors print the first error line plus a single dim `Try 'gish --help' for usage.` hint (never the full help); `--init` notices end with `(see \`gish --help\`)`; full help only for `-h/--help`;
-- CLI output/tool options are tri-state and override config in both directions: `--format <text|json>`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output <off|call_only|all>`, `--tools`/`--no-tools`; contradictory pairs are usage errors; streaming (`-s/--stream` or `[output] stream = true`) is plain-text only and conflicts with JSON output (`--format json` or `[output] format = "json"`); `--metadata-output` requires effective JSON output;
+- CLI output/tool options are tri-state and override config in both directions: `--format <text|json|jsonl>`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output <off|call_only|all>`, `--tools`/`--no-tools`; contradictory pairs are usage errors; streaming (`-s/--stream` or `[output] stream = true`) is plain-text only and conflicts with structured JSON/JSONL output (`--format json`/`jsonl` or `[output] format = "json"`/`"jsonl"`); `--metadata-output` requires effective `json` output;
 - `--print-request` previews the current context without input/repair writes; `--dry-run` includes pending input and applies repair in memory only; both are side-effect free and share the real request builder.
 
 ## 6. Configuration
@@ -143,7 +143,7 @@ Loop implementation and data flow are in [architecture.md](architecture.md); req
 - Streaming turns call `provider.chat_stream` and forward `Content`/`Reasoning` deltas to `RunOutput` (which manages styles, flushing, newline and streamed-content tracking); non-streaming turns call `provider.chat`; both produce the same `ChatResponse` shape for the rest of the loop.
 - Plain-text replies append an assistant line and finish; non-empty tool_calls executes only the first, appends assistant(tool_calls) + tool line, and continues.
 - Tools disabled (`enable_tools=false` or `-nt`): requests omit tools and the loop ends after one turn; if the server still returns `tool_calls`, warn on stderr and ignore; if context contains old tool messages, warn at startup (file untouched).
-- Reaching a positive `max_turns` limit stops requesting; existing context is kept, stderr prints a last-tool-result summary and warning, exit 3 (JSON mode outputs collected messages/usage).
+- Reaching a positive `max_turns` limit stops requesting; existing context is kept, stderr prints a last-tool-result summary and warning, exit 3 (JSON/JSONL modes output collected messages; JSON also outputs usage with metadata).
 - At run end, reload line 1 and compare its hash; changes only warn (see [11](#11-system-integrity-check)).
 
 ## 11. System Integrity Check

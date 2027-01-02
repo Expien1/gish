@@ -5,6 +5,25 @@ notes live in the git history and on the GitHub Releases page. Before tagging
 `vX.Y.Z`, replace this file with the `## [X.Y.Z]` section for that release; the
 release workflow extracts the section matching the tag and fails if it is missing.
 
+## [Unreleased]
+
+### Added
+
+- **JSONL output**: `--format jsonl` (or `[output] format = "jsonl"`) prints the same
+  filtered model-generated message set as `--format json`, one compact JSON object
+  per line, with no wrapper and no `usage` (`--metadata-output` is rejected, like
+  plain text). The user message is input and is never printed. `tools = "off"` drops
+  assistant `tool_calls` objects together with their `tool` responses (pairing
+  preserved); `tools = "call_only"` keeps its original meaning (calls without
+  responses, not guaranteed to be a valid standalone context); `tools = "all"` keeps
+  both; with `thinking` off, `reasoning_content` is stripped and an assistant object
+  left empty (no tool_calls, empty/null content, no provider extra fields) is
+  omitted entirely (`tool` objects are never dropped). `--thinking-output` with
+  `--tool-output all` prints lines byte-identical to the model-generated lines
+  appended to the context file. Structured output conflicts with `--stream`, never
+  colors stdout, and leaves stdout empty on errors and on no pending input. Output
+  format only selects stdout serialization; context write-back is unaffected.
+
 ## [0.2.0] - 2027-01-01
 
 ### Added

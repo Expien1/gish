@@ -83,7 +83,7 @@ loop::run
   │    └─ tool_calls: take the first -> shell::run -> append tool line -> next turn
   └─ at the end, reload first line and compare hash; warn on stderr on mismatch
   ▼
-main: stdout outputs only user-selected content (JSON object, or final text unless already streamed);
+main: stdout outputs only user-selected content (JSON object, JSONL lines, or final text unless already streamed);
       stderr outputs all diagnostics; map outcome to exit code (see [cli.md](cli.md#exit-codes))
 ```
 
