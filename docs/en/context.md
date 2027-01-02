@@ -31,6 +31,10 @@ Unknown fields returned by the provider (for example Doubao `encrypted_content` 
 - Appending adds a trailing newline if the file lacks one, writes a compact JSON line, then `sync_all`.
 - The tool schema is hard-coded in [tools.rs](../../src/tools.rs) and never stored in JSONL; editing the context cannot widen the model's capabilities.
 
+## Write-back
+
+By default every run writes: the input user message, generated assistant/tool messages, and `[repair]` fixes (when triggered). `[runtime] save_context = false` (CLI `--no-save`) keeps all of that in memory: the file is read once as a snapshot, repaired in memory, and never written (config-side write-backs such as api_key obfuscation and the shell path are unaffected). In-memory mode does not re-read the file between turns, so shell edits to the context file during the run are invisible to later turns. Output format never changes write-back behavior.
+
 ## Context auto-repair (delete first)
 
 On load (at run start and on every loop reload), gish by default deletes only **definitely unusable** content and atomically writes back the repaired file (untouched lines keep their original text and formatting), reporting each deletion on stderr. Problems not fixable by deletion fail directly; no speculative deletions.

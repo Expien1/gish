@@ -34,24 +34,26 @@ gish --help
 | `--dry-run` | none | Print the first request of a simulated run (including this run's input) and exit 0; no writes, no network |
 | `--tools` | none | Enable shell tool calls; overrides `[runtime] enable_tools = false` |
 | `--no-tools` | `-nt` | Disable shell tool calls (plain-text chat): omit `tools`/`tool_choice`, no commands run, loop ends after one turn |
+| `--save` | none | Write this run's messages and repairs to the context file (default); overrides `[runtime] save_context = false` |
+| `--no-save` | none | Do not write this run's messages or repairs to the context file (in-memory snapshot only); overrides `[runtime] save_context = true` |
 | `--color <mode>` | none | Terminal color: `auto` (default, per-stream TTY/`NO_COLOR`/`TERM`), `always`, `never`; JSON stdout never colored |
 | `--help` | `-h` | Print the full help and exit 0 |
 | `MESSAGE...` | — | Positional input, same semantics as `--input`; with `--init` it is the system prompt (text or existing file path) |
 
-Short options exist only for common flags: `-c`, `-f`, `-s`, `-i`, `-nt`, `-v`, `-h` (`-nt` is mapped to `--no-tools` before parsing); `--format`, `--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`, `--input`, `--obfuscate-key`, `--print-request`, `--dry-run` and `--color` have no short form. `--help` groups options by user intent: Conversation (`MESSAGE...`, `-c`, `--input`, `--tools`/`--no-tools`), Setup (`-f`, `-i`, `--obfuscate-key`), Output (`--format`, `-s`/`--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--color`), Preview (`--print-request`, `--dry-run`), Info (`-v`, `-h`).
+Short options exist only for common flags: `-c`, `-f`, `-s`, `-i`, `-nt`, `-v`, `-h` (`-nt` is mapped to `--no-tools` before parsing); `--format`, `--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`, `--save`/`--no-save`, `--input`, `--obfuscate-key`, `--print-request`, `--dry-run` and `--color` have no short form. `--help` groups options by user intent: Conversation (`MESSAGE...`, `-c`, `--input`, `--tools`/`--no-tools`, `--save`/`--no-save`), Setup (`-f`, `-i`, `--obfuscate-key`), Output (`--format`, `-s`/`--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--color`), Preview (`--print-request`, `--dry-run`), Info (`-v`, `-h`).
 
 `--input "hi"` equals `"hi"`; a positional argument that is an existing file path is read as a file. Options may appear before or after MESSAGE; use `--` to end option parsing when a message starts with `-`.
 
 ## Conflicts and overrides
 
-**Override semantics:** each output/tool option is tri-state on the command line. If a CLI flag is given, it overrides the config value in **both directions** (`--no-stream` turns off `[output] stream = true`, `--format text` turns off `[output] format = "json"`, `--tools` turns on `[runtime] enable_tools = false`); if neither side is given, the config value applies. Giving both sides of a pair (`--stream --no-stream`, `--thinking-output --no-thinking-output`, `--metadata-output --no-metadata-output`, `--tools --no-tools`) is a usage error.
+**Override semantics:** each output/tool option is tri-state on the command line. If a CLI flag is given, it overrides the config value in **both directions** (`--no-stream` turns off `[output] stream = true`, `--format text` turns off `[output] format = "json"`, `--tools` turns on `[runtime] enable_tools = false`, `--no-save` turns off `[runtime] save_context = true`); if neither side is given, the config value applies. Giving both sides of a pair (`--stream --no-stream`, `--thinking-output --no-thinking-output`, `--metadata-output --no-metadata-output`, `--tools --no-tools`, `--save --no-save`) is a usage error.
 
 Conflicts exit 2, create/modify no files, print the first error line, and add a single dim hint `Try 'gish --help' for usage.` on stderr.
 
 | Option | Cannot be combined with | Allowed with |
 |---|---|---|
-| `--init` | `--input`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run` | `-c`, `-f`, `--color`, positional prompt args, stdin |
-| `--obfuscate-key` | `--init`, `--version`, `--input`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, positional args, `--print-request`, `--dry-run` | `-c`, `-f`, `--color` |
+| `--init` | `--input`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, `--save`/`--no-save`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run` | `-c`, `-f`, `--color`, positional prompt args, stdin |
+| `--obfuscate-key` | `--init`, `--version`, `--input`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, `--save`/`--no-save`, positional args, `--print-request`, `--dry-run` | `-c`, `-f`, `--color` |
 | `--version` | `--init`, `--obfuscate-key`, `--format`, `--stream`/`--no-stream`, `--print-request`, `--dry-run` (other run options are ignored) | `--color`, etc. (ignored) |
 | `--format <text\|json\|jsonl>` | `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; `--format json`/`jsonl` with effective streaming (`--stream` or `[output] stream = true`) errors at run time (`streaming output cannot be combined with JSON output`) | any other run option (except `--stream` + `json`/`jsonl`) |
 | `--stream` / `--no-stream` | each other; `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; effective `json`/`jsonl` format (`--format json`/`jsonl` or `[output] format = "json"`/`"jsonl"` → `streaming output cannot be combined with JSON output`) | `-c`, `-f`, `--color`, `--tools`/`--no-tools`, `--tool-output`, `--thinking-output`/`--no-thinking-output`, input options (note `--metadata-output` needs `json`, so it errors with streaming under text/`jsonl` output) |
@@ -59,6 +61,7 @@ Conflicts exit 2, create/modify no files, print the first error line, and add a 
 | `--metadata-output` / `--no-metadata-output` | each other; `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; `--metadata-output` requires effective `json` output (`--format json` or `[output] format = "json"`), otherwise exits 2 | JSON output settings |
 | `--tool-output <mode>` | `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run` | all other run options |
 | `--tools` / `--no-tools` | each other; `--init`, `--obfuscate-key` | `--version` (ignored), previews, all run/output options |
+| `--save` / `--no-save` | each other; `--init`, `--obfuscate-key` | `--version` (ignored), previews (no effect—they never write), all run/output options |
 | `--print-request` | `--init`, `--version`, `--obfuscate-key`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--input`, positional `MESSAGE`, `--dry-run` | `-c`, `-f`, `--tools`/`--no-tools`, `--color` |
 | `--dry-run` | `--init`, `--version`, `--obfuscate-key`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--print-request` | `-c`, `-f`, `--tools`/`--no-tools`, `--color`, `--input`/positional/stdin |
 
@@ -66,7 +69,7 @@ Argument-parse errors (unknown option, invalid value) follow the same pattern: f
 
 ## Input handling
 
-Sources: `--input <value>`, positional `MESSAGE...`, non-terminal stdin (empty stdin is not input)—choose exactly one; providing multiple exits 2. With `--init`, positional args and stdin resolve the system prompt (same rules; `--input` unavailable). Recognized input is wrapped as `{"role":"user","content":"..."}` and appended to the end of the context file (append, not replace) after `api_key` and `base_url`/`model` checks pass.
+Sources: `--input <value>`, positional `MESSAGE...`, non-terminal stdin (empty stdin is not input)—choose exactly one; providing multiple exits 2. With `--init`, positional args and stdin resolve the system prompt (same rules; `--input` unavailable). Recognized input is wrapped as `{"role":"user","content":"..."}` and appended to the end of the context file (append, not replace) after `api_key` and `base_url`/`model` checks pass; with `--no-save` / `[runtime] save_context = false` it is kept in memory only and the file is not written at all (no repairs either).
 
 When none of the three is provided: if the last JSONL line has `role:"user"`, it runs as pending input; otherwise a notice is printed to stderr and gish exits 0 (plain-text and JSONL stdout empty; JSON output `{"messages":[]}`, with metadata `{"messages":[],"usage":null}`).
 

@@ -20,7 +20,7 @@ src/
     write.rs               Line-preserving write-back of shell/api_key
     paths.rs               Project/user config discovery
     tests.rs               Config unit tests
-  context.rs               JSONL parsing/appending/init, auto-repair (read-only and write-back modes), system hash
+  context.rs               JSONL parsing/appending/init, ContextStore (disk or in-memory snapshot), auto-repair (read-only and write-back modes), system hash
   secret.rs                machine-bound api_key obfuscation/decryption (only std/sha2/base64/machine-uid)
   shell.rs                 shell resolution, command execution, timeout process-tree kill, output truncation,
                            model-visible shell description, ShellOutput
@@ -89,7 +89,7 @@ main: stdout outputs only user-selected content (JSON object, JSONL lines, or fi
 
 ## Structural conventions
 
-- Reload JSONL from disk every turn (no in-memory message cache); repair rules in [context.md](context.md#context-auto-repair-delete-first).
+- Reload JSONL every turn (from disk, or from an in-memory snapshot when `[runtime] save_context = false`; no cross-run cache); repair rules in [context.md](context.md#context-auto-repair-delete-first).
 - `shell.rs` depends only on the standard library; timeout/truncation/process-tree logic is independently testable.
 - `tools.rs` owns the hard-coded `shell` tool schema/argument parsing; `provider/` only handles transport.
 - Request assembly is pure and single-sourced: `build_request_body` (passthrough → gish-owned) and `OpenAiCompat::prepare` (endpoint + ordered headers + body) are shared by the real send path and both preview modes, so previews cannot drift from what is sent.

@@ -23,7 +23,7 @@ Missing config files are ignored silently. Unknown sections, unknown keys in `[r
 | `[provider] headers` | Merged per header name; higher layer overrides the same name, other headers inherit | No |
 | `[provider]` passthrough keys (`thinking`, `reasoning_effort`, `max_tokens`, `temperature`, …) | Merged per top-level key; a higher layer **replaces the whole value** (shallow: nested objects are not deep-merged) | No |
 | `[runtime] shell` | Higher layer overrides when non-empty | No (empty string keeps the inherited value) |
-| Booleans (`obfuscate_api_key`, `enable_tools`, `metadata`, `thinking`, `stream`, `invalid_lines`, `tool_pairing`) | Higher layer overrides | Yes: `false` is a real value and overrides a lower `true` |
+| Booleans (`obfuscate_api_key`, `enable_tools`, `save_context`, `metadata`, `thinking`, `stream`, `invalid_lines`, `tool_pairing`) | Higher layer overrides | Yes: `false` is a real value and overrides a lower `true` |
 | `[runtime] max_turns` | Higher layer overrides | Yes: `0` is a real value meaning unlimited and overrides a lower positive limit |
 | `[output]` enums (`format`, `tools`, `color`) | Higher layer overrides | n/a |
 
@@ -32,7 +32,7 @@ Example: user config sets `base_url` and `model`; project `gish.toml` only sets 
 CLI overrides (applied after config layering, run only):
 
 - CLI values are **tri-state overrides**: when given they override the config value in both directions; when omitted the config value applies. `--format <text|json|jsonl>` overrides `format`; `--tool-output <MODE>` overrides `tools`; `--color <MODE>` overrides `color`;
-- `--stream`/`--no-stream` overrides `stream`; `--thinking-output`/`--no-thinking-output` overrides `thinking`; `--metadata-output`/`--no-metadata-output` overrides `metadata`; `--tools`/`--no-tools` overrides `enable_tools`. Contradictory pairs on the CLI are usage errors;
+- `--stream`/`--no-stream` overrides `stream`; `--thinking-output`/`--no-thinking-output` overrides `thinking`; `--metadata-output`/`--no-metadata-output` overrides `metadata`; `--tools`/`--no-tools` overrides `enable_tools`; `--save`/`--no-save` overrides `save_context`. Contradictory pairs on the CLI are usage errors;
 - effective structured format (`json`/`jsonl`) combined with effective `stream = true` is rejected (`streaming output cannot be combined with JSON output`), covering `--format json`/`jsonl` with `[output] stream = true` and `--stream` with `[output] format = "json"`/`"jsonl"`; `--metadata-output` requires effective `json` output.
 
 Write-back targets:
@@ -67,6 +67,7 @@ shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # opti
 max_turns = 0                 # max model request turns per run; 0 = unlimited (default), positive = hard limit
 obfuscate_api_key = true      # true (default) obfuscates a plaintext api_key and writes it back
 enable_tools = true           # false omits tools and runs no tools (plain-text chat)
+save_context = true           # false = do not write this run's messages or repairs to the context file
 
 # Output policy
 [output]
@@ -90,6 +91,7 @@ tool_pairing = true           # drop unpaired tool / tool_calls messages and wri
 - `shell`: absolute/relative path or PATH name (supports `bash`/`zsh`/`sh`/`dash`/`ksh`/`fish`/`ash`, `pwsh`, `powershell.exe`, `cmd.exe`); unknown/missing exits 2 before startup. Detection and execution rules live in [shell.md](shell.md); write-back destination is in "Sources and layering" above.
 - `max_turns`: `0` (or omitted) = unlimited turns (default); positive integer = maximum model requests per run (including the final answer turn). Reaching the limit exits 3.
 - `enable_tools`: default `true`. When `false`, requests omit `tools`/`tool_choice`, the model only replies in plain text, and the agent loop ends after one turn; CLI `--tools` / `-nt/--no-tools` overrides it in either direction for one run.
+- `save_context`: default `true` (CLI: `--save`/`--no-save`). When `false`, the run loads the context file once into memory and never writes it: the user input, assistant/tool appends, and `[repair]` fixes all stay in memory. Config-side write-backs (api_key obfuscation, auto-detected shell path) still happen. Output format is independent of this switch. Because the file is not re-read between turns in this mode, edits the model makes to the context file through shell during the run are not seen by later turns; system-hash checks pass trivially. `--print-request`/`--dry-run` never write anyway, so the flag has no effect there.
 - `obfuscate_api_key`: default `true`. When `true`, a plaintext `api_key` is obfuscated before the request and written back to the config file that supplies the key; an already-obfuscated key is always decrypted for use regardless of the switch. When `false`, no automatic write-back. See "api_key obfuscation" below.
 - `format`: `text`, `json`, or `jsonl`; CLI `--format <text|json|jsonl>` overrides it in either direction. Output format only changes how stdout is serialized; it never affects context write-back.
 - `metadata`: `json` only; if effective output is `text` or `jsonl` and metadata is enabled (config or `--metadata-output`), gish errors before startup (exit 2).
@@ -125,7 +127,7 @@ OpenAI-compatible providers still differ in base URL paths, model names, thinkin
 
 `gish --init` generates a template when config does not exist (existing file is not overwritten and a stderr notice is printed; `-f` chooses the path):
 
-- `[runtime]`, `[output]`, `[repair]` explicitly list all gish defaults with trailing explanations (`shell` = detected absolute path, `max_turns=0`, `obfuscate_api_key=true`, `enable_tools=true`, `format="text"`, `metadata=false`, `tools="off"`, `thinking=false`, `stream=false`, `color="auto"`, `invalid_lines=true`, `tool_pairing=true`);
+- `[runtime]`, `[output]`, `[repair]` explicitly list all gish defaults with trailing explanations (`shell` = detected absolute path, `max_turns=0`, `obfuscate_api_key=true`, `enable_tools=true`, `save_context=true`, `format="text"`, `metadata=false`, `tools="off"`, `thinking=false`, `stream=false`, `color="auto"`, `invalid_lines=true`, `tool_pairing=true`);
 - `[provider]` has only the three required fields as active, empty values (`api_key = ""`, `base_url = ""`, `model = ""`); fill them in before running (empty counts as not configured, so the template parses but a run exits 2 until `base_url`/`model` are set);
 - provider-specific optional fields are not in the `--init` template; use the vendor fragments in `templates/providers/` (copy the `[provider]` block into `gish.toml`, or run `gish -f templates/providers/<vendor>.toml`).
 

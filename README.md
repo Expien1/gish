@@ -82,6 +82,7 @@ shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"  # auto
 max_turns = 0                 # 0 = unlimited (default), positive = hard limit
 obfuscate_api_key = true      # obfuscate a plaintext api_key and write it back on first run
 enable_tools = true           # false = pure text chat (no shell tool)
+save_context = true           # false = do not write this run's messages or repairs to the context file
 
 [output]
 format = "text"               # text | json | jsonl
@@ -96,7 +97,7 @@ invalid_lines = true          # delete malformed JSON lines after line 1 and wri
 tool_pairing = true           # drop unpaired tool / tool_calls messages and write back
 ```
 
-- **CLI overrides:** every output/tool flag is tri-state and overrides config in both directions: `--format <text|json|jsonl>`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output <off|call_only|all>`, `--tools`/`--no-tools`, `--color <mode>`; contradictory pairs (e.g. `--stream --no-stream`) are usage errors.
+- **CLI overrides:** every output/tool flag is tri-state and overrides config in both directions: `--format <text|json|jsonl>`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output <off|call_only|all>`, `--tools`/`--no-tools`, `--save`/`--no-save`, `--color <mode>`; contradictory pairs (e.g. `--stream --no-stream`) are usage errors.
 - **Layering:** built-in defaults (runtime/output/repair only; no vendor defaults for `base_url`/`model`) → user config (`$XDG_CONFIG_HOME/gish/config.toml` or `~/.config/gish/config.toml`) → nearest project `gish.toml` (walking up to the git root). Each key inherits and overrides independently; an empty string means "unset" and keeps the lower value; `false` and `max_turns = 0` are real overrides; `headers` merge per name and passthrough keys replace whole values (shallow); there is no delete syntax. `-f/--config <path>` uses only built-in defaults + that file.
 - **API key:** read only from config—no environment variables, no `--api-key`, never written to stdout/JSONL/logs. A plaintext key is obfuscated on first run with the machine id plus a timestamp and written back to the file that supplied it; `gish --obfuscate-key` does it on demand. It is obfuscation, not encryption: moving to another machine requires re-entering the plaintext key.
 - **Defaults:** `[runtime]`, `[output]`, `[repair]` defaults are listed explicitly by `gish --init`; `base_url` (unless `endpoint` is set) and `model` are required and missing values exit 2 before any request.
@@ -162,6 +163,7 @@ The context is a single JSONL file (default `gish.jsonl`); each line is an [Open
 - `reasoning_content` must be saved and replayed verbatim (required by thinking models with tools); unknown provider fields on messages, tool calls, and functions are preserved and replayed too.
 - Auto-repair (`[repair]`, both on by default): malformed JSON lines after line 1, orphan `tool` messages, and unpaired `tool_call`s are deleted, written back atomically, and reported one by one on stderr. With the corresponding switch off, gish reports errors with line numbers and does not modify the file.
 - If the model edits line 1 through shell during a run, gish warns on stderr at the end; it never blocks or restores. See [docs/en/context.md](docs/en/context.md) for format details and repair rules.
+- `--no-save` (or `[runtime] save_context = false`) runs against an in-memory snapshot: the context file is read once and never written (no user/model appends, no repair write-back). Output format never affects write-back.
 
 ### Shell tool
 
@@ -189,6 +191,7 @@ gish -s --thinking-output "task"            # stream deltas as they arrive
 gish --format json --metadata-output "task" # one JSON object at the end, with aggregate usage
 gish --format json --metadata-output "task" | jq .usage  # extract usage (jq: https://jqlang.org/)
 gish --format jsonl --tool-output all "task" # one JSON object per line (context-style messages)
+gish --no-save --format jsonl --tool-output all --thinking-output "task" # dry run with the real model: print the context delta, write nothing
 ```
 
 - **stdout / stderr:** stdout carries only the requested output; errors, warnings, notices, and repair messages go to stderr (even in JSON/JSONL mode).
@@ -270,7 +273,7 @@ For details, see the documentation in [docs/en/architecture.md](docs/en/architec
 - The full context history is sent to the configured API; do not put sensitive data in it. `gish.toml` contains your key—keep it out of git and restrict its permissions.
 - `api_key` obfuscation is not encryption: it is recoverable on the same machine, and moving machines/reinstalling means re-entering the plaintext key.
 - Only the OpenAI Chat Completions wire shape is supported (no Anthropic Messages / Gemini native / Responses API). Vendor differences are handled by configuration passthrough and headers; only DeepSeek is tested—verify other providers against their docs and `templates/providers/`.
-- Streaming is plain-text only and JSON is never streamed; there are no parallel tool calls (only the first `tool_calls` entry runs), no automatic context compaction, no session database, and no TUI.
+- Streaming is plain-text only and JSON/JSONL are never streamed; there are no parallel tool calls (only the first `tool_calls` entry runs), no automatic context compaction, no session database, and no TUI.
 - Ctrl+C has no custom handling: the process dies with the OS signal exit; on Unix a running shell command keeps running in its own process group; an interrupted stream may leave partial text on stdout (but never a partial context message). See [docs/en/limitations.md](docs/en/limitations.md) for the full list.
 
 ## Documentation index

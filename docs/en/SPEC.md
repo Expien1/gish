@@ -91,7 +91,7 @@ Requirement constraints:
 - a run accepts only one input source; `stdout` outputs only user-selected content; all diagnostics go only to `stderr`;
 - exit codes: 0=success (including previews/actions/no pending input), 1=runtime error (including stream interruption), 2=config/usage error, 3=`max_turns` reached, 4=provider HTTP non-2xx;
 - usage errors print the first error line plus a single dim `Try 'gish --help' for usage.` hint (never the full help); `--init` notices end with `(see \`gish --help\`)`; full help only for `-h/--help`;
-- CLI output/tool options are tri-state and override config in both directions: `--format <text|json|jsonl>`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output <off|call_only|all>`, `--tools`/`--no-tools`; contradictory pairs are usage errors; streaming (`-s/--stream` or `[output] stream = true`) is plain-text only and conflicts with structured JSON/JSONL output (`--format json`/`jsonl` or `[output] format = "json"`/`"jsonl"`); `--metadata-output` requires effective `json` output;
+- CLI output/tool options are tri-state and override config in both directions: `--format <text|json|jsonl>`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output <off|call_only|all>`, `--tools`/`--no-tools`, `--save`/`--no-save`; contradictory pairs are usage errors; streaming (`-s/--stream` or `[output] stream = true`) is plain-text only and conflicts with structured JSON/JSONL output (`--format json`/`jsonl` or `[output] format = "json"`/`"jsonl"`); `--metadata-output` requires effective `json` output;
 - `--print-request` previews the current context without input/repair writes; `--dry-run` includes pending input and applies repair in memory only; both are side-effect free and share the real request builder.
 
 ## 6. Configuration
@@ -103,7 +103,7 @@ Requirement constraints:
 - `--config <path>` uses built-in defaults + that file only; otherwise layers are built-in defaults → user config → nearest project `gish.toml`; keys inherit and override independently (empty strings mean "unset"; booleans/`max_turns=0` override; maps merge per key with shallow replacement; no deletion syntax); unknown sections or unknown keys in `[runtime]`/`[output]`/`[repair]` or invalid values exit 2 (unknown `[provider]` keys are passthrough);
 - no built-in vendor defaults: `base_url` (unless `endpoint` is set) and `model` are required when a run would send a request; `reasoning_effort`, `max_tokens`, `thinking`, etc. are ordinary passthrough keys with no gish-side validation; `endpoint` overrides `base_url` and `base_url` query strings are preserved;
 - API key is read only from config (no env vars, no `--api-key`, never written to JSONL/stdout/logs); plaintext keys are obfuscated and written back to the supplying config file per `[runtime] obfuscate_api_key`; missing key exits 2 without sending a request (no pending input does not require a key);
-- `max_turns` defaults to 0 (unlimited); `enable_tools = false` omits `tools`/`tool_choice` and degrades to plain-text chat; `stream = false` by default; CLI flags override config per key in either direction (unset = inherit); `--format` overrides `format`, `--tool-output` overrides `tools`, `--color` overrides `color`;
+- `max_turns` defaults to 0 (unlimited); `enable_tools = false` omits `tools`/`tool_choice` and degrades to plain-text chat; `save_context` defaults to true (`false` keeps the run in memory and writes no context changes); `stream = false` by default; CLI flags override config per key in either direction (unset = inherit); `--format` overrides `format`, `--tool-output` overrides `tools`, `--color` overrides `color`;
 - `[repair] invalid_lines` / `tool_pairing` both default to `true`; when disabled, loading errors with exit 1 and leaves the file untouched;
 - config parser supports only the documented one-line TOML subset (no TOML crate); unsupported syntax errors with line numbers.
 
@@ -138,7 +138,7 @@ Streaming is synchronous (blocking body reader on `ureq`, no async runtime) and 
 
 Loop implementation and data flow are in [architecture.md](architecture.md); required behavior:
 
-- **Reload JSONL from disk every turn** as `messages`, ensuring the `reasoning_content`/`tool_calls`/`extra` round-trip runs for real each turn and stays in sync with manual edits.
+- **Reload JSONL every turn** as `messages` (from disk, or from an in-memory snapshot under `save_context = false`), ensuring the `reasoning_content`/`tool_calls`/`extra` round-trip runs for real each turn and stays in sync with manual edits.
 - Appending uses `OpenOptions::append + sync_all` (avoids Windows rename locking); assistant/tool lines follow [context.md](context.md) format.
 - Streaming turns call `provider.chat_stream` and forward `Content`/`Reasoning` deltas to `RunOutput` (which manages styles, flushing, newline and streamed-content tracking); non-streaming turns call `provider.chat`; both produce the same `ChatResponse` shape for the rest of the loop.
 - Plain-text replies append an assistant line and finish; non-empty tool_calls executes only the first, appends assistant(tool_calls) + tool line, and continues.

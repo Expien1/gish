@@ -53,13 +53,14 @@ gish --help
 | `--print-request` | none | Print the request gish would send for the current context and exit; read-only, no network |
 | `--dry-run` | none | Simulate the first request **including this run's input** and print it; no writes, no network |
 | `--tools` / `--no-tools` | `-nt` | Enable / disable the shell tool, degrading to plain-text chat; overrides `[runtime] enable_tools` |
+| `--save` / `--no-save` | none | Write / do not write this run's messages and repairs to the context file (overrides `[runtime] save_context`); `--no-save` keeps everything in memory |
 | `--color <mode>` | none | `auto` (default) / `always` / `never` |
 | `--help` | `-h` | Print the full help and exit |
 | `MESSAGE...` | — | Positional input, same as `--input`; with `--init`, system prompt text or file |
 
 Options may appear before or after the message; use `--` to end option parsing when the message starts with `-`.
 
-`--help` groups options by user intent: Conversation (`MESSAGE...`, `-c`, `--input`, `--tools`/`--no-tools`), Setup (`-f`, `-i`, `--obfuscate-key`), Output (`--format`, `-s`/`--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--color`), Preview (`--print-request`, `--dry-run`), Info (`-v`, `-h`).
+`--help` groups options by user intent: Conversation (`MESSAGE...`, `-c`, `--input`, `--tools`/`--no-tools`, `--save`/`--no-save`), Setup (`-f`, `-i`, `--obfuscate-key`), Output (`--format`, `-s`/`--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--color`), Preview (`--print-request`, `--dry-run`), Info (`-v`, `-h`).
 
 ### 3.2 Conflict rules and error output
 
@@ -68,13 +69,14 @@ Conflicting combinations exit 2 without creating/modifying files, print the firs
 Each output/tool option is a **tri-state CLI override**: when specified it overrides the config value in both directions; when omitted the config value applies.
 
 - **Contradictory pairs** (`--stream --no-stream`, `--thinking-output --no-thinking-output`, `--metadata-output --no-metadata-output`, `--tools --no-tools`) are usage errors.
-- **`--init`** cannot be combined with `--input`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; `-c`, `-f`, `--color`, positional prompt args, and stdin are allowed.
-- **`--obfuscate-key`** cannot be combined with `--init`, `--version`, `--input`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, positional args, `--print-request`, `--dry-run`; `-c`, `-f`, `--color` are allowed.
+- **`--init`** cannot be combined with `--input`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, `--save`/`--no-save`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; `-c`, `-f`, `--color`, positional prompt args, and stdin are allowed.
+- **`--obfuscate-key`** cannot be combined with `--init`, `--version`, `--input`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, `--save`/`--no-save`, positional args, `--print-request`, `--dry-run`; `-c`, `-f`, `--color` are allowed.
 - **`--version`** cannot be combined with `--init`, `--obfuscate-key`, `--format`, `--stream`/`--no-stream`, `--print-request`, `--dry-run`; other run options are ignored since version prints and exits.
 - **`--format`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`; effective structured output (`json`/`jsonl`) plus effective streaming (`--stream` or `[output] stream = true`) is rejected at run time (`gish: streaming output cannot be combined with JSON output`).
 - **`--stream`/`--no-stream`** conflict with `--init`, `--version`, `--obfuscate-key`, `--print-request`, `--dry-run`, and with effective structured output (`--format json`/`jsonl` or `[output] format = "json"`/`"jsonl"`). `--tool-output`, `--thinking-output`/`--no-thinking-output`, `--tools`/`--no-tools`, `-c`, `-f`, `--color`, and input sources are allowed.
 - **`--print-request`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--input`, positional `MESSAGE`, `--dry-run`; `-c`, `-f`, `--tools`/`--no-tools`, `--color` are allowed.
 - **`--dry-run`** cannot be combined with `--init`, `--version`, `--obfuscate-key`, `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--print-request`; `-c`, `-f`, `--tools`/`--no-tools`, `--color`, and input sources (`--input`/positional/stdin) are allowed.
+- **`--save` / `--no-save`** override `[runtime] save_context` (`--no-save` = run without writing the context file; output format is unaffected); they conflict with each other, `--init`, and `--obfuscate-key`, and are no-ops with previews (`--print-request`/`--dry-run` never write).
 - **`--metadata-output`** requires effective `json` output (`--format json` or `[output] format = "json"`); plain-text and JSONL output exit 2 (`--metadata-output requires JSON output (--format json or [output] format = "json")`).
 - Argument-parse errors (unknown option, invalid value) also print the error line plus the same one-line hint, honoring `--color` for the error line.
 
@@ -106,7 +108,7 @@ Providing multiple sources (e.g. positional + stdin, `--input` + positional) exi
 
 ### 5.2 Append semantics and pending input
 
-- Recognized input is wrapped as `{"role":"user","content":"..."}` and **appended** (not replaced) to the context file, then gish runs.
+- Recognized input is wrapped as `{"role":"user","content":"..."}` and **appended** (not replaced) to the context file, then gish runs. With `--no-save` / `save_context = false` the message stays in memory and the file is never written.
 - With none of the three sources: if the last JSONL line is `role: "user"`, run it as pending input; otherwise print `gish: no pending user input...` on stderr and exit 0 (plain-text and JSONL stdout empty; JSON outputs `{"messages":[]}`, with metadata `{"messages":[],"usage":null}`). This path does not require `api_key`.
 - To send literal text identical to an existing filename in the cwd, use piped stdin or append a JSONL line manually.
 - Ordering note: for explicit input, gish checks `api_key` and `base_url`/`model` **before** appending the user line (a failing check leaves the file untouched); the pending-input path loads the context first (and may repair it), then checks them.
@@ -121,9 +123,9 @@ Complete fields, template, and rules in [config.md](config.md).
 - Without `-f`, overlay low to high: built-in defaults (runtime/output/repair only; no vendor defaults for `base_url`/`model`) → user `$XDG_CONFIG_HOME/gish/config.toml` (else `~/.config/gish/config.toml`; Windows falls back to `%USERPROFILE%\.config\gish\config.toml`) → project `gish.toml` (walk up from cwd to a directory containing `.git` or the filesystem root). Missing files are ignored silently.
 - **Every key is inherited and overridden independently**; a higher layer changes only the keys it sets. There is no whole-table replacement. Key points:
   - scalar `[provider]` strings (`api_key`, `base_url`, `model`, `endpoint`) and `[runtime] shell`: an empty string parses as "not set" and keeps the lower-layer value (you cannot clear an inherited value with `""`; edit the lower layer or use `-f`);
-  - booleans (`enable_tools`, `obfuscate_api_key`, `metadata`, `thinking`, `stream`, `invalid_lines`, `tool_pairing`) and `max_turns`: `false` / `0` are real values and override lower layers (`max_turns = 0` means unlimited);
+  - booleans (`enable_tools`, `obfuscate_api_key`, `save_context`, `metadata`, `thinking`, `stream`, `invalid_lines`, `tool_pairing`) and `max_turns`: `false` / `0` are real values and override lower layers (`max_turns = 0` means unlimited);
   - `headers` merge per header name; passthrough keys merge per top-level key with shallow replacement (nested objects replaced wholesale); inherited map entries cannot be removed;
-  - CLI overrides are tri-state and override config in both directions: `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, `--color`; contradictory pairs are usage errors.
+  - CLI overrides are tri-state and override config in both directions: `--format`, `--stream`/`--no-stream`, `--thinking-output`/`--no-thinking-output`, `--metadata-output`/`--no-metadata-output`, `--tool-output`, `--tools`/`--no-tools`, `--save`/`--no-save`, `--color`; contradictory pairs are usage errors.
 - Unknown config keys in `[runtime]`/`[output]`/`[repair]`, unknown sections, or invalid values exit 2; unknown `[provider]` keys are passthrough. Legacy `.gish.toml` is no longer recognized.
 
 ### 6.2 Four config tables
@@ -143,6 +145,7 @@ shell = "C:\\...\\powershell.exe"  # optional: path or PATH name; auto-detected 
 max_turns = 0               # 0/omitted = unlimited; positive = max requests per run
 obfuscate_api_key = true    # obfuscate plaintext api_key and write back automatically
 enable_tools = true         # false = omit tools, run no tools (plain-text chat)
+save_context = true         # false = do not write this run's messages or repairs to the context file
 
 [output]
 format = "text"             # text | json | jsonl
@@ -162,6 +165,7 @@ tool_pairing = true         # drop unpaired tool / tool_calls messages and write
 - `shell`: absolute/relative path or PATH name; supports bash/zsh/sh/dash/ksh/fish/ash (`-c`), pwsh, powershell (5.1 UTF-8 layer), cmd; unknown/missing exits 2. When a config file source exists, the resolved absolute path is written back to `[runtime] shell` of the highest-priority existing config file (project over user, or the `--config` file; other lines/comments preserved) and future runs skip detection; the tool description shows `Current shell: <path> (<type>).`.
 - `max_turns`: reaching a positive limit stops requesting and exits 3 (see section 10.5).
 - `enable_tools = false` equals `-nt/--no-tools` (overrides to false for this run only).
+- `save_context`: default `true`; `false` (or `--no-save`) runs against an in-memory snapshot so the context file is not written (no user append, no assistant/tool appends, no repair write-back). Config-side write-backs (api_key obfuscation, shell path) still happen. Output format never affects write-back.
 - Provider passthrough: any unrecognized `[provider]` key is sent verbatim at the top level of the request body; gish-owned keys written by the user (`messages`, `tools`, `tool_choice`, `stream`) are ignored with a warning; `stream_options` is passed through with a warning when not streaming (the warning is suppressed when streaming is enabled). `headers = { "X-Custom" = "value" }` adds HTTP headers; `Authorization`/`Content-Type` are managed by gish and user values are ignored with a warning. There is no JSON `null`/deletion syntax, and the config parser supports a TOML subset (one-line strings/booleans/numbers/arrays/inline tables; no single-quoted/multiline strings, dates, `nan`/`inf`, dotted keys, nested sections, duplicate keys).
 - Model names: no defaults; set `model` from the vendor docs. `reasoning_effort`, `max_tokens`, `thinking`, `enable_thinking`, `temperature`, etc. are ordinary passthrough fields sent verbatim when present and omitted when absent (vendors map values themselves, e.g. DeepSeek `minimal→low`, `medium→high`, `ultra→max`). Start from `templates/providers/<vendor>.toml`.
 - Constants not in config: `DEFAULT_TIMEOUT_S=600`, `MAX_TIMEOUT_S=3600`, `OUTPUT_MAX_CHARS=100_000`, provider global HTTP timeout 600s, tool schema.
@@ -253,12 +257,12 @@ No `exit_code:`/`stdout:` header lines; when output is empty only the status lin
 
 ### 9.3 Loop behavior
 
-- Each turn reloads JSONL from disk and calls `POST {url}/chat/completions` (or `endpoint`) with `tools=[shell]`, `tool_choice="auto"`, `model`, `messages`, `stream` (false unless streaming is enabled), plus any configured passthrough fields (e.g. `reasoning_effort`, `max_tokens`, `thinking`, `temperature`).
+- Each turn reloads the context (from disk, or from the in-memory snapshot when saving is disabled) and calls `POST {url}/chat/completions` (or `endpoint`) with `tools=[shell]`, `tool_choice="auto"`, `model`, `messages`, `stream` (false unless streaming is enabled), plus any configured passthrough fields (e.g. `reasoning_effort`, `max_tokens`, `thinking`, `temperature`).
 - Plain-text reply: append `{"role":"assistant","content":...,"reasoning_content":...}` (plus preserved unknown fields) and finish.
 - Tool calls: only the first `tool_calls` entry is executed (more than one triggers stderr warning `only the first is executed`); invalid JSON arguments or missing `command` injects `gish: invalid tool arguments\n[exit: -1]` and continues the loop.
 - Tools disabled (`-nt/--no-tools` or `enable_tools=false`): requests omit `tools`/`tool_choice`, loop ends after one turn; if the server still returns `tool_calls`, warn on stderr and ignore; if context has old `tool`/`tool_calls` messages, warn at startup (file untouched; some providers may reject).
 - `max_turns` (default 0=unlimited): reaching a positive limit stops requesting; stderr prints the first 500 chars of the last tool result and `gish: MAX_TURNS reached without final answer`; exit 3; the last tool result remains in JSONL; JSON mode outputs collected messages/usage without appending a final assistant text.
-- At end, reload line 1 system and compare hash; mismatch only warns.
+- At end, reload line 1 system and compare hash; mismatch only warns (with `--no-save` the snapshot cannot change externally, so no warning occurs). `--no-save` does not re-read the file between turns, so edits made by the model to the context file during the run are not seen by later turns.
 - Ctrl+C has no custom handling: the process dies with the OS signal exit; the current turn's assistant message is not appended; streaming output already printed stays; on Unix the running shell command (in its own process group) keeps running. See [limitations.md](limitations.md#interruption-ctrlc--sigint).
 
 ## 10. Output and exit codes

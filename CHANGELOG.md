@@ -23,6 +23,14 @@ release workflow extracts the section matching the tag and fails if it is missin
   appended to the context file. Structured output conflicts with `--stream`, never
   colors stdout, and leaves stdout empty on errors and on no pending input. Output
   format only selects stdout serialization; context write-back is unaffected.
+- **Context write control**: `[runtime] save_context = true` (default) and
+  `--save` / `--no-save` tri-state CLI overrides. With saving disabled the run
+  loads the context file once into memory and never writes it: user input,
+  assistant/tool appends, and `[repair]` fixes all stay in memory. Config-side
+  write-backs (api_key obfuscation, shell path) still happen. Edits the model
+  makes to the context file through shell during such a run are not seen by
+  later turns. Previews ignore the flags (they never write); `--init` and
+  `--obfuscate-key` conflict with them.
 
 ## [0.2.0] - 2027-01-01
 
