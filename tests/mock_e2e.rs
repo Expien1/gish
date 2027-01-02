@@ -2438,3 +2438,240 @@ fn jsonl_no_pending_input_and_never_colored() {
     assert_eq!(jsonl_objects(&out).len(), 1);
     fs::remove_dir_all(dir).unwrap();
 }
+
+// --- --save / --no-save and [runtime] save_context ---
+
+#[test]
+fn no_save_leaves_context_unchanged_but_prints_normal_output() {
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("saved-not"), None));
+    let (dir, ctx) = setup(&server, "nosave", "");
+    let before = fs::read(&ctx).unwrap();
+    let out = run_gish(&dir, &["--no-save", "-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "saved-not\n");
+    assert_eq!(fs::read(&ctx).unwrap(), before, "context file must be untouched");
+    // The request still carried the new input.
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let msgs = requests[0].1["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[1]["role"], "user");
+    assert_eq!(msgs[1]["content"], "go");
+    drop(requests);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn no_save_keeps_multi_turn_history_in_memory_only() {
+    let server = MockServer::start(|_, n, body| {
+        if n == 0 {
+            chat_response(
+                tool_call("ns1", json!({"command": "echo hi"}), "think-1"),
+                None,
+            )
+        } else {
+            let msgs = body["messages"].as_array().unwrap();
+            assert_eq!(msgs.len(), 4, "turn 2 must see the in-memory history");
+            chat_response(text_message("in-memory-final"), None)
+        }
+    });
+    let (dir, ctx) = setup(&server, "nosavemulti", "");
+    let before = fs::read(&ctx).unwrap();
+    let out = run_gish(
+        &dir,
+        &[
+            "--no-save",
+            "--tool-output",
+            "all",
+            "-c",
+            ctx.to_str().unwrap(),
+            "go",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("in-memory-final"));
+    assert_eq!(fs::read(&ctx).unwrap(), before, "context file must be untouched");
+    let requests = server.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let second = requests[1].1["messages"].as_array().unwrap();
+    // system + user + assistant(tool_calls) + tool are all visible on turn 2.
+    assert_eq!(second.len(), 4);
+    assert_eq!(second[1]["role"], "user");
+    assert_eq!(second[2]["role"], "assistant");
+    assert!(second[2].get("tool_calls").is_some());
+    assert_eq!(second[3]["role"], "tool");
+    assert!(second[3]["content"].as_str().unwrap().contains("hi"));
+    drop(requests);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn no_save_applies_repair_in_memory_without_rewriting_file() {
+    let server = MockServer::start(|_, _n, body| {
+        let msgs = body["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 3, "system + repaired assistant + pending user");
+        chat_response(text_message("repaired-run"), None)
+    });
+    let (dir, ctx) = setup(&server, "nosaveselectrepair", "");
+    let original = format!(
+        "{}\nnot json\n{}\n{}\n",
+        serde_json::to_string(&json!({"role": "system", "content": "s"})).unwrap(),
+        serde_json::to_string(&json!({"role": "assistant", "content": "kept"})).unwrap(),
+        serde_json::to_string(&json!({"role": "user", "content": "pending"})).unwrap(),
+    );
+    fs::write(&ctx, &original).unwrap();
+    // No new input: the pending user message drives the run.
+    let out = run_gish(&dir, &["--no-save", "-c", ctx.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("removed invalid JSON line"), "stderr: {stderr}");
+    assert_eq!(
+        fs::read_to_string(&ctx).unwrap(),
+        original,
+        "repair must stay in memory under --no-save"
+    );
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn no_save_combines_with_jsonl_and_json_formats() {
+    let server = MockServer::start(|_, n, _| {
+        if n == 0 {
+            chat_response(
+                tool_call("ns1", json!({"command": "echo hi"}), "think-1"),
+                None,
+            )
+        } else {
+            chat_response(text_message("jsonl-final"), None)
+        }
+    });
+    let (dir, ctx) = setup(&server, "nosavejsonl", "");
+    let before = fs::read(&ctx).unwrap();
+    let out = run_gish(
+        &dir,
+        &[
+            "--no-save",
+            "--format",
+            "jsonl",
+            "--tool-output",
+            "all",
+            "--thinking-output",
+            "-c",
+            ctx.to_str().unwrap(),
+            "go",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let objects: Vec<Value> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let roles: Vec<&str> = objects
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, vec!["assistant", "tool", "assistant"]);
+    assert_eq!(objects[0]["reasoning_content"], "think-1");
+    assert_eq!(fs::read(&ctx).unwrap(), before, "context file must be untouched");
+    fs::remove_dir_all(dir).unwrap();
+
+    // JSON wrapper with --no-save: normal output, no file writes.
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("json-final"), None));
+    let (dir, ctx) = setup(&server, "nosavejson", "");
+    let before = fs::read(&ctx).unwrap();
+    let out = run_gish(
+        &dir,
+        &[
+            "--no-save",
+            "--format",
+            "json",
+            "-c",
+            ctx.to_str().unwrap(),
+            "go",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["messages"][0]["content"], "json-final");
+    assert_eq!(fs::read(&ctx).unwrap(), before);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn save_context_config_and_cli_flags_override_in_both_directions() {
+    // Config false: file untouched by default.
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("cfg-off"), None));
+    let (dir, ctx) = setup(&server, "savecfgfalse", "[runtime]\nsave_context = false\n");
+    let before = fs::read(&ctx).unwrap();
+    let out = run_gish(&dir, &["-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "cfg-off\n");
+    assert_eq!(fs::read(&ctx).unwrap(), before, "save_context=false must not write");
+    // --save overrides config false for one run.
+    let out = run_gish(&dir, &["--save", "-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let msgs = load_messages(&ctx);
+    assert_eq!(msgs.len(), 3, "system + user + assistant written with --save");
+    assert!(!fs::read_to_string(&ctx).unwrap().is_empty());
+    fs::remove_dir_all(dir).unwrap();
+
+    // Config true (default): --no-save suppresses writes.
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("flag-off"), None));
+    let (dir, ctx) = setup(&server, "saveclioff", "");
+    let before = fs::read(&ctx).unwrap();
+    let out = run_gish(&dir, &["--no-save", "-c", ctx.to_str().unwrap(), "go"]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fs::read(&ctx).unwrap(), before, "--no-save must not write");
+    // --no-save also does not append the user message when config is true.
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn no_save_no_pending_input_does_not_write() {
+    let server = MockServer::start(|_, _, _| chat_response(text_message("unused"), None));
+    let (dir, ctx) = setup(&server, "nosavenopending", "");
+    let before = fs::read(&ctx).unwrap();
+    let out = run_gish(&dir, &["--no-save", "-c", ctx.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no pending user input"));
+    assert_eq!(fs::read(&ctx).unwrap(), before);
+    assert_eq!(server.requests.lock().unwrap().len(), 0);
+    fs::remove_dir_all(dir).unwrap();
+}
