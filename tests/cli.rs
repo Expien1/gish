@@ -37,7 +37,7 @@ fn help_via_h_and_long_flag() {
         assert!(text.contains("Usage:"), "{text}");
         assert!(text.contains("-c, --context <PATH>"), "{text}");
         assert!(text.contains("-f, --config"), "{text}");
-        assert!(text.contains("--format <text|json>"), "{text}");
+        assert!(text.contains("--format <text|json|jsonl>"), "{text}");
         assert!(text.contains("-v, --version"), "{text}");
         assert!(text.contains("--tool-output"), "{text}");
         assert!(
@@ -684,6 +684,56 @@ fn json_mode_errors_no_pending_and_conflicts() {
         &dir,
     );
     assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn jsonl_mode_errors_no_pending_and_conflicts() {
+    let dir = temp_dir("jsonl-cli");
+    for args in [
+        vec!["--format", "jsonl", "--version"],
+        vec!["--format", "jsonl", "--init"],
+        vec!["--format", "jsonl", "--obfuscate-key"],
+        vec!["--format", "jsonl", "--print-request"],
+        vec!["--format", "jsonl", "--dry-run"],
+    ] {
+        let out = gish(&args, &dir);
+        assert_eq!(out.status.code(), Some(2), "args: {args:?}");
+        assert!(stdout(&out).is_empty(), "args: {args:?}");
+        assert!(
+            stderr(&out).contains("cannot be combined") && stderr(&out).contains("--format"),
+            "args: {args:?}, stderr: {}",
+            stderr(&out)
+        );
+    }
+
+    // No pending input: JSONL prints nothing at all (no wrapper), exit 0.
+    assert_eq!(gish(&["--init"], &dir).status.code(), Some(0));
+    let out = gish(&["--format", "jsonl"], &dir);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr(&out));
+    assert!(stdout(&out).is_empty(), "stdout: {}", stdout(&out));
+
+    // --metadata-output requires plain JSON, not JSONL.
+    let out = gish(&["--format", "jsonl", "--metadata-output"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stdout(&out).is_empty());
+    assert!(stderr(&out).contains("--metadata-output requires JSON output"));
+
+    // Streaming requires plain text.
+    let out = gish(&["--format", "jsonl", "--stream"], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stdout(&out).is_empty());
+    assert!(stderr(&out).contains("cannot be combined with JSON output"));
+
+    // Config metadata=true + format="jsonl" is also rejected.
+    fs::write(
+        dir.join("gish.toml"),
+        "[output]\nformat = \"jsonl\"\nmetadata = true\n",
+    )
+    .unwrap();
+    let out = gish(&[], &dir);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("--metadata-output requires JSON output"));
     fs::remove_dir_all(dir).unwrap();
 }
 

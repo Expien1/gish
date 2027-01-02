@@ -4,7 +4,7 @@ use std::io::Write;
 
 use serde_json::{Map, Value};
 
-use crate::config::ToolOutputMode;
+use crate::config::{OutputFormat, ToolOutputMode};
 use crate::provider::openai_compat::PreparedRequest;
 use crate::style::{BOLD_CYAN, DIM, FAINT_GRAY, Styler};
 use crate::types::{Message, Usage};
@@ -12,16 +12,23 @@ use crate::types::{Message, Usage};
 /// Effective stdout output behavior (CLI merged with `[output]` config).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct OutputOptions {
-    /// Output JSON instead of plain text.
-    pub(crate) json: bool,
+    /// Serialization format for stdout.
+    pub(crate) format: OutputFormat,
     /// Tool output granularity.
     pub(crate) tools: ToolOutputMode,
     /// Include model reasoning in output.
     pub(crate) thinking: bool,
     /// Resolved ANSI styling for stdout/stderr.
     pub(crate) style: Styler,
-    /// Stream plain-text output incrementally (never with JSON output).
+    /// Stream plain-text output incrementally (never with structured output).
     pub(crate) stream: bool,
+}
+
+impl OutputOptions {
+    /// Plain-text output (the only mode that prints incremental/styled text).
+    pub(crate) fn is_text(&self) -> bool {
+        self.format == OutputFormat::Text
+    }
 }
 
 /// Data collected for JSON output: model-generated messages of this run and
@@ -107,7 +114,7 @@ impl<'a> RunOutput<'a> {
 
     /// Stream one reasoning delta (plain text with thinking enabled only).
     pub(crate) fn reasoning_delta(&mut self, text: &str) {
-        if self.options.json || !self.options.thinking || text.is_empty() {
+        if !self.options.is_text() || !self.options.thinking || text.is_empty() {
             return;
         }
         if !self.reasoning_open {
@@ -118,9 +125,9 @@ impl<'a> RunOutput<'a> {
         let _ = std::io::stdout().flush();
     }
 
-    /// Stream one content delta (plain text only; JSON with streaming is rejected).
+    /// Stream one content delta (plain text only; structured output is not streamed).
     pub(crate) fn content_delta(&mut self, text: &str) {
-        if self.options.json || text.is_empty() {
+        if !self.options.is_text() || text.is_empty() {
             return;
         }
         if self.reasoning_open {
@@ -160,14 +167,14 @@ impl<'a> RunOutput<'a> {
 
     /// Emit model reasoning in plain-text mode when `--thinking-output` is on.
     pub(crate) fn reasoning(&self, text: &str) {
-        if !self.options.json && self.options.thinking {
+        if self.options.is_text() && self.options.thinking {
             emit_stdout(&self.options.style, Some(DIM), text);
         }
     }
 
     /// Emit the tool command (or raw arguments on parse failure).
     pub(crate) fn tool_call(&mut self, text: &str) {
-        if !self.options.json && self.options.tools != ToolOutputMode::Off {
+        if self.options.is_text() && self.options.tools != ToolOutputMode::Off {
             self.close_reasoning();
             emit_stdout(&self.options.style, Some(BOLD_CYAN), text);
         }
@@ -175,7 +182,7 @@ impl<'a> RunOutput<'a> {
 
     /// Emit the model-visible tool result (faint gray, distinct from dim reasoning).
     pub(crate) fn tool_result(&mut self, text: &str) {
-        if !self.options.json && self.options.tools == ToolOutputMode::All {
+        if self.options.is_text() && self.options.tools == ToolOutputMode::All {
             self.close_reasoning();
             emit_stdout(&self.options.style, Some(FAINT_GRAY), text);
         }
@@ -243,6 +250,41 @@ pub(crate) fn print_json_output(collector: &JsonCollector, metadata: bool) {
     println!("{}", Value::Object(map));
 }
 
+/// Whether a collected message has no visible content left after output
+/// filtering (e.g. an assistant reply whose only field was a stripped
+/// `reasoning_content`) and should be omitted from JSONL output.
+///
+/// Only assistant messages without tool calls can be empty; `tool` messages are
+/// never dropped so tool pairing stays intact.
+fn is_empty_after_filter(message: &Message) -> bool {
+    message.role == "assistant"
+        && message
+            .tool_calls
+            .as_ref()
+            .is_none_or(|calls| calls.is_empty())
+        && message.content.as_deref().is_none_or(str::is_empty)
+        && message.tool_call_id.is_none()
+        && message.reasoning_content.is_none()
+        && message.extra.is_empty()
+}
+
+/// Render collected messages as JSON Lines: one compact object per line,
+/// dropping empty shells left by output filtering.
+pub(crate) fn jsonl_lines(collector: &JsonCollector) -> Vec<String> {
+    collector
+        .messages
+        .iter()
+        .filter(|message| !is_empty_after_filter(message))
+        .filter_map(|message| serde_json::to_string(message).ok())
+        .collect()
+}
+
+pub(crate) fn print_jsonl_output(collector: &JsonCollector) {
+    for line in jsonl_lines(collector) {
+        println!("{line}");
+    }
+}
+
 /// Print a prepared request for `--print-request` (headers masked).
 pub(crate) fn print_prepared_request(prepared: &PreparedRequest) {
     println!("POST {}", prepared.url);
@@ -284,6 +326,66 @@ pub(crate) fn mask_header_value(name: &str, value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::ToolCall;
+
+    fn assistant(content: Option<&str>, reasoning: Option<&str>) -> Message {
+        Message::assistant(
+            content.map(str::to_string),
+            reasoning.map(str::to_string),
+            None,
+        )
+    }
+
+    #[test]
+    fn empty_after_filter_only_drops_empty_assistant() {
+        assert!(is_empty_after_filter(&assistant(None, None)));
+        assert!(is_empty_after_filter(&assistant(Some(""), None)));
+        assert!(!is_empty_after_filter(&assistant(Some("x"), None)));
+        assert!(!is_empty_after_filter(&assistant(None, Some("r"))));
+        // tool messages are never dropped (pairing must stay intact)
+        assert!(!is_empty_after_filter(&Message::tool("c1", "")));
+        // tool-call messages are not empty shells
+        let call = ToolCall {
+            id: "c1".into(),
+            kind: "function".into(),
+            function: crate::types::FunctionCall {
+                name: "shell".into(),
+                arguments: "{}".into(),
+                extra: Map::new(),
+            },
+            extra: Map::new(),
+        };
+        let with_call = Message::assistant(None, None, Some(vec![call.clone()]));
+        assert!(!is_empty_after_filter(&with_call));
+        let with_empty_calls = Message::assistant(None, None, Some(vec![]));
+        assert!(is_empty_after_filter(&with_empty_calls));
+        // provider extra fields count as content
+        let mut with_extra = assistant(None, None);
+        with_extra.extra.insert("encrypted_content".into(), Value::from("e"));
+        assert!(!is_empty_after_filter(&with_extra));
+    }
+
+    #[test]
+    fn jsonl_lines_are_one_object_per_line_and_skip_empty_shells() {
+        let collector = JsonCollector {
+            messages: vec![
+                assistant(None, None),
+                assistant(Some("final"), Some("why")),
+                Message::tool("c1", "out"),
+            ],
+            ..Default::default()
+        };
+        let lines = jsonl_lines(&collector);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("\"content\":\"final\""));
+        assert!(lines[0].contains("\"reasoning_content\":\"why\""));
+        assert!(lines[1].contains("\"role\":\"tool\""));
+        assert!(lines.iter().all(|l| !l.contains('\n')));
+        for line in &lines {
+            let value: Value = serde_json::from_str(line).unwrap();
+            assert!(value.is_object());
+        }
+    }
 
     #[test]
     fn mask_header_value_masks_sensitive_names_only() {

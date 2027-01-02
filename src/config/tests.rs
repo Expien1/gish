@@ -326,6 +326,13 @@ fn output_section_parses() {
     let cfg = parse("[output]\nstream = true\n").unwrap();
     assert_eq!(cfg.output.stream, Some(true));
     assert!(parse("[output]\nstream = maybe\n").is_err());
+    let cfg = parse("[output]\nformat = \"jsonl\"\n").unwrap();
+    assert_eq!(cfg.output.format, Some(OutputFormat::Jsonl));
+    let err = parse("[output]\nformat = \"yaml\"\n").unwrap_err();
+    assert!(
+        err.contains("expected `text`, `json`, or `jsonl`"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -351,6 +358,7 @@ fn init_template_is_validation_safe() {
     assert_eq!(cfg.output.color, Some(ColorChoice::Auto));
     assert_eq!(cfg.output.stream, Some(false));
     assert!(text.contains("stream = false"));
+    assert!(text.contains("text | json | jsonl"));
     // [provider] has active empty required fields (parse as unset).
     assert_eq!(cfg.provider.api_key, None);
     assert_eq!(cfg.provider.base_url, None);

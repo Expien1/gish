@@ -26,11 +26,11 @@ obfuscate_api_key = true          # obfuscate a plaintext api_key and write it b
 enable_tools = true               # false = plain text chat (no shell tool sent)
 
 [output]
-format = "text"                   # text | json
+format = "text"                   # text | json | jsonl
 metadata = false                  # JSON only: include aggregate usage
 tools = "off"                     # off | call_only | all
 thinking = false                  # include model reasoning_content
-stream = false                    # stream plain-text output (not with format = "json")
+stream = false                    # stream plain-text output (not with json/jsonl output)
 color = "auto"                    # auto | always | never
 
 [repair]

@@ -70,6 +70,8 @@ pub enum OutputFormat {
     Text,
     /// Single JSON object following OpenAI-native message shape.
     Json,
+    /// One compact JSON object per line (JSON Lines), same message set as `Json`.
+    Jsonl,
 }
 
 impl FromStr for OutputFormat {
@@ -79,8 +81,9 @@ impl FromStr for OutputFormat {
         match value {
             "text" => Ok(OutputFormat::Text),
             "json" => Ok(OutputFormat::Json),
+            "jsonl" => Ok(OutputFormat::Jsonl),
             other => Err(format!(
-                "invalid output format `{other}` (expected `text` or `json`)"
+                "invalid output format `{other}` (expected `text`, `json`, or `jsonl`)"
             )),
         }
     }
@@ -148,7 +151,7 @@ pub struct RuntimeConfig {
 /// Output settings (`[output]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutputConfig {
-    /// Output format (text or JSON).
+    /// Output format (text, JSON, or JSON Lines).
     pub format: OutputFormat,
     /// Include aggregate `usage` in JSON output.
     pub metadata: bool,
@@ -158,7 +161,7 @@ pub struct OutputConfig {
     pub thinking: bool,
     /// When to emit ANSI colors for text output.
     pub color: ColorChoice,
-    /// Stream plain-text output incrementally (never with JSON output).
+    /// Stream plain-text output incrementally (never with JSON/JSONL output).
     pub stream: bool,
 }
 

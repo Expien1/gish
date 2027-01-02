@@ -27,7 +27,8 @@ use crate::cli::{
 use crate::config::{ColorChoice, Config, OutputFormat};
 use crate::input::{gather_init_prompt, gather_input};
 use crate::output::{
-    JsonCollector, OutputOptions, RunOutput, print_json_output, print_prepared_request,
+    JsonCollector, OutputOptions, RunOutput, print_json_output, print_jsonl_output,
+    print_prepared_request,
 };
 use crate::provider::ChatRequest;
 use crate::provider::ProviderError;
@@ -257,7 +258,7 @@ fn main() -> ExitCode {
     let cfg = &loaded_cfg.config;
     style = Styler::new(args.color.unwrap_or(cfg.output.color));
     let effective_format = args.format.unwrap_or(cfg.output.format);
-    let effective_json = effective_format == OutputFormat::Json;
+    let effective_structured = effective_format != OutputFormat::Text;
     let effective_stream = args.stream_override().unwrap_or(cfg.output.stream);
     let effective_thinking = args.thinking_override().unwrap_or(cfg.output.thinking);
     let effective_metadata = args.metadata_override().unwrap_or(cfg.output.metadata);
@@ -298,7 +299,7 @@ fn main() -> ExitCode {
         return dry_run(&context_path, &loaded_cfg, input, &style);
     }
 
-    if effective_stream && effective_json {
+    if effective_stream && effective_structured {
         return fail(
             UiError::usage("streaming output cannot be combined with JSON output"),
             &style,
@@ -306,14 +307,14 @@ fn main() -> ExitCode {
     }
 
     let output = OutputOptions {
-        json: effective_json,
+        format: effective_format,
         tools: effective_tool_output,
         thinking: effective_thinking,
         style,
         stream: effective_stream,
     };
     let metadata = effective_metadata;
-    if metadata && !output.json {
+    if metadata && output.format != OutputFormat::Json {
         return fail(
             UiError::usage(
                 "--metadata-output requires JSON output (--format json or [output] format = \"json\")",
@@ -470,7 +471,7 @@ fn run_with_pending_input(
         eprintln!(
             "gish: no pending user input. Append a user message to the context file, or provide input via --input, positional argument, or stdin."
         );
-        if output.json {
+        if output.format == OutputFormat::Json {
             print_json_output(&JsonCollector::default(), metadata);
         }
         return ExitCode::SUCCESS;
@@ -705,7 +706,7 @@ fn run_agent(
     let (result, content_streamed) = {
         let mut sink = RunOutput::new(
             output,
-            if output.json {
+            if output.format != OutputFormat::Text {
                 Some(&mut collector)
             } else {
                 None
@@ -716,19 +717,25 @@ fn run_agent(
     };
     match result {
         Ok(Outcome::Final(text)) => {
-            if output.json {
-                print_json_output(&collector, metadata);
-            } else if !output.stream || !content_streamed {
-                print!("{text}");
-                if !text.ends_with('\n') {
-                    println!();
+            match output.format {
+                OutputFormat::Json => print_json_output(&collector, metadata),
+                OutputFormat::Jsonl => print_jsonl_output(&collector),
+                OutputFormat::Text => {
+                    if !output.stream || !content_streamed {
+                        print!("{text}");
+                        if !text.ends_with('\n') {
+                            println!();
+                        }
+                    }
                 }
             }
             ExitCode::SUCCESS
         }
         Ok(Outcome::MaxTurns) => {
-            if output.json {
-                print_json_output(&collector, metadata);
+            match output.format {
+                OutputFormat::Json => print_json_output(&collector, metadata),
+                OutputFormat::Jsonl => print_jsonl_output(&collector),
+                OutputFormat::Text => {}
             }
             ExitCode::from(3)
         }

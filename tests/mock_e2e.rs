@@ -2066,3 +2066,375 @@ fn cli_flags_override_config_in_both_directions() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+// --- --format jsonl ---
+
+fn jsonl_objects(out: &std::process::Output) -> Vec<Value> {
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("each stdout line must be a JSON object"))
+        .collect()
+}
+
+#[test]
+fn jsonl_default_prints_final_object_only_without_wrapper() {
+    let server = MockServer::start(|_, n, _| {
+        if n == 0 {
+            chat_response(
+                tool_call("jl1", json!({"command": "echo hi"}), "think-1"),
+                None,
+            )
+        } else {
+            chat_response(text_message("jsonl-final"), None)
+        }
+    });
+    let (dir, ctx) = setup(&server, "jsonldefault", "");
+    let out = run_gish(
+        &dir,
+        &["--format", "jsonl", "-c", ctx.to_str().unwrap(), "go"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(stdout.lines().count(), 1, "stdout: {stdout}");
+    let objects = jsonl_objects(&out);
+    assert_eq!(objects[0]["role"], "assistant");
+    assert_eq!(objects[0]["content"], "jsonl-final");
+    assert!(objects[0].get("reasoning_content").is_none());
+    assert!(objects[0].get("messages").is_none());
+    assert!(objects[0].get("usage").is_none());
+    // user message is never part of the output
+    assert!(objects.iter().all(|m| m["role"] != "user"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn jsonl_all_thinking_matches_context_model_lines_byte_for_byte() {
+    let server = MockServer::start(|_, n, _| {
+        if n == 0 {
+            chat_response(
+                tool_call("jl1", json!({"command": "echo hi"}), "think-1"),
+                None,
+            )
+        } else {
+            chat_response(text_message("jsonl-final"), None)
+        }
+    });
+    let (dir, ctx) = setup(&server, "jsonlfull", "");
+    let out = run_gish(
+        &dir,
+        &[
+            "--format",
+            "jsonl",
+            "--tool-output",
+            "all",
+            "--thinking-output",
+            "-c",
+            ctx.to_str().unwrap(),
+            "go",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let objects = jsonl_objects(&out);
+    let roles: Vec<&str> = objects
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, vec!["assistant", "tool", "assistant"]);
+    assert_eq!(objects[0]["reasoning_content"], "think-1");
+    assert_eq!(objects[1]["tool_call_id"], "jl1");
+    assert_eq!(objects[2]["reasoning_content"], "final thought");
+    // Byte-identical to the model-generated lines appended to the context file
+    // (system + user are skipped; the user line is input and never output).
+    let file_lines: Vec<String> = fs::read_to_string(&ctx)
+        .unwrap()
+        .lines()
+        .skip(2)
+        .map(str::to_string)
+        .collect();
+    let out_lines: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(out_lines, file_lines);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn jsonl_tool_filters_drop_whole_objects_and_keep_call_only_meaning() {
+    let server = MockServer::start(|_, n, _| {
+        if n == 0 {
+            chat_response(
+                tool_call("jl1", json!({"command": "echo hi"}), "think-1"),
+                None,
+            )
+        } else {
+            chat_response(text_message("jsonl-final"), None)
+        }
+    });
+    let (dir, ctx) = setup(&server, "jsonltools", "");
+
+    // off (default): the tool_calls assistant and its tool response vanish together.
+    let out = run_gish(
+        &dir,
+        &["--format", "jsonl", "-c", ctx.to_str().unwrap(), "go"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let objects = jsonl_objects(&out);
+    assert_eq!(objects.len(), 1);
+    assert_eq!(objects[0]["content"], "jsonl-final");
+    assert!(objects[0].get("tool_calls").is_none());
+
+    // call_only: keeps the assistant tool_calls object, no tool response object.
+    let server = MockServer::start(|_, n, _| {
+        if n == 0 {
+            chat_response(
+                tool_call("jl1", json!({"command": "echo hi"}), "think-1"),
+                None,
+            )
+        } else {
+            chat_response(text_message("jsonl-final"), None)
+        }
+    });
+    let (dir2, ctx2) = setup(&server, "jsonlcallonly", "");
+    let out = run_gish(
+        &dir2,
+        &[
+            "--format",
+            "jsonl",
+            "--tool-output",
+            "call_only",
+            "-c",
+            ctx2.to_str().unwrap(),
+            "go",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let objects = jsonl_objects(&out);
+    let roles: Vec<&str> = objects
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, vec!["assistant", "assistant"]);
+    assert!(objects[0].get("tool_calls").is_some());
+    assert!(objects.iter().all(|m| m["role"] != "tool"));
+    assert!(
+        objects
+            .iter()
+            .all(|m| m.get("reasoning_content").is_none())
+    );
+
+    // all + thinking off: both objects, but reasoning stripped.
+    let server = MockServer::start(|_, n, _| {
+        if n == 0 {
+            chat_response(
+                tool_call("jl1", json!({"command": "echo hi"}), "think-1"),
+                None,
+            )
+        } else {
+            chat_response(text_message("jsonl-final"), None)
+        }
+    });
+    let (dir3, ctx3) = setup(&server, "jsonlallnothink", "");
+    let out = run_gish(
+        &dir3,
+        &[
+            "--format",
+            "jsonl",
+            "--tool-output",
+            "all",
+            "-c",
+            ctx3.to_str().unwrap(),
+            "go",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let objects = jsonl_objects(&out);
+    let roles: Vec<&str> = objects
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, vec!["assistant", "tool", "assistant"]);
+    assert!(
+        objects
+            .iter()
+            .all(|m| m.get("reasoning_content").is_none())
+    );
+    // tool response content never becomes an empty shell drop
+    assert!(objects[1]["content"].as_str().unwrap().contains("hi"));
+    fs::remove_dir_all(dir).unwrap();
+    fs::remove_dir_all(dir2).unwrap();
+    fs::remove_dir_all(dir3).unwrap();
+}
+
+#[test]
+fn jsonl_empty_assistant_shell_is_dropped_after_thinking_filter() {
+    let server = MockServer::start(|_, _n, _| {
+        chat_response(
+            json!({"role": "assistant", "content": "", "reasoning_content": "only-thought"}),
+            None,
+        )
+    });
+    let (dir, ctx) = setup(&server, "jsonlempty", "");
+
+    // thinking off: content is empty and reasoning is stripped -> object omitted.
+    let out = run_gish(
+        &dir,
+        &["--format", "jsonl", "-c", ctx.to_str().unwrap(), "go"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.is_empty(), "stdout: {:?}", String::from_utf8_lossy(&out.stdout));
+    // context still records the message (output format never changes writes)
+    assert_eq!(load_messages(&ctx).len(), 3);
+
+    // thinking on: reasoning is visible, so the object is kept.
+    let server = MockServer::start(|_, _n, _| {
+        chat_response(
+            json!({"role": "assistant", "content": "", "reasoning_content": "only-thought"}),
+            None,
+        )
+    });
+    let (dir2, ctx2) = setup(&server, "jsonlemptythink", "");
+    let out = run_gish(
+        &dir2,
+        &[
+            "--format",
+            "jsonl",
+            "--thinking-output",
+            "-c",
+            ctx2.to_str().unwrap(),
+            "go",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let objects = jsonl_objects(&out);
+    assert_eq!(objects.len(), 1);
+    assert_eq!(objects[0]["reasoning_content"], "only-thought");
+    assert_eq!(objects[0]["content"], "");
+    fs::remove_dir_all(dir).unwrap();
+    fs::remove_dir_all(dir2).unwrap();
+}
+
+#[test]
+fn jsonl_max_turns_prints_collected_objects_and_errors_leave_stdout_empty() {
+    // HTTP error: stdout stays empty, exit 4.
+    let server = MockServer::start(|_, _, _| {
+        (
+            400,
+            json!({"error": {"message": "mock bad request detail"}}).to_string(),
+        )
+    });
+    let (dir, ctx) = setup(&server, "jsonlhttp", "");
+    let out = run_gish(
+        &dir,
+        &["--format", "jsonl", "-c", ctx.to_str().unwrap(), "go"],
+    );
+    assert_eq!(out.status.code(), Some(4));
+    assert!(out.stdout.is_empty());
+    fs::remove_dir_all(dir).unwrap();
+
+    // max_turns reached: collected objects are printed, exit 3.
+    let server = MockServer::start(|_, n, _| {
+        chat_response(
+            tool_call(&format!("m{n}"), json!({"command": "echo hi"}), "r"),
+            None,
+        )
+    });
+    let (dir, ctx) = setup(&server, "jsonlmax", "[runtime]\nmax_turns = 2\n");
+    let out = run_gish(
+        &dir,
+        &[
+            "--format",
+            "jsonl",
+            "--tool-output",
+            "all",
+            "-c",
+            ctx.to_str().unwrap(),
+            "go",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(3));
+    let objects = jsonl_objects(&out);
+    let roles: Vec<&str> = objects
+        .iter()
+        .map(|m| m["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, vec!["assistant", "tool", "assistant", "tool"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn jsonl_no_pending_input_and_never_colored() {
+    let server = MockServer::start(|_, _, _| chat_response(text_message("unused"), None));
+    let (dir, ctx) = setup(&server, "jsonlnopending", "");
+    // No input and last line is not a user message.
+    let out = run_gish(
+        &dir,
+        &["--format", "jsonl", "-c", ctx.to_str().unwrap()],
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no pending user input"));
+    assert_eq!(load_messages(&ctx).len(), 1);
+    fs::remove_dir_all(dir).unwrap();
+
+    // JSONL stdout is never colored, even with --color always.
+    let server = MockServer::start(|_, _n, _| chat_response(text_message("plain"), None));
+    let (dir, ctx) = setup(&server, "jsonlnocolor", "");
+    let out = run_gish(
+        &dir,
+        &[
+            "--format",
+            "jsonl",
+            "--color",
+            "always",
+            "-c",
+            ctx.to_str().unwrap(),
+            "go",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains('\u{1b}'), "stdout: {stdout:?}");
+    assert_eq!(jsonl_objects(&out).len(), 1);
+    fs::remove_dir_all(dir).unwrap();
+}

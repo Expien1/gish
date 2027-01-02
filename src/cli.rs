@@ -30,7 +30,7 @@ pub(crate) struct Args {
     /// print version; exit
     #[argh(switch, short = 'v')]
     pub(crate) version: bool,
-    /// output format: text (default) or json
+    /// output format: text (default), json, or jsonl
     #[argh(option)]
     pub(crate) format: Option<OutputFormat>,
     /// include aggregate usage in JSON output only
@@ -193,9 +193,10 @@ Setup:
   --obfuscate-key           Obfuscate plaintext api_key in its config file; exit
 
 Output:
-  --format <text|json>      Output format (default text)
+  --format <text|json|jsonl>
+                            Output format (default text)
   -s, --stream / --no-stream
-                            Stream plain-text output incrementally (not with JSON)
+                            Stream plain-text output incrementally (not with json/jsonl)
   --thinking-output / --no-thinking-output
                             Include model reasoning_content in output
   --metadata-output / --no-metadata-output
