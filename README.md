@@ -246,7 +246,7 @@ The model's only tool is `shell`; its schema is hard-coded in the binary and nev
 
 - Each call runs in a fresh process: working directory inherits gish's cwd (`cd` is not persisted), environment is inherited, stdin is the null device; stdout and stderr are merged into one stream.
 - `timeout_s` (1–3600 seconds, default 600) kills the whole process tree on timeout (Unix process group; Windows `taskkill /T /F`); a non-zero exit code is a normal result for the model to interpret.
-- Output above 100,000 characters is middle-truncated; the full output is saved to a temp file whose path is appended to the result.
+- Output above `[runtime] max_tool_result_chars` characters (default 20,000; `0` disables truncation) is middle-truncated; the full output is saved to a temp file whose path is appended to the result.
 - Auto-detection: Unix `$SHELL` → `bash`; Windows `pwsh` → `powershell` → system PowerShell; the absolute path is written back to the config (when a config file exists), and the tool description tells the model `Current shell: <path> (<type>).`.
 - With tools disabled (`-nt/--no-tools` or `enable_tools = false`), requests omit `tools`; returned `tool_calls` are warned about and ignored so the reply is plain text. `--tools` overrides a config `enable_tools = false` for one run.
 

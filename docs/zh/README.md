@@ -246,7 +246,7 @@ max_tokens = 4096
 
 - 每次调用都在全新进程中运行：工作目录继承 gish 的 cwd（`cd` 不会持久化），环境变量继承，stdin 指向空设备；stdout 与 stderr 合并为一条流。
 - `timeout_s`（1–3600 秒，默认 600）超时会杀死整棵进程树（Unix 进程组；Windows `taskkill /T /F`）；非零退出码对模型来说是正常结果，交由它解释。
-- 输出超过 100,000 字符时截断中间部分；完整输出保存到临时文件，其路径附在结果末尾。
+- 输出超过 `[runtime] max_tool_result_chars` 个字符（默认 20,000；`0` 关闭截断）时截断中间部分；完整输出保存到临时文件，其路径附在结果末尾。
 - 自动探测：Unix `$SHELL` → `bash`；Windows `pwsh` → `powershell` → 系统 PowerShell；绝对路径会写回配置（当存在配置文件时），工具描述会告诉模型 `Current shell: <path> (<type>).`。
 - 禁用工具时（`-nt/--no-tools` 或 `enable_tools = false`），请求会省略 `tools`；返回的 `tool_calls` 会被警告并忽略，回复按纯文本处理。`--tools` 可在单次运行中覆盖配置里的 `enable_tools = false`。
 
